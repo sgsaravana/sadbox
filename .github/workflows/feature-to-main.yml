@@ -6,6 +6,8 @@ on:
       - "feature/*"
       - "fix/*"
       - "docs/*"
+      - "perf/*"
+      - "chore/*"
   workflow_dispatch: # Allows manual triggering of the workflow.
 
 # The default GITHUB_TOKEN is read-only in repos with restricted workflow
