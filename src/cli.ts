@@ -20,6 +20,7 @@ import { startLoginLoop } from "./core/logins";
 import { startClaudeRefresher } from "./net/claudeoauth";
 import { migrateGitTokens } from "./core/gittoken";
 import { startResourceSampler } from "./core/projects";
+import { startEventRetention } from "./db";
 import { startForwards } from "./net/forwards";
 import { startRoutes } from "./net/routes";
 import { MIN_PASSWORD, authEnabled, ensurePassword, initialPasswordFile, setPassword } from "./core/auth";
@@ -229,6 +230,8 @@ Usage: sadbox <command>
 Env: SADBOX_PORT, SADBOX_HOST, SADBOX_PASSWORD, SADBOX_AUTH=off, SADBOX_NETWORK, SADBOX_PROXY_PORT, SADBOX_PROXY_HOST,
      SADBOX_FORWARD_HOST, SADBOX_DATA, SADBOX_BASE_IMAGE, SADBOX_NET_LOG_DAYS (network log retention, ≥ 7),
      SADBOX_ROUTE_DOMAIN (named routes, e.g. sadbox.example.com), SADBOX_ROUTES_PORT, SADBOX_ROUTES_HOST,
+     SADBOX_PROBE_TTL_MS, SADBOX_STATS_MIN_MS, SADBOX_BRANCH_TTL_MS, SADBOX_EVENTS_DAYS,
+     SADBOX_PROXY_CACHE=0 (off) / 1 (on), SADBOX_PERF=1 (/api/perf counters),
      SADBOX_REPO / SADBOX_GITHUB_TOKEN (sadbox update)
 SADBOX_DRIVER (container | kvm | vz), SADBOX_DOCKER_BIN
 Linux: SADBOX_CH_BIN, SADBOX_KVM_KERNEL, SADBOX_VIRTIOFSD, SADBOX_KVM_RUN
@@ -265,6 +268,8 @@ export async function main(argv: string[]) {
       startClaudeRefresher();
       // sample resources every 30 s for the detail view's long-range graphs
       startResourceSampler();
+      // progress events are kept for SADBOX_EVENTS_DAYS (default 30), pruned hourly
+      startEventRetention();
       // git remote tokens stored the old way (real, in the VM) move to the vault
       migrateGitTokens().catch((e) => console.error(`⚠ git token migration: ${e instanceof Error ? e.message : e}`));
       break;

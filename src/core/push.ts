@@ -17,7 +17,8 @@ import { config } from "../config";
 import { logEvent } from "../db";
 import { getDriver } from "../driver";
 import { LONG_TASK_MS } from "../driver/types";
-import { getProject, refFor, syncFolderOf } from "./projects";
+import { getProject, refFor, syncFolderOf, touchBranch } from "./projects";
+import { invalidateGuestProbe } from "./probecache";
 import { isEnvFile } from "./envfiles";
 import { isGitRepo } from "./sync";
 import { gitConfigFor } from "./wsl";
@@ -109,8 +110,10 @@ export async function pushProject(id: string, opts?: { force?: boolean }) {
     const cp = await driver.execWithStdin(ref, `mkdir -p ${WD} && tar -xf - -C ${WD}`, bytes, { timeoutMs: LONG_TASK_MS });
     if (cp.exitCode !== 0) throw new Error(`copy into the VM failed: ${cp.stderr.trim()}`);
     applied = "copied";
+    invalidateGuestProbe(ref); // workdir size / dirty count just changed
   }
 
+  touchBranch(id); // the branch is unchanged, but its display need not wait for a refresh
   logEvent(id, "push", `${folder} → VM: ${applied} · ${applied === "copied" ? changed.length : 0} file(s)` +
     (blocking.length && applied === "not-applied" ? ` (${blocking.length} in the way)` : "") +
     (opts?.force && blocking.length ? " (forced)" : ""));

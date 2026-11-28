@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "fs";
 import { rm } from "fs/promises";
 import { join } from "path";
 import { config } from "../config";
-import { db, logEvent } from "../db";
+import { db, logEvent, logEvents } from "../db";
 import { getDriver } from "../driver";
 import { LONG_TASK_MS, type ProjectInfo, type ProjectStats } from "../driver/types";
 import { injectVault, setProjectItems, purgeProjectVault } from "./vault";
@@ -24,14 +24,23 @@ import { isEnvFile } from "./envfiles";
 import { displayHostPath, gitConfigFor, normalizeHostPath } from "./wsl";
 import { copyOutHistory, historyOf, linkHistory, prepareHistory } from "./history";
 import { applyLoginsQuietly, purgeProjectLogins } from "./logins";
-import { forgetVitals, kv, liveStats, liveToolchain, QUERY_TIMEOUT_MS, slowGuestProbe } from "./vitals";
-import { gitTokenForCreate, hasGitToken, migrateGitToken, setProjectGitToken } from "./gittoken";
+import { forgetInspect, forgetVitals, inspectCached, liveStats, liveToolchain, QUERY_TIMEOUT_MS } from "./vitals";
+import { guestProbeSnapshot, invalidateGuestProbe, kv, peekGuestProbe, probeAgeMsOf } from "./probecache";
+import { gitTokenForCreate, hasGitToken, hasGitTokenMap, migrateGitToken, setProjectGitToken } from "./gittoken";
 import {
   guestAppVersion, installAppInGuest, normalizeAppIds, optionalApp, optionalAppProbe,
   optionalAppsFromGuest, provisionApp, removeAppFromGuest, storedAppIds,
 } from "./apps";
 
 const driver = getDriver();
+
+/** A VM was (re)created, started, stopped or destroyed: nothing cached about
+ *  it — its state, its entry in the list, its guest readings — still applies. */
+function forgetVm(ref: string): void {
+  forgetVitals(ref);
+  dfCache.delete(ref);
+  forgetLiveList();
+}
 
 export interface ProjectRow {
   id: string;
@@ -247,12 +256,18 @@ export function logLine(projectId: string, source: string, line: string): void {
 }
 
 /** Command output: one event per line, bounded so a trace cannot flood the
- *  event log. */
+ *  event log, written in one transaction. */
 export function logOutput(projectId: string, source: string, text: string): void {
   const lines = redactLog(text).split(/\r?\n/);
   const shown = lines.slice(0, 500);
-  for (const line of shown) logLine(projectId, source, line);
-  if (lines.length > shown.length) logLine(projectId, source, `… ${lines.length - shown.length} more line(s)`);
+  const rows: [string, string][] = [];
+  const add = (line: string) => {
+    const clean = line.replace(/\r/g, "").replace(/\s+$/, "");
+    if (clean) rows.push([`log.${source}`, clean.slice(0, 8000)]);
+  };
+  for (const line of shown) add(line);
+  if (lines.length > shown.length) add(`… ${lines.length - shown.length} more line(s)`);
+  logEvents(projectId, rows);
 }
 
 /** Point the workdir's `origin` at an external remote. Its token, if any, is a
@@ -605,7 +620,7 @@ export async function createProject(opts: {
       // start from a clean VM: whatever the failed attempt left goes, and the
       // vault access is exactly what this create asked for
       await driver.destroy(refFor(name));
-      forgetVitals(refFor(name));
+      forgetVm(refFor(name));
       clearProjectApprovals(id, "retrying the create");
       clearProjectFeed(id);
       closeProjectSocket(id);
@@ -614,6 +629,7 @@ export async function createProject(opts: {
     }
     await provisionVM(getProject(id)!, { assignSecretIds: secretIds });
     db.query("UPDATE projects SET state = 'running' WHERE id = ?").run(id);
+    forgetVm(refFor(name));
     logEvent(id, "create.done");
   } catch (e) {
     const message = redactLog(String(e));
@@ -625,9 +641,10 @@ export async function createProject(opts: {
   return getProject(id)!;
 }
 
-// The cheap half of the detail probe: everything here answers in milliseconds,
-// so a busy VM is not mistaken for a dead one. The whole-workdir `du` and
-// `git status` are refreshed behind the request (vitals.slowGuestProbe).
+// The detail probe: cheap readings (CPU/memory/disk, tmux) plus the expensive
+// ones (a whole-workdir `du`, `git status`). It is cached by core/probecache.ts
+// and refreshed behind the request, so neither a busy VM nor a big repository
+// holds up the page.
 const GUEST_PROBE = [
   'echo "nproc=$(nproc)"',
   "free -b 2>/dev/null | awk '/Mem:/{print \"mem_total=\"$2; print \"mem_used=\"$3}'",
@@ -638,17 +655,21 @@ const GUEST_PROBE = [
   'echo "tmux_clients=$(tmux list-clients -t main 2>/dev/null | wc -l | tr -d \\ )"',
   'echo "uptime=$(cut -d. -f1 /proc/uptime)"',
   `cd ${config.guestWorkdir} 2>/dev/null && echo "git_branch=$(git branch --show-current 2>/dev/null)"`,
+  `echo "workdir_bytes=$(du -sb ${config.guestWorkdir} 2>/dev/null | cut -f1)"`,
+  `cd ${config.guestWorkdir} 2>/dev/null && echo "git_dirty=$(git status --porcelain 2>/dev/null | wc -l | tr -d \\ )"`,
   optionalAppProbe(),
   "true", // a missing optional app must not make the whole probe look like a dead VM
 ].join("; ");
+const GUEST_PROBE_TIMEOUT_MS = 60_000; // the slow half can take this long on a big repo
 
 /** Full detail view for one project: DB record + live VM state, resource
- *  usage (incl. CPU %), and in-guest probes (disk, workdir, tmux). Requests for
- *  the same project that overlap share one round of queries. */
-export function projectDetails(id: string) {
+ *  usage (incl. CPU %), and the cached in-guest probe. Requests for the same
+ *  project that overlap share one round of queries. `refresh` skips the probe
+ *  cache (the page's refresh button). */
+export function projectDetails(id: string, opts: { refresh?: boolean } = {}) {
   let pending = detailsInFlight.get(id);
-  if (!pending) {
-    pending = loadDetails(id).finally(() => detailsInFlight.delete(id));
+  if (!pending || opts.refresh) {
+    pending = loadDetails(id, opts).finally(() => detailsInFlight.delete(id));
     detailsInFlight.set(id, pending);
   }
   return pending;
@@ -665,13 +686,33 @@ export function guestUnreachable(r: { exitCode: number; stderr?: string } | null
   return /XPC connection error|container system start|apiserver is not running/i.test(r.stderr ?? "");
 }
 
+/** Workdir disk usage, shared for a few seconds: the page polls every 1.5 s and
+ *  one `df` per poll is pointless. `stats` still samples CPU/memory each time
+ *  (with its own floor). */
+const dfCache = new Map<string, { at: number; total: number | null; used: number | null }>();
+async function workdirDf(ref: string): Promise<{ total: number | null; used: number | null }> {
+  const hit = dfCache.get(ref);
+  if (hit && Date.now() - hit.at < 5_000) return hit;
+  let total: number | null = null, used: number | null = null;
+  const df = await driver.exec(ref, ["sh", "-c",
+    `df -B1 ${config.guestWorkdir} 2>/dev/null | tail -1 | awk '{print $2" "$3}'`,
+  ], { timeoutMs: 2_500 }).catch(() => null);
+  if (df?.exitCode === 0) {
+    const [t, u] = df.stdout.trim().split(/\s+/).map(Number);
+    if (Number.isFinite(t) && Number.isFinite(u)) { total = t; used = u; }
+  }
+  const fresh = { at: Date.now(), total, used };
+  dfCache.set(ref, fresh);
+  return fresh;
+}
+
 /** A small, frequently polled snapshot for the detail page's live usage
  *  graph: CPU, memory and disk, without the heavier guest probe. */
 export async function projectResources(id: string) {
   const p = getProject(id);
   if (!p) throw new Error("project not found");
   const ref = refFor(p.name);
-  const info = await driver.inspect(ref).catch(() => null);
+  const info = await inspectCached(ref).catch(() => null);
   const running = info?.state === "running";
   const state = settle(p, info);
   const memoryLimitBytes = p.memory_mb ? p.memory_mb * 1024 * 1024 : info?.memoryLimitBytes ?? null;
@@ -682,14 +723,15 @@ export async function projectResources(id: string) {
     };
   }
   const live = await liveStats(ref, info?.cpus, 0);
-  let diskUsedBytes: number | null = null, diskTotalBytes: number | null = null;
-  const df = await driver.exec(ref, ["sh", "-c",
-    `df -B1 ${config.guestWorkdir} 2>/dev/null | tail -1 | awk '{print $2" "$3}'`,
-  ], { timeoutMs: 2_500 }).catch(() => null);
-  if (df?.exitCode === 0) {
-    const [total, used] = df.stdout.trim().split(/\s+/).map(Number);
-    if (Number.isFinite(total) && Number.isFinite(used)) { diskTotalBytes = total; diskUsedBytes = used; }
-  }
+  // the detail probe already reads the workdir's filesystem; use that while it
+  // is fresh instead of another `df` (Q-03)
+  const probed = peekGuestProbe(ref);
+  const probedAt = probeAgeMsOf(ref);
+  const probedTotal = Number(probed.disk_total), probedUsed = Number(probed.disk_used);
+  const df = Number.isFinite(probedTotal) && Number.isFinite(probedUsed) && probedAt != null && probedAt < config.probeTtlMs
+    ? { total: probedTotal, used: probedUsed }
+    : await workdirDf(ref);
+  const diskUsedBytes = df.used, diskTotalBytes = df.total;
   const memoryUsed = live.stats?.memoryUsageBytes ?? null;
   const memoryLimit = live.stats?.memoryLimitBytes ?? memoryLimitBytes;
   const netRx = live.stats?.networkRxBytes ?? null;
@@ -740,12 +782,12 @@ export function startResourceSampler(): void {
   setInterval(tick, 30_000);
 }
 
-async function loadDetails(id: string) {
+async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
   const p = getProject(id);
   if (!p) throw new Error("project not found");
   const ref = refFor(p.name);
 
-  const info = await driver.inspect(ref).catch(() => null);
+  const info = await inspectCached(ref).catch(() => null);
   const running = info?.state === "running";
   const state = settle(p, info);
 
@@ -756,18 +798,24 @@ async function loadDetails(id: string) {
   let partial = false; // some readings are still on their way — ask again shortly
   let probeIncomplete = false; // the probe was too slow, but the VM did answer a trivial command
   let unresponsive = false; // up as far as the runtime knows, but not answering
+  let probeAgeMs: number | null = null;
+  let probeStale = true;
   if (running) {
-    // only the guest probe is waited for; see vitals.ts for the other two
-    const [g, live, tc] = await Promise.all([
-      driver.exec(ref, ["sh", "-c", GUEST_PROBE], { timeoutMs: QUERY_TIMEOUT_MS }).catch(() => null),
+    // the cached probe answers at once (it refreshes behind the request); see
+    // core/probecache.ts and vitals.ts for the other two
+    const [probe, live, tc] = await Promise.all([
+      guestProbeSnapshot(ref, GUEST_PROBE, {
+        timeoutMs: GUEST_PROBE_TIMEOUT_MS, refresh: opts.refresh, firstWaitMs: 1_500,
+      }),
       liveStats(ref, info?.cpus),
       liveToolchain(ref),
     ]);
-    if (g) guest = kv(g.stdout);
-    if (guestUnreachable(g)) {
-      // Ask the agent something trivial, twice, before calling a running VM
-      // "not responding": a busy guest can miss the probe's 8 s without being
-      // dead, and the fix (Stop/Start) is disruptive enough to be sure.
+    guest = probe.guest;
+    probeAgeMs = probe.ageMs;
+    probeStale = probe.stale;
+    if (!Object.keys(guest).length && !probe.pending) {
+      // nothing cached and the probe has already failed: ask the agent
+      // something trivial, twice, before calling a running VM "not responding"
       let alive = false;
       for (let attempt = 0; attempt < 2 && !alive; attempt++) {
         if (attempt) await Bun.sleep(300);
@@ -776,12 +824,9 @@ async function loadDetails(id: string) {
       unresponsive = !alive;
       probeIncomplete = alive;
     }
-    // the expensive readings (workdir size, dirty files) come from a cache the
-    // refresh fills in when it can; the cheap ones above always win
-    if (!unresponsive) guest = { ...slowGuestProbe(ref), ...guest };
     ({ stats, cpuPercent } = live);
     toolchain = tc.tools;
-    partial = live.pending || tc.pending;
+    partial = live.pending || tc.pending || probe.pending;
   }
 
   const num = (v: string | undefined) => (v ? Number(v) : null);
@@ -812,6 +857,8 @@ async function loadDetails(id: string) {
     created_at: p.created_at,
     partial,
     unresponsive,
+    probeAgeMs,
+    probeStale,
     live: info,
     resources: {
       cpus: info?.cpus ?? p.cpus ?? null,
@@ -929,6 +976,7 @@ export async function setProjectApp(id: string, appId: unknown, install: boolean
       db.query("UPDATE projects SET optional_apps = ? WHERE id = ?")
         .run(JSON.stringify(ids.filter((x) => x !== app.id)), id);
       logEvent(id, "app.removed", app.label);
+      invalidateGuestProbe(ref); // the probe reports installed apps
       return { id: app.id, installed: false, version: null };
     }
     logEvent(id, "app.install", `${app.label} — installing`);
@@ -937,6 +985,7 @@ export async function setProjectApp(id: string, appId: unknown, install: boolean
     if (!ids.includes(app.id)) ids.push(app.id);
     db.query("UPDATE projects SET optional_apps = ? WHERE id = ?").run(JSON.stringify(ids), id);
     logEvent(id, "app.installed", `${app.label}${version ? ` ${version}` : ""}`);
+    invalidateGuestProbe(ref); // the probe reports installed apps
     return { id: app.id, installed: true, version };
   } catch (e) {
     logEvent(id, "app.error", `${app.label}: ${e instanceof Error ? e.message : e}`);
@@ -996,7 +1045,7 @@ export async function destroyProject(id: string): Promise<void> {
     closeProjectSocket(id);
     clearProjectApprovals(id);
     clearProjectFeed(id);
-    forgetVitals(refFor(getProject(id)?.name ?? ""));
+    forgetVm(refFor(p.name));
     logEvent(id, "destroy.cleanup", "vault access, rules, forwards, routes and links removed");
     db.query("UPDATE projects SET state = 'destroyed' WHERE id = ?").run(id);
     logEvent(id, "destroy");
@@ -1038,7 +1087,7 @@ export async function rebuildProject(id: string): Promise<ProjectRow> {
   db.query("UPDATE projects SET state = 'creating', error = NULL, image = ? WHERE id = ?").run(image, id);
   try {
     await driver.destroy(refFor(p.name)); // tear down the old VM; keep row + secrets + rules
-    forgetVitals(refFor(p.name));
+    forgetVm(refFor(p.name));
     clearProjectApprovals(id);
     clearProjectFeed(id);
     await provisionVM(getProject(id)!); // fresh row (current image) → secrets re-injected inside
@@ -1078,7 +1127,7 @@ function settle(p: ProjectRow, info: ProjectInfo | null | undefined): string {
     return "starting";
   }
   db.query("UPDATE projects SET state = ? WHERE id = ?").run(info.state, p.id);
-  if (info.state !== "running") forgetVitals(info.ref);
+  if (info.state !== "running") forgetVm(info.ref);
   return info.state;
 }
 
@@ -1099,7 +1148,7 @@ export async function stopProject(id: string): Promise<ProjectRow> {
     throw e;
   } finally {
     changing.delete(id);
-    forgetVitals(ref);
+    forgetVm(ref);
   }
   return getProject(id)!;
 }
@@ -1163,7 +1212,7 @@ export async function startProject(id: string): Promise<ProjectRow> {
     throw e;
   } finally {
     changing.delete(id);
-    forgetVitals(ref);
+    forgetVm(ref);
   }
   return getProject(id)!;
 }
@@ -1188,6 +1237,7 @@ export async function setProjectMemory(id: string, memory: unknown) {
   try {
     await driver.setMemory(ref, memoryMB);
     db.query("UPDATE projects SET memory_mb = ? WHERE id = ?").run(memoryMB, id);
+    forgetVm(ref); // a stopped VM's recorded size changed
   } finally {
     // back up either way — with the new size, or as it was
     if (wasRunning) await startProject(id);
@@ -1220,6 +1270,7 @@ export async function setProjectCpus(id: string, cpus: unknown) {
   try {
     await driver.setCpus(ref, count);
     db.query("UPDATE projects SET cpus = ? WHERE id = ?").run(count, id);
+    forgetVm(ref); // a stopped VM's recorded count changed
   } finally {
     // back up either way — with the new count, or as it was
     if (wasRunning) await startProject(id);
@@ -1237,20 +1288,29 @@ export async function setProjectCpus(id: string, cpus: unknown) {
 }
 
 // The branch each VM has checked out, for the projects list. Asking a VM costs
-// an exec, so it is asked at most every few seconds; the answer is kept in the
-// database, so a stopped VM — or a restarted supervisor — still shows the last one.
-const BRANCH_TTL_MS = 5000;
+// an exec, so it is asked at most every config.branchTtlMs (30 s); the answer is
+// kept in the database, so a stopped VM — or a restarted supervisor — still
+// shows the last one. Actions that can change it call noteBranch/touchBranch,
+// which makes the next poll ask at once.
 const branchAsked = new Map<string, { at: number; asking?: Promise<void> }>();
+function markBranchAsked(id: string): void {
+  const e = branchAsked.get(id);
+  if (e) e.at = Date.now(); else branchAsked.set(id, { at: Date.now() });
+}
 /** Record the branch a VM has checked out, whoever found out. Returns it. */
 export function noteBranch(id: string, branch: string): string {
   db.query("UPDATE projects SET branch = ? WHERE id = ? AND branch IS NOT ?").run(branch, id, branch);
-  const e = branchAsked.get(id);
-  if (e) e.at = Date.now(); else branchAsked.set(id, { at: Date.now() });
+  markBranchAsked(id);
   return branch;
+}
+/** The branch may have changed (a commit, merge, sync, push): ask the VM on
+ *  the next poll instead of waiting out the TTL. */
+export function touchBranch(id: string): void {
+  markBranchAsked(id);
 }
 async function liveBranch(p: ProjectRow, running: boolean): Promise<string | null> {
   let e = branchAsked.get(p.id);
-  if (running && (!e || Date.now() - e.at > BRANCH_TTL_MS)) {
+  if (running && (!e || Date.now() - e.at > config.branchTtlMs)) {
     const first = !e;
     if (!e) branchAsked.set(p.id, (e = { at: 0 }));
     const entry = e;
@@ -1266,11 +1326,28 @@ async function liveBranch(p: ProjectRow, running: boolean): Promise<string | nul
   return getProject(p.id)?.branch ?? (isEmptyProject(p) ? null : branchFor(p.name));
 }
 
+/** `driver.list()` is shared for a second between the projects list, its
+ *  refresh and anything else asking during the same tick. */
+let liveList: { at: number; value: ProjectInfo[]; running: Promise<ProjectInfo[]> | null } = { at: 0, value: [], running: null };
+function listLiveVms(): Promise<ProjectInfo[]> {
+  if (liveList.running) return liveList.running;
+  if (liveList.at && Date.now() - liveList.at < 1_000) return Promise.resolve(liveList.value);
+  const p = driver.list().then((value) => { liveList.value = value; liveList.at = Date.now(); return value; })
+    .catch(() => []).finally(() => { liveList.running = null; });
+  liveList.running = p;
+  return p;
+}
+/** A VM was created, started, stopped or destroyed: do not reuse the old list. */
+export function forgetLiveList(): void {
+  liveList.at = 0;
+}
+
 export async function projectsWithLiveState() {
   const rows = listProjects();
   const live = new Map(
-    (await driver.list().catch(() => [])).map((w) => [w.ref, w]),
+    (await listLiveVms()).map((w) => [w.ref, w]),
   );
+  const tokens = hasGitTokenMap(rows);
   const current = await Promise.all(rows.map((r) => liveBranch(r, settle(r, live.get(refFor(r.name))) === "running")));
   return rows.map((r, i) => ({
     branch: current[i],
@@ -1285,7 +1362,7 @@ export async function projectsWithLiveState() {
     empty: isEmptyProject(r),
     source_branch: r.source_branch,
     git_remote: r.git_remote,
-    has_git_token: hasGitToken(r),
+    has_git_token: tokens.get(r.id) ?? false,
     error: r.error,
     created_at: r.created_at,
     apps: JSON.parse(r.apps),

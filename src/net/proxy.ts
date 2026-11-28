@@ -21,11 +21,12 @@ import { mkdirSync, rmSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { config, runDir } from "../config";
+import { perfCount, perfTime } from "../perf";
 import { ensureGuestTools, startGuestRelay } from "./guest";
 import { db } from "../db";
 import { logEvent } from "../db";
 import { getDriver } from "../driver";
-import { ensureCA, certForHost, leafKey, caCertPem, caReady } from "./ca";
+import { ensureCA, certificateForHost, leafKey, caCertPem, caReady, premintHost } from "./ca";
 import { evaluate, applyHeaders } from "./rules";
 import { requestApproval } from "./approvals";
 import { inSetup } from "./setup";
@@ -42,32 +43,44 @@ const driver = getDriver();
 // local copy of core/projects' refFor to avoid a proxy<->projects import cycle
 const refFor = (name: string) => `sadbox-${name}`;
 
+// Upstream keep-alive: a page load or a git fetch opens many connections to
+// one host; reusing them saves a handshake each (Q-10). An idle socket the
+// upstream closes is retried once (see `send`).
+const agentOptions = { keepAlive: true, keepAliveMsecs: 30_000, maxSockets: 64, maxFreeSockets: 16, timeout: 60_000 } as const;
+const httpAgent = new http.Agent(agentOptions);
+const httpsAgent = new https.Agent(agentOptions);
+
 // ---- guest IP -> project, refreshed from the driver ----
 let ipMap = new Map<string, { id: string; name: string }>();
 let ipMapAt = 0;
+let ipMapLoading: Promise<void> | null = null;
 
 const ipMapRows = () => db.query<{ id: string; name: string }, []>(
   "SELECT id, name FROM projects WHERE state != 'destroyed'").all();
 
+/** One refresh at a time: a burst of connections from a VM used to start a
+ *  `driver.list()` per connection (Q-09 #7). */
 async function refreshIpMap(): Promise<void> {
-  const live = await driver.list().catch(() => []);
-  const rows = db.query<{ id: string; name: string }, []>(
-    "SELECT id, name FROM projects WHERE state != 'destroyed'",
-  ).all();
-  const byRef = new Map(rows.map((p) => [refFor(p.name), p]));
-  const m = new Map<string, { id: string; name: string }>();
-  for (const info of live) {
-    if (!info.address) continue;
-    const p = byRef.get(info.ref);
-    if (p) m.set(info.address, p);
-  }
-  ipMap = m;
-  ipMapAt = Date.now();
+  if (ipMapLoading) return ipMapLoading;
+  ipMapLoading = (async () => {
+    const live = await driver.list().catch(() => []);
+    const rows = ipMapRows();
+    const byRef = new Map(rows.map((p) => [refFor(p.name), p]));
+    const m = new Map<string, { id: string; name: string }>();
+    for (const info of live) {
+      if (!info.address) continue;
+      const p = byRef.get(info.ref);
+      if (p) m.set(info.address, p);
+    }
+    ipMap = m;
+    ipMapAt = Date.now();
+  })().finally(() => { ipMapLoading = null; });
+  return ipMapLoading;
 }
 
 async function projectForIp(ip: string): Promise<{ id: string; name: string } | null> {
   const norm = ip.replace(/^::ffff:/, "");
-  if (Date.now() - ipMapAt > 3000) await refreshIpMap().catch(() => {});
+  if (Date.now() - ipMapAt > 10_000) await refreshIpMap().catch(() => {});
   let p = ipMap.get(norm);
   if (!p) { await refreshIpMap().catch(() => {}); p = ipMap.get(norm); }
   return p ?? null;
@@ -77,7 +90,7 @@ async function projectForIp(ip: string): Promise<{ id: string; name: string } | 
 // projectId is set when the client came in over that project's own socket (a
 // network-less VM); legacy VMs on a real network are identified by source IP.
 type Ctx = { scheme: "http" | "https"; clientIp: string; projectId?: string; connectHost?: string; connectPort?: number };
-const ctxByPort = new Map<number, Ctx>();
+const ctxByPort = new Map<string, Ctx>();
 
 /** Split "host", "host:port" or "[v6]:port" — `def` when no port is given. */
 function splitHostPort(s: string, def: number): { host: string; port: number } {
@@ -101,10 +114,15 @@ function splitHostPort(s: string, def: number): { host: string; port: number } {
 type Reach = "self" | "private" | "public";
 
 function ownAddresses(): Set<string> {
+  // interfaces change rarely (a VPN comes up, Wi-Fi switches); 30 s is short
+  // enough to notice and long enough to skip the scan per request
+  if (ownCache && Date.now() - ownCache.at < 30_000) return ownCache.value;
   const s = new Set<string>();
   for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) s.add(i.address.toLowerCase());
+  ownCache = { at: Date.now(), value: s };
   return s;
 }
+let ownCache: { at: number; value: Set<string> } | null = null;
 
 /** An address without brackets, a zone suffix or an IPv4-mapped IPv6 prefix. */
 function bareAddress(addr: string): string {
@@ -137,9 +155,33 @@ export function classifyAddress(addr: string, own: Set<string> = ownAddresses())
 const REACH_RANK: Record<Reach, number> = { public: 0, private: 1, self: 2 };
 
 /** Resolve a target and classify it by the most sensitive address it maps to.
- *  `loopback` is true when any of its addresses is loopback (or unspecified). */
+ *  `loopback` is true when any of its addresses is loopback (or unspecified).
+ *  A result is cached for a short time (Q-09): the address that was classified
+ *  is the address the connection is made to, so a cached answer cannot open a
+ *  different destination than the one that was checked. */
+const DNS_TTL_MS = 30_000;
+const DNS_MISS_TTL_MS = 15_000; // negative answers too, or a dead name is re-asked per request
+const dnsCache = new Map<string, { at: number; result: { address: string; reach: Reach; loopback: boolean } | null }>();
+
 export async function resolveTarget(host: string): Promise<{ address: string; reach: Reach; loopback: boolean } | null> {
-  const bare = host.replace(/^\[|\]$/g, "");
+  const bare = host.replace(/^\[|\]$/g, "").toLowerCase();
+  const cached = config.proxyCache && process.env.NODE_ENV !== "test" ? dnsCache.get(bare) : undefined;
+  if (cached && Date.now() - cached.at < (cached.result ? DNS_TTL_MS : DNS_MISS_TTL_MS)) {
+    perfCount("proxy.dns.hit");
+    return cached.result;
+  }
+  const t0 = performance.now();
+  const result = await resolveUncached(bare);
+  perfTime("proxy.dns", performance.now() - t0);
+  perfCount("proxy.dns.lookup");
+  if (config.proxyCache && process.env.NODE_ENV !== "test") {
+    dnsCache.set(bare, { at: Date.now(), result });
+    if (dnsCache.size > 1_024) for (const k of [...dnsCache.keys()].slice(0, 256)) dnsCache.delete(k);
+  }
+  return result;
+}
+
+async function resolveUncached(bare: string): Promise<{ address: string; reach: Reach; loopback: boolean } | null> {
   if (bare === "localhost" || bare.endsWith(".localhost")) return { address: "127.0.0.1", reach: "self", loopback: true };
   let addrs: string[];
   if (net.isIP(bare)) addrs = [bare];
@@ -215,7 +257,7 @@ function decoderFor(encoding: string | undefined): Transform | null | undefined 
 // ---- the request handler (shared by the http + per-host https servers) ----
 function makeHandler(scheme: "http" | "https") {
   return async (req: IncomingMessage, res: ServerResponse) => {
-    const ctx = ctxByPort.get(req.socket.remotePort!) ?? { scheme, clientIp: "" };
+    const ctx = ctxByPort.get(serverCtxKey(req.socket)) ?? { scheme, clientIp: "" };
     let host: string, path: string, port: number;
     if (scheme === "https") {
       host = splitHostPort(req.headers.host || ctx.connectHost || "", 443).host;
@@ -266,27 +308,33 @@ function makeHandler(scheme: "http" | "https") {
 
     // link names are handled before a request gets here (see acceptClient); one
     // arriving any other way — a Host header inside some other tunnel — is refused
-    const target = linkTarget(host) !== undefined
-      ? { address: "", reach: "self" as Reach, loopback: true }
-      : await resolveTarget(host);
+    const isLink = linkTarget(host) !== undefined;
+    // Rules come first: a blocked host is answered without a DNS lookup (Q-09).
+    // An allowed host is then resolved through the cached resolver, and the
+    // address that was classified is the address the connection goes to.
     let verdict = evaluate(projectId, { host, path, method });
-    // This machine, and any name that resolves to it, needs an explicit rule
-    // for exactly that host; loopback and sadbox's own ports are never opened.
+    let target: { address: string; reach: Reach; loopback: boolean } | null =
+      isLink ? { address: "", reach: "self", loopback: true } : null;
     let selfBlocked = false;
-    if (target?.reach === "self") {
-      if (verdict.decision !== "block" && !mayReachSelf(verdict, target, port)) {
-        verdict = { decision: "block" };
-        selfBlocked = true;
-      }
-    } else {
-      // a LAN address needs a rule that names it — "*" was not written with it in mind
-      const lan = target?.reach === "private";
-      if (lan && verdict.decision === "allow" && verdict.rule?.host === "*") verdict = { decision: "ask" };
-      if (verdict.decision === "ask") {
-        if (!projectId) verdict = { decision: "block" }; // unknown source: deny
-        // the supervisor's own provisioning (clone, apt) — nobody is there to approve
-        else if (inSetup(projectId) && !lan) verdict = { decision: "allow" };
-        else verdict = { decision: await requestApproval({ projectId, host, method, scheme, path }) };
+    if (verdict.decision !== "block") {
+      if (!isLink) target = await resolveTarget(host);
+      // This machine, and any name that resolves to it, needs an explicit rule
+      // for exactly that host; loopback and sadbox's own ports are never opened.
+      if (target?.reach === "self") {
+        if (!mayReachSelf(verdict, target, port)) {
+          verdict = { decision: "block" };
+          selfBlocked = true;
+        }
+      } else {
+        // a LAN address needs a rule that names it — "*" was not written with it in mind
+        const lan = target?.reach === "private";
+        if (lan && verdict.decision === "allow" && verdict.rule?.host === "*") verdict = { decision: "ask" };
+        if (verdict.decision === "ask") {
+          if (!projectId) verdict = { decision: "block" }; // unknown source: deny
+          // the supervisor's own provisioning (clone, apt) — nobody is there to approve
+          else if (inSetup(projectId) && !lan) verdict = { decision: "allow" };
+          else verdict = { decision: await requestApproval({ projectId, host, method, scheme, path }) };
+        }
       }
     }
     if (verdict.decision === "allow" && !target) {
@@ -372,60 +420,72 @@ function makeHandler(scheme: "http" | "https") {
     }
 
     const mod = scheme === "https" ? https : http;
-    const up = mod.request(
-      // connect to the address that was classified; Host header + SNI keep the name
-      { host: target!.address, port, method, path: creds?.path ?? path, headers: headers as any, ...(net.isIP(host) ? {} : { servername: host }) },
-      (upRes) => {
-        const out: Record<string, unknown> = { ...upRes.headers };
-        // a real secret value never reaches the VM, even echoed back in a header…
-        const redacted = projectId ? redactResponse(projectId, out) : [];
-        if (projectId) applyHeaders(projectId, host, "response", out);
-        // …or in a textual body (decoded first if compressed; sent on uncompressed)
-        const status = upRes.statusCode || 502;
-        const hasBody = method !== "HEAD" && status !== 204 && status !== 304;
-        const decoder = decoderFor(upRes.headers["content-encoding"] as string | undefined);
-        const redactor = projectId && hasBody && decoder !== undefined && textualType(String(upRes.headers["content-type"] || ""))
-          ? bodyRedactor(projectId) : null;
-        if (redactor) {
-          delete out["content-length"];
-          if (decoder) delete out["content-encoding"];
-        }
-        try { res.writeHead(status, out as any); } catch {}
-        upRes.on("data", (c: Buffer) => { respBytes += c.length; });
-        const done = () => log(projectId, {
-          id: rid(), ts: started, method, scheme, host, path, status: upRes.statusCode ?? null,
-          decision: "allowed", ruleId: verdict.rule?.id ?? null, reqBytes, respBytes, durationMs: Date.now() - started,
-          ...credLog([...new Set([...redacted, ...(redactor?.redacted ?? [])])]),
-        });
-        if (!redactor) {
-          upRes.pipe(res);
-          upRes.on("end", done);
+    const agent = scheme === "https" ? httpsAgent : httpAgent;
+    const send = (allowRetry: boolean) => {
+      const up = mod.request(
+        // connect to the address that was classified; Host header + SNI keep the name
+        { host: target!.address, port, method, path: creds?.path ?? path, headers: headers as any, agent,
+          ...(net.isIP(host) ? {} : { servername: host }) },
+        (upRes) => {
+          const out: Record<string, unknown> = { ...upRes.headers };
+          // a real secret value never reaches the VM, even echoed back in a header…
+          const redacted = projectId ? redactResponse(projectId, out) : [];
+          if (projectId) applyHeaders(projectId, host, "response", out);
+          // …or in a textual body (decoded first if compressed; sent on uncompressed)
+          const status = upRes.statusCode || 502;
+          const hasBody = method !== "HEAD" && status !== 204 && status !== 304;
+          const decoder = decoderFor(upRes.headers["content-encoding"] as string | undefined);
+          const redactor = projectId && hasBody && decoder !== undefined && textualType(String(upRes.headers["content-type"] || ""))
+            ? bodyRedactor(projectId) : null;
+          if (redactor) {
+            delete out["content-length"];
+            if (decoder) delete out["content-encoding"];
+          }
+          try { res.writeHead(status, out as any); } catch {}
+          upRes.on("data", (c: Buffer) => { respBytes += c.length; });
+          const done = () => log(projectId, {
+            id: rid(), ts: started, method, scheme, host, path, status: upRes.statusCode ?? null,
+            decision: "allowed", ruleId: verdict.rule?.id ?? null, reqBytes, respBytes, durationMs: Date.now() - started,
+            ...credLog([...new Set([...redacted, ...(redactor?.redacted ?? [])])]),
+          });
+          if (!redactor) {
+            upRes.pipe(res);
+            upRes.on("end", done);
+            return;
+          }
+          const scrub = new Transform({
+            transform(chunk: Buffer, _enc, cb) { cb(null, redactor.write(chunk)); },
+            flush(cb) { cb(null, redactor.end()); },
+          });
+          const fail = () => { try { res.destroy(); } catch {} };
+          (decoder ? upRes.pipe(decoder).on("error", fail) : upRes).pipe(scrub).pipe(res);
+          scrub.on("end", done);
+        },
+      );
+      up.on("error", (e: Error) => {
+        // A keep-alive socket the upstream closed between requests is retried
+        // once, as long as no body bytes went out (Q-10).
+        if (allowRetry && reqBytes === 0 && !sendBody && !held && !res.headersSent
+            && /ECONNRESET|EPIPE|ECONNABORTED|socket hang up/i.test(e.message)) {
+          send(false);
           return;
         }
-        const scrub = new Transform({
-          transform(chunk: Buffer, _enc, cb) { cb(null, redactor.write(chunk)); },
-          flush(cb) { cb(null, redactor.end()); },
+        try { res.writeHead(502, { "content-type": "text/plain" }); res.end(`sadbox: upstream error: ${e.message}\n`); } catch {}
+        log(projectId, {
+          id: rid(), ts: started, method, scheme, host, path, status: 502, decision: "allowed",
+          ruleId: verdict.rule?.id ?? null, reqBytes, respBytes, durationMs: Date.now() - started, error: e.message,
+          ...credLog(),
         });
-        const fail = () => { try { res.destroy(); } catch {} };
-        (decoder ? upRes.pipe(decoder).on("error", fail) : upRes).pipe(scrub).pipe(res);
-        scrub.on("end", done);
-      },
-    );
-    up.on("error", (e: Error) => {
-      try { res.writeHead(502, { "content-type": "text/plain" }); res.end(`sadbox: upstream error: ${e.message}\n`); } catch {}
-      log(projectId, {
-        id: rid(), ts: started, method, scheme, host, path, status: 502, decision: "allowed",
-        ruleId: verdict.rule?.id ?? null, reqBytes, respBytes, durationMs: Date.now() - started, error: e.message,
-        ...credLog(),
       });
-    });
-    if (sendBody) up.end(sendBody);
-    else if (held) {
-      // held back but too large to swap: what was read, then the rest as it comes
-      for (const c of held.chunks) { up.write(c); reqBytes += c.length; }
-      req.pipe(up);
-      req.resume();
-    } else req.pipe(up);
+      if (sendBody) up.end(sendBody);
+      else if (held) {
+        // held back but too large to swap: what was read, then the rest as it comes
+        for (const c of held.chunks) { up.write(c); reqBytes += c.length; }
+        req.pipe(up);
+        req.resume();
+      } else req.pipe(up);
+    };
+    send(true);
   };
 }
 
@@ -440,30 +500,61 @@ function log(projectId: string | null, entry: RequestEntry): void {
 let httpServer: http.Server | null = null;
 let httpPort = 0;
 const hostServers = new Map<string, Promise<number>>();
+const hostServerInstances = new Map<string, https.Server>();
+const MAX_HOST_SERVERS = 256;
 
+/** The loopback TLS server for one hostname, created on demand. The certificate
+ *  may be fresh but not yet valid on a lagging guest clock; wait for it, capped,
+ *  instead of delaying every other request (Q-10). */
 function serverForHost(host: string): Promise<number> {
   let pr = hostServers.get(host);
   if (pr) return pr;
   pr = (async () => {
-    const cert = await certForHost(host);
+    const minted = await certificateForHost(host);
+    const wait = minted.readyAt - Date.now();
+    if (wait > 0) await Bun.sleep(Math.min(wait, 10_000));
     return await new Promise<number>((resolve, reject) => {
-      const s = https.createServer({ key: leafKey(), cert }, makeHandler("https"));
+      const s = https.createServer({ key: leafKey(), cert: minted.cert }, makeHandler("https"));
       s.on("error", reject);
-      s.listen(0, "127.0.0.1", () => resolve((s.address() as net.AddressInfo).port));
+      s.listen(0, "127.0.0.1", () => {
+        hostServerInstances.set(host, s);
+        evictHostServers();
+        resolve((s.address() as net.AddressInfo).port);
+      });
     });
-  })().catch((e) => { hostServers.delete(host); throw e; });
+  })().catch((e) => { hostServers.delete(host); hostServerInstances.delete(host); throw e; });
   hostServers.set(host, pr);
   return pr;
 }
 
+/** A VM that visits many hosts must not leave a listener per host forever. The
+ *  cert/listener is made again on demand; existing connections are untouched. */
+function evictHostServers(): void {
+  while (hostServers.size > MAX_HOST_SERVERS) {
+    const oldest = hostServers.keys().next().value as string | undefined;
+    if (!oldest) return;
+    hostServers.delete(oldest);
+    const s = hostServerInstances.get(oldest);
+    hostServerInstances.delete(oldest);
+    try { s?.close(); } catch {}
+  }
+}
+
+/** Loopback connections are keyed by the client socket's address:port, so a
+ *  port reused by a new connection cannot inherit the old one's project. The
+ *  loopback client and the server that accepts it see the same pair from
+ *  opposite sides. */
+const clientCtxKey = (s: net.Socket) => `${bareAddress(s.localAddress || "")}:${s.localPort ?? 0}`;
+const serverCtxKey = (s: net.Socket) => `${bareAddress(s.remoteAddress || "")}:${s.remotePort ?? 0}`;
+
 function toLoopback(stream: net.Socket, port: number, ctx: Ctx, prefix?: Buffer): void {
   const lb = net.connect(port, "127.0.0.1", () => {
-    ctxByPort.set(lb.localPort!, ctx);
+    ctxByPort.set(clientCtxKey(lb), ctx);
     if (prefix && prefix.length) lb.write(prefix);
     stream.pipe(lb);
     lb.pipe(stream);
   });
-  lb.on("close", () => { if (lb.localPort) ctxByPort.delete(lb.localPort); });
+  lb.on("close", () => { ctxByPort.delete(clientCtxKey(lb)); });
   lb.on("error", () => { try { stream.destroy(); } catch {} });
   stream.on("error", () => { try { lb.destroy(); } catch {} });
 }
@@ -686,12 +777,27 @@ function acceptClient(socket: net.Socket, knownProject?: string, onActive?: () =
 }
 
 // ---- start ----
+/** Mint certificates for the hosts already known (vault bindings, git
+ *  remotes) so the first request to one does not wait for openssl. Wildcards
+ *  and `*` cannot be minted and are skipped; anything else is minted lazily. */
+function premintKnownHosts(): void {
+  const hosts = new Set<string>();
+  try {
+    for (const r of db.query<{ host: string }, []>("SELECT DISTINCT host FROM secret_bindings").all()) hosts.add(r.host);
+    for (const r of db.query<{ git_remote: string }, []>("SELECT git_remote FROM projects WHERE git_remote IS NOT NULL").all()) {
+      try { hosts.add(new URL(r.git_remote).hostname); } catch {}
+    }
+  } catch { /* a fresh database: nothing to pre-mint */ }
+  for (const h of hosts) premintHost(h);
+}
+
 let started = false;
 export async function startProxy(): Promise<void> {
   if (started) return;
   await ensureCA(); // throws if openssl is missing -> caller logs, UI/API still run
   started = true;
   startRequestLog(); // persisted request log: prune to the retention window, hourly
+  premintKnownHosts();
 
   httpServer = http.createServer(makeHandler("http"));
   await new Promise<void>((r) => httpServer!.listen(0, "127.0.0.1", () => r()));

@@ -1,8 +1,21 @@
 const $ = (s) => document.querySelector(s);
+// A couple of endpoints are read by several parts of the page at once (the nav
+// tree and the projects list both ask for /api/projects; the card and the nav
+// both ask for pending approvals). Share one answer for two seconds, and drop
+// it after any change (Q-05).
+const apiCache = new Map();
+const API_CACHE_MS = 2_000;
+const API_CACHEABLE = new Set(["/api/projects", "/api/net/pending"]);
 const api = async (path, opts = {}) => {
   // timeoutMs keeps a hung request (a slow probe, a stalled proxy) from
   // holding up the page's refresh loop forever
   const { timeoutMs, signal, ...rest } = opts;
+  const method = rest.method || "GET";
+  const cacheable = method === "GET" && API_CACHEABLE.has(path) && !rest.body;
+  if (cacheable) {
+    const hit = apiCache.get(path);
+    if (hit && Date.now() - hit.at < API_CACHE_MS) return hit.data;
+  }
   const r = await fetch(path, {
     headers: { "content-type": "application/json" },
     ...rest,
@@ -15,6 +28,8 @@ const api = async (path, opts = {}) => {
   }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || r.statusText);
+  if (cacheable) apiCache.set(path, { at: Date.now(), data });
+  else if (method !== "GET") apiCache.clear(); // an action may have changed what they would read
   return data;
 };
 
@@ -43,6 +58,8 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   const m = location.hash.match(/^#project\/([\w-]+)$/);
   if (m && lastDetail?.id === m[1]) renderDetail(m[1]).catch(() => {});
+  refreshNavTree(); // the polls were paused while hidden
+  if (!$("#view-home").hidden) refreshServiceStatus();
 });
 addEventListener("online", () => {
   const m = location.hash.match(/^#project\/([\w-]+)$/);
@@ -255,6 +272,22 @@ async function refreshNavTree() {
     return `<li><a href="#project/${p.id}" class="nav-sub ${p.id === activeId ? "active" : ""}">
       <span class="dot ${state}"></span>${p.name}${badge}</a></li>`;
   }).join("");
+}
+
+/** Update one project's approval badge in place, without re-fetching the list
+ *  (the network stream already knows the count). */
+function setNavBadge(id, n) {
+  const link = document.querySelector(`#nav-projects a[href="#project/${id}"]`);
+  if (!link) return;
+  let badge = link.querySelector(".nav-badge");
+  if (!n) { badge?.remove(); return; }
+  if (!badge) {
+    badge = document.createElement("span");
+    badge.className = "nav-badge";
+    badge.title = "request(s) awaiting approval";
+    link.appendChild(badge);
+  }
+  badge.textContent = String(n);
 }
 
 // ---- vault (docs/research/12) ----
@@ -2005,6 +2038,7 @@ function startResourceWatch(id) {
   paintResourceGraph(null);
   const tick = async () => {
     if (location.hash !== `#project/${id}`) { stopResourceWatch(); return; }
+    if (document.hidden) return; // an unseen graph needs no samples
     await pollResources(id);
   };
   resourceTimer = setInterval(tick, 1500);
@@ -2071,11 +2105,11 @@ async function renderDetail(id) {
   lastDetail = d;
   paintDetail(d);
   if (netId === id) setNetIsolation(d.live ? !!d.live.isolated : null);
-  // usage and tool versions were still being read — fetch again shortly rather
-  // than leaving the gaps until the regular refresh
+  // usage and tool versions were still being read — the regular 4 s tick
+  // picks them up, so do not hammer the VM a second later (Q-01)
   if (d.partial) {
     clearTimeout(partialTimer);
-    partialTimer = setTimeout(() => { if (location.hash === `#project/${id}`) renderDetail(id); }, 1000);
+    partialTimer = setTimeout(() => { if (location.hash === `#project/${id}`) renderDetail(id); }, 10_000);
   }
 }
 let partialTimer = null;
@@ -2647,10 +2681,12 @@ function connectNetStream(id) {
       renderLog();
     } else if (ev.type === "pending") {
       if (!netModel.pending.some((p) => p.id === ev.pending.id)) netModel.pending.push(ev.pending);
-      renderPending(); refreshNavTree();
+      renderPending();
+      setNavBadge(id, netModel.pending.length); // no list re-fetch per approval
     } else if (ev.type === "pending-resolved") {
       netModel.pending = netModel.pending.filter((p) => p.id !== ev.id);
-      renderPending(); refreshNavTree();
+      renderPending();
+      setNavBadge(id, netModel.pending.length);
       reloadNetRules(); // a timed/forever answer may have created a rule
     } else if (ev.type === "cutoff") {
       netModel.cutoff = ev.on; renderCutoff(); // switched here, in another tab, or over the API
@@ -3224,7 +3260,11 @@ $("#nav-signout").onclick = async (e) => {
 // boot: secrets cache first (for create-form checkboxes), then route
 refreshVault().catch(() => {}).then(() => { if (!location.hash) location.hash = "home"; else route(); });
 setInterval(() => {
+  if (document.hidden) return; // a background tab asks for nothing (Q-05)
   if (!$("#view-projects").hidden) refreshProjects();
   refreshNavTree(); // the sidebar is always visible — keep its state dots current
 }, 5000);
-setInterval(() => { if (!$("#view-home").hidden) refreshServiceStatus(); }, 5000);
+setInterval(() => {
+  if (document.hidden) return;
+  if (!$("#view-home").hidden) refreshServiceStatus();
+}, 5000);

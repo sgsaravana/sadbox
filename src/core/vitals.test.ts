@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "fs";
+import { config } from "../config";
 import { getDriver } from "../driver";
 import { makeProject } from "../../test/helpers";
 import { projectDetails, refFor } from "./projects";
@@ -8,6 +9,13 @@ import { cpuPercent, forgetVitals, liveStats } from "./vitals";
 const calls = (ref: string) => {
   const log = process.env.SADBOX_TEST_STATS_LOG!;
   return existsSync(log) ? readFileSync(log, "utf8").split("\n").filter((l) => l === ref).length : 0;
+};
+/** The stub logs once it is running; give it a moment (spawn latency varies). */
+const waitCalls = async (ref: string, n: number, ms = 3_000) => {
+  for (const until = Date.now() + ms; Date.now() < until;) {
+    if (calls(ref) >= n) return;
+    await Bun.sleep(50);
+  }
 };
 const sample = (at: number, cpuUsageUsec: number) => ({ at, stats: { cpuUsageUsec } as any });
 
@@ -35,7 +43,7 @@ describe("liveStats", () => {
 
     // a second look while the first sample is still being taken starts nothing new
     await liveStats(ref, 4, 50);
-    await Bun.sleep(150); // the stub logs a call once it is running
+    await waitCalls(ref, 1);              // the stub logs once it is running
     expect(calls(ref)).toBe(1);
 
     await Bun.sleep(900);
@@ -45,15 +53,22 @@ describe("liveStats", () => {
     expect(second.pending).toBe(false);
     expect(second.stats?.memoryUsageBytes).toBe(1048576);
     expect(second.cpuPercent).toBeNull(); // one sample so far
-    await Bun.sleep(150);
-    expect(calls(ref)).toBe(2);           // …and the next one is on its way
+    expect(calls(ref)).toBe(1);           // …and the floor holds the next one back
 
-    await Bun.sleep(750);
+    // after the floor, a look starts the next sample
+    await Bun.sleep(config.statsMinMs);
     const third = await liveStats(ref, 4, 50);
-    expect(third.cpuPercent).not.toBeNull();
+    expect(third.pending).toBe(false);
+    await waitCalls(ref, 2);
+    expect(calls(ref)).toBe(2);
+
+    // once the second sample is in, the two make a CPU percentage
+    await Bun.sleep(600);
+    const fourth = await liveStats(ref, 4, 50);
+    expect(fourth.cpuPercent).not.toBeNull();
     await Bun.sleep(700); // let the last sample finish
     forgetVitals(ref);
-  });
+  }, 15_000);
 
   test("a stats call that never answers is cut off", async () => {
     const t = Date.now();

@@ -5,6 +5,11 @@ import { config, dbPath } from "./config";
 mkdirSync(config.dataDir, { recursive: true });
 export const db = new Database(dbPath(), { create: true });
 db.run("PRAGMA journal_mode = WAL");
+// WAL + NORMAL: a commit no longer fsyncs on every log line, which is what the
+// create/destroy progress log does thousands of times. A power cut can lose the
+// last commits but not corrupt the database (docs/PERFORMANCE-IMPROVEMENT-PLAN Q-07).
+db.run("PRAGMA synchronous = NORMAL");
+db.run("PRAGMA busy_timeout = 5000");
 db.run("PRAGMA foreign_keys = ON");
 
 // --- migration: workers-era schema → projects-era (rename tables/columns) ---
@@ -247,6 +252,8 @@ db.run(`
     detail TEXT,
     at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
+db.run("CREATE INDEX IF NOT EXISTS events_project_id ON events(project_id, id)");
+db.run("CREATE INDEX IF NOT EXISTS events_at ON events(at)");
 
 // --- network proxy rules ---
 // Egress firewall for the per-project proxy. scope 'global' (project_id NULL)
@@ -338,6 +345,9 @@ db.run(`
     PRIMARY KEY (project_id, ts)
   )`);
 db.run("CREATE INDEX IF NOT EXISTS resource_samples_project_ts ON resource_samples(project_id, ts)");
+// the (project_id, ts) index is the primary key already; the prune walks by ts
+db.run("DROP INDEX IF EXISTS resource_samples_project_ts");
+db.run("CREATE INDEX IF NOT EXISTS resource_samples_ts ON resource_samples(ts)");
 
 // Inbound port forwards: a listener on the supervisor host (host_port) piped to
 // a port inside one project's VM (guest_port). host_port is unique across all
@@ -441,8 +451,60 @@ db.run(`
     expires_at INTEGER NOT NULL                -- ms since epoch
   )`);
 
+// Lookup indexes for the hot read paths (vault view, projects list, proxy
+// credential swap): without them these scan the whole table (Q-08).
+for (const [name, on] of [
+  ["project_secrets_secret", "project_secrets(secret_id)"],
+  ["secret_placeholders_secret", "secret_placeholders(secret_id)"],
+  ["vault_fetch_grants_secret", "vault_fetch_grants(secret_id)"],
+  ["port_forwards_project", "port_forwards(project_id)"],
+  ["forward_sessions_forward", "forward_sessions(forward_id)"],
+  ["project_links_to", "project_links(to_project)"],
+  ["net_requests_project_host", "net_requests(project_id, host, ts)"],
+] as const) {
+  db.run(`CREATE INDEX IF NOT EXISTS ${name} ON ${on}`);
+}
+
 export function logEvent(projectId: string | null, type: string, detail = "") {
   db.query("INSERT INTO events (project_id, type, detail) VALUES (?, ?, ?)").run(
     projectId, type, detail,
   );
+}
+
+/** Many events in one transaction: a verbose create used to commit (fsync) once
+ *  per line. Callers keep their own per-line trimming/redaction. */
+export function logEvents(projectId: string | null, rows: [type: string, detail: string][]): void {
+  if (!rows.length) return;
+  const insert = db.query("INSERT INTO events (project_id, type, detail) VALUES (?, ?, ?)");
+  db.transaction(() => { for (const [type, detail] of rows) insert.run(projectId, type, detail); })();
+}
+
+/** Drop the oldest events in chunks (one unbounded DELETE takes a write lock
+ *  for a long time). Bounded per call so startup and the hourly tick stay short. */
+export function pruneEvents(days = config.eventsDays, now = Date.now()): number {
+  const cutoff = new Date(now - days * 86_400_000).toISOString().replace("T", " ").slice(0, 19);
+  let total = 0;
+  for (let i = 0; i < 100; i++) {
+    const n = db.query(
+      "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE at < ? LIMIT 1000)",
+    ).run(cutoff).changes;
+    total += n;
+    if (n < 1000) break;
+  }
+  return total;
+}
+
+let eventsRetention: ReturnType<typeof setInterval> | null = null;
+/** Prune old progress events now, then hourly. */
+export function startEventRetention(): void {
+  if (eventsRetention) return;
+  const run = () => {
+    try {
+      const n = pruneEvents();
+      if (n) console.log(`event log: pruned ${n} row(s) older than ${config.eventsDays} days`);
+    } catch (e) { console.error(`⚠ event log prune: ${(e as Error).message}`); }
+  };
+  run();
+  eventsRetention = setInterval(run, 3_600_000);
+  eventsRetention.unref?.();
 }

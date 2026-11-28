@@ -49,6 +49,7 @@ through [`vfkit`](https://github.com/crc-org/vfkit) on an Intel Mac, and
   - [Agent logins and history](#agent-logins-and-history)
   - [Git setup and sync-back](#git-setup-and-sync-back)
   - [Project detail view](#project-detail-view)
+  - [Performance and tuning](#performance-and-tuning)
   - [Network proxy and isolation](#network-proxy-and-isolation)
   - [Port forwards, named routes and project links](#port-forwards-named-routes-and-project-links)
   - [Sign-in and sessions](#sign-in-and-sessions)
@@ -1004,6 +1005,25 @@ over vsock instead.
   agent history and logins; unsynced work inside the old VM is lost. Rebuild uses the **current** base
   image, so a project created before a tool was baked in (e.g. opencode) picks
   it up on rebuild.
+
+### Performance and tuning
+
+The detail view's guest probe (workdir size, `git status`, tmux counts) is
+cached and refreshed behind the page, and the live graph samples at most once
+every few seconds — a busy VM is not probed four times a second. Egress rules,
+vault metadata and DNS answers are cached for a couple of seconds inside the
+proxy and invalidated by any rule, binding or access change, so a block or an
+approval still applies to the very next request. Static files are gzipped and
+served with an `ETag` (a repeat load is a `304`).
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SADBOX_PROBE_TTL_MS` | `30000` | How long a project's detail probe is reused (5s–120s) |
+| `SADBOX_STATS_MIN_MS` | `3000` | Smallest gap between two CPU/memory samples of one VM |
+| `SADBOX_BRANCH_TTL_MS` | `30000` | How long a project's checked-out branch is trusted (5s–120s) |
+| `SADBOX_EVENTS_DAYS` | `30` | Retention of the `events` table (create/destroy progress logs) |
+| `SADBOX_PROXY_CACHE` | `1` | Set `0` to turn the proxy's rule/credential/DNS caches off |
+| `SADBOX_PERF` | unset | Set `1` for `/api/perf`: per-endpoint and per-driver timings, cache hits/misses |
 
 ### Network proxy and isolation
 

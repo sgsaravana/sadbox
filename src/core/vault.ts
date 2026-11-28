@@ -21,6 +21,8 @@ import { repeatableGuestExec } from "./guestops";
 import { dropItemPlaceholders, dropPlaceholders, existingPlaceholder, placeholderFor, prefixOf } from "./placeholders";
 import { normalizeHost } from "../net/rules";
 import { listFetchGrants, revokeFetchGrants } from "../net/fetchgrants";
+import { invalidateProxyCaches } from "../net/cache";
+import { premintHost } from "../net/ca";
 
 const ITEM_NAME = /^[A-Z][A-Z0-9_]*$/;
 
@@ -85,8 +87,48 @@ const projectsOf = (id: string) => db.query<{ project_id: string }, [string]>(
   "SELECT project_id FROM project_secrets WHERE secret_id = ? ORDER BY project_id",
 ).all(id).map((r) => r.project_id);
 
+/** Everything the view needs for many items at once, in a fixed number of
+ *  queries (the list used to run three per item). */
+interface ViewExtras {
+  bindings: Map<string, Binding[]>;
+  projects: Map<string, string[]>;
+  grants: Map<string, { projectId: string; expiresAt: string | null }[]>;
+}
+function groupBy<T>(rows: T[], key: (r: T) => string): Map<string, T[]> {
+  const out = new Map<string, T[]>();
+  for (const r of rows) { const k = key(r); const list = out.get(k); if (list) list.push(r); else out.set(k, [r]); }
+  return out;
+}
+function bulkViews(ids?: string[]): ViewExtras {
+  if (ids && !ids.length) return { bindings: new Map(), projects: new Map(), grants: new Map() };
+  const inList = ids ? ` WHERE secret_id IN (${ids.map(() => "?").join(",")})` : "";
+  const params = ids ?? [];
+  const bindings = db.query<Binding & { secret_id: string }, string[]>(
+    `SELECT * FROM secret_bindings${inList} ORDER BY secret_id, rowid`, // insertion order
+  ).all(...params);
+  const projects = db.query<{ secret_id: string; project_id: string }, string[]>(
+    `SELECT secret_id, project_id FROM project_secrets${inList} ORDER BY project_id`,
+  ).all(...params);
+  const grants = db.query<{ secret_id: string; project_id: string; expires_at: string | null }, string[]>(
+    `SELECT secret_id, project_id, expires_at FROM vault_fetch_grants${inList} ORDER BY created_at`,
+  ).all(...params);
+  const byProject = groupBy(projects, (p) => p.secret_id);
+  return {
+    bindings: groupBy(bindings, (b) => b.secret_id),
+    projects: new Map([...byProject].map(([k, v]) => [k, v.map((x) => x.project_id)])),
+    grants: new Map([...groupBy(grants, (g) => g.secret_id)].map(([k, v]) => [
+      k, v.map((g) => ({ projectId: g.project_id, expiresAt: g.expires_at })),
+    ])),
+  };
+}
+
 /** How an item is shown: a variable with its value, a secret without. */
-function view(r: ItemRow) {
+function view(r: ItemRow, extras?: ViewExtras, now = Date.now()) {
+  const bindings = extras ? extras.bindings.get(r.id) ?? [] : listBindings(r.id);
+  const projectIds = extras ? extras.projects.get(r.id) ?? [] : projectsOf(r.id);
+  const fetchGrants = extras
+    ? (extras.grants.get(r.id) ?? []).filter((g) => g.expiresAt == null || Date.parse(g.expiresAt) > now)
+    : listFetchGrants(r.id, now);
   return {
     id: r.id,
     name: r.name,
@@ -99,9 +141,9 @@ function view(r: ItemRow) {
     swapBody: !!r.swap_body,
     note: r.note ?? "",
     ...(r.kind === "variable" ? { value: decrypt(r.value_enc) } : {}),
-    bindings: listBindings(r.id),
-    projectIds: projectsOf(r.id),
-    fetchGrants: listFetchGrants(r.id), // projects that may fetch it without asking, now
+    bindings,
+    projectIds,
+    fetchGrants,
     created_at: r.created_at,
     updated_at: r.updated_at,
   };
@@ -109,7 +151,10 @@ function view(r: ItemRow) {
 export type ItemView = ReturnType<typeof view>;
 
 export function listItems(): ItemView[] {
-  return db.query<ItemRow, []>("SELECT * FROM secrets ORDER BY name, created_at").all().map(view);
+  const rows = db.query<ItemRow, []>("SELECT * FROM secrets ORDER BY name, created_at").all();
+  const extras = bulkViews();
+  const now = Date.now();
+  return rows.map((r) => view(r, extras, now));
 }
 
 export function getItem(id: string): ItemView {
@@ -212,6 +257,7 @@ export function createItem(input: ItemInput): ItemView {
     const grant = db.query("INSERT INTO project_secrets (project_id, secret_id, status) VALUES (?, ?, 'pending')");
     for (const pid of projectIds) grant.run(pid, id);
   })();
+  invalidateProxyCaches(); // the proxy may now need this item
   logEvent(null, "vault.create", `${name} (${kind}, ${type}, ${mode}${inEnv ? " + env" : ""})`);
   return getItem(id);
 }
@@ -254,6 +300,7 @@ export async function updateItem(id: string, patch: ItemPatch): Promise<ItemView
   if (value !== oldValue && prefixOf(value) !== prefixOf(oldValue)) dropItemPlaceholders(id);
   logEvent(null, "vault.update", `${r.name}${name !== r.name ? ` → ${name}` : ""}` +
     `${value !== oldValue ? " (value changed)" : ""}`);
+  invalidateProxyCaches();
   await reinject(projectsOf(id));
   return getItem(id);
 }
@@ -263,6 +310,7 @@ export async function deleteItem(id: string): Promise<void> {
   if (!r) throw new Error("vault item not found");
   const affected = projectsOf(id);
   db.query("DELETE FROM secrets WHERE id = ?").run(id); // access, bindings, placeholders cascade
+  invalidateProxyCaches();
   logEvent(null, "vault.delete", r.name);
   await reinject(affected); // the value stops reaching new shells
 }
@@ -285,6 +333,7 @@ export async function setItemProjects(id: string, projectIds: string[]): Promise
     const grant = db.query("INSERT OR IGNORE INTO project_secrets (project_id, secret_id, status) VALUES (?, ?, 'pending')");
     for (const pid of next) grant.run(pid, id);
   })();
+  invalidateProxyCaches(); // a project gained or lost this item
   logEvent(null, "vault.access", `${r.name}: ${next.length} project(s)`);
   await reinject([...new Set([...before, ...next])]);
   return getItem(id);
@@ -311,6 +360,7 @@ export function setProjectItems(projectId: string, itemIds: string[]) {
     const grant = db.query("INSERT INTO project_secrets (project_id, secret_id, status) VALUES (?, ?, 'pending')");
     for (const sid of next) grant.run(projectId, sid);
   })();
+  invalidateProxyCaches();
 }
 
 /** Destroy-time cleanup: the project loses its access and its placeholders.
@@ -319,6 +369,7 @@ export function purgeProjectVault(projectId: string) {
   dropPlaceholders(projectId);
   revokeFetchGrants(projectId);
   const n = db.query("DELETE FROM project_secrets WHERE project_id = ? RETURNING secret_id").all(projectId).length;
+  invalidateProxyCaches();
   if (n) logEvent(projectId, "vault.purge", `access to ${n} item(s) removed`);
 }
 
@@ -337,9 +388,11 @@ export function projectVaultView(projectId: string) {
     `SELECT s.*, ps.status FROM project_secrets ps JOIN secrets s ON s.id = ps.secret_id
      WHERE ps.project_id = ? ORDER BY s.name`,
   ).all(projectId);
+  const extras = bulkViews(rows.map((r) => r.id));
+  const now = Date.now();
   // a proxy item shows the placeholder this VM holds (not sensitive)
   return rows.map((r) => ({
-    ...view(r),
+    ...view(r, extras, now),
     status: r.status,
     ...(r.delivery === "proxy" ? { placeholder: existingPlaceholder(projectId, r.id) } : {}),
   }));
@@ -395,6 +448,8 @@ export function addBinding(secretId: string, input: BindingInput): Binding {
   const s = db.query<{ name: string }, [string]>("SELECT name FROM secrets WHERE id = ?").get(secretId);
   if (!s) throw new Error("vault item not found");
   const id = insertBinding(secretId, validBinding(input));
+  invalidateProxyCaches();
+  premintHost(input.host); // the first request to this host should not wait for a cert
   logEvent(null, "vault.bind", `${s.name} → ${input.host}`);
   return db.query<Binding, [string]>("SELECT * FROM secret_bindings WHERE id = ?").get(id)!;
 }
@@ -403,6 +458,7 @@ export function deleteBinding(secretId: string, bindingId: string): void {
   const n = db.query("DELETE FROM secret_bindings WHERE id = ? AND secret_id = ? RETURNING id")
     .all(bindingId, secretId).length;
   if (!n) throw new Error("binding not found");
+  invalidateProxyCaches();
 }
 
 function insertBinding(secretId: string, b: Required<BindingInput>): string {

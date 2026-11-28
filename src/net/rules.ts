@@ -11,6 +11,8 @@
 // The rules people write still decide first: a block rule wins over them.
 import { db } from "../db";
 import { decrypt } from "../crypto";
+import { cachedValue, invalidateProxyCaches } from "./cache";
+import { premintHost } from "./ca";
 
 export interface NetRule {
   id: string;
@@ -98,11 +100,14 @@ export function createRule(o: {
     o.path?.trim() || null, o.method ? o.method.toUpperCase() : null,
     o.expiresAt || null, o.note || null,
   );
+  invalidateProxyCaches();
+  premintHost(host); // its first request should not wait for a certificate
   return db.query<NetRule, [string]>("SELECT * FROM net_rules WHERE id=?").get(id)!;
 }
 
 export function deleteRule(id: string): void {
   db.query("DELETE FROM net_rules WHERE id=?").run(id);
+  invalidateProxyCaches();
 }
 
 /** Move a rule between this project and all projects (global), keeping its
@@ -125,6 +130,7 @@ export function moveRule(id: string, scope: "global" | "project", projectId?: st
     return twin;
   }
   db.query("UPDATE net_rules SET scope=?, project_id=? WHERE id=?").run(scope, target, id);
+  invalidateProxyCaches();
   return db.query<NetRule, [string]>("SELECT * FROM net_rules WHERE id=?").get(id)!;
 }
 
@@ -186,11 +192,13 @@ export function createHeaderRule(o: {
     o.direction, o.op, header,
     o.op === "set" && !valueSecretId ? (o.value ?? "") : null, valueSecretId,
   );
+  invalidateProxyCaches();
   return db.query<HeaderRule, [string]>(`${HEADER_SELECT} WHERE h.id=?`).get(id)!;
 }
 
 export function deleteHeaderRule(id: string): void {
   db.query("DELETE FROM net_header_rules WHERE id=?").run(id);
+  invalidateProxyCaches();
 }
 
 /** Remove all rules owned by a project (destroy-time cleanup — project rows are
@@ -198,6 +206,7 @@ export function deleteHeaderRule(id: string): void {
 export function purgeProjectNet(projectId: string): void {
   db.query("DELETE FROM net_rules WHERE project_id=?").run(projectId);
   db.query("DELETE FROM net_header_rules WHERE project_id=?").run(projectId);
+  invalidateProxyCaches();
 }
 
 // ---- evaluation ----
@@ -212,14 +221,34 @@ const AGENT_HOSTS = new Set([
   "registry.npmjs.org",
 ]);
 
+// The rows behind a decision, shared for a couple of seconds across requests
+// (a project's page and a `bun install` make many in a row). Only rule rows are
+// cached and verdicts are still evaluated per request — expiry, host, path and
+// method are checked fresh. Every rule/binding/vault change calls
+// invalidateProxyCaches(), so a new block takes effect on the next request.
+const RULES_TTL_MS = 2_000;
+function cachedRules(projectId: string | null): NetRule[] {
+  return cachedValue(`rules:${projectId ?? ""}`, () => projectId
+    ? db.query<NetRule, [string]>("SELECT * FROM net_rules WHERE scope='global' OR project_id=?").all(projectId)
+    : db.query<NetRule, []>("SELECT * FROM net_rules WHERE scope='global'").all(), RULES_TTL_MS);
+}
+function cachedVaultRules(projectId: string): NetRule[] {
+  return cachedValue(`vault-rules:${projectId}`, () => vaultRules(projectId), RULES_TTL_MS);
+}
+function cachedHeaderRules(projectId: string | null): HeaderRule[] {
+  return cachedValue(`header-rules:${projectId ?? ""}`, () => projectId
+    ? db.query<HeaderRule, [string]>(
+        `${HEADER_SELECT} WHERE h.scope='global' OR h.project_id=? ORDER BY h.scope, h.created_at DESC`,
+      ).all(projectId)
+    : db.query<HeaderRule, []>(`${HEADER_SELECT} WHERE h.scope='global' ORDER BY h.created_at DESC`).all(), RULES_TTL_MS);
+}
+
 export function evaluate(
   projectId: string | null,
   req: { host: string; path: string; method: string },
 ): Verdict {
   const now = Date.now();
-  const rules = projectId
-    ? db.query<NetRule, [string]>("SELECT * FROM net_rules WHERE scope='global' OR project_id=?").all(projectId)
-    : db.query<NetRule, []>("SELECT * FROM net_rules WHERE scope='global'").all();
+  const rules = cachedRules(projectId);
   const matches = rules.filter(
     (r) => (!r.expires_at || Date.parse(r.expires_at) > now) && matchRule(r, req),
   );
@@ -231,7 +260,7 @@ export function evaluate(
   if (projectId) {
     // a binding's path is matched without the query string, as the swap matches it
     const bare = { ...req, path: req.path.split("?")[0] };
-    const vault = vaultRules(projectId).find((r) => (!r.expires_at || Date.parse(r.expires_at) > now) && matchRule(r, bare));
+    const vault = cachedVaultRules(projectId).find((r) => (!r.expires_at || Date.parse(r.expires_at) > now) && matchRule(r, bare));
     if (vault) return { decision: "allow", rule: vault };
   }
   return { decision: "ask" };
@@ -244,9 +273,7 @@ export function applyHeaders(
   direction: "request" | "response",
   headers: Record<string, unknown>,
 ): void {
-  const rules = projectId
-    ? db.query<HeaderRule, [string]>("SELECT * FROM net_header_rules WHERE scope='global' OR project_id=?").all(projectId)
-    : db.query<HeaderRule, []>("SELECT * FROM net_header_rules WHERE scope='global'").all();
+  const rules = cachedHeaderRules(projectId);
   for (const r of rules) {
     if (r.direction !== direction || !hostMatch(r.host, host)) continue;
     const lc = r.header.toLowerCase();
