@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the commits on this branch, for the PR title/body
 
       - name: Create Pull Request (skip when one is already open)
         env:
@@ -40,9 +42,34 @@ jobs:
           pr_state=$(gh pr view "$BRANCH" --json state --jq .state 2>/dev/null || echo "NONE")
           if [ "$pr_state" = "OPEN" ]; then
             echo "An open pull request from $BRANCH to main already exists. Skipping."
-          else
-            gh pr create -B main -H "$BRANCH" -a sgsaravana \
-              --label 'automated-pr' \
-              --title "Merge $BRANCH into main" \
-              --body "This PR merges the branch $BRANCH into main."
+            exit 0
           fi
+
+          # A PR titled "Merge <branch> into main" makes the release notes
+          # unreadable, and GitHub's generated notes use the PR title. Title
+          # the PR from the branch's own commits instead (the release workflow
+          # builds its notes from the commits either way).
+          git fetch --no-tags origin +main:refs/remotes/origin/main
+          commits=$(git log --no-merges --reverse --format='%s' origin/main..HEAD)
+          if [ -z "$commits" ]; then
+            title="Empty branch: $BRANCH"
+            changelog="_No non-merge commits on this branch._"
+          else
+            first=$(printf '%s\n' "$commits" | head -n1)
+            count=$(printf '%s\n' "$commits" | wc -l | tr -d ' ')
+            if [ "$count" -gt 1 ]; then
+              title="${first} (+$((count - 1)) more)"
+            else
+              title="$first"
+            fi
+            changelog=$(git log --no-merges --reverse --format='- %s (`%h`)' origin/main..HEAD)
+          fi
+          # the title is one line, and GitHub caps it at 256 characters
+          title=$(printf '%s' "$title" | tr '\n' ' ' | cut -c1-256)
+
+          body=$(printf '### Commits\n\n%s\n\n_Opened automatically from `%s`. The release notes are generated from these commits (or, when a release is written in the UI, from the notes there)._\n' "$changelog" "$BRANCH")
+
+          gh pr create -B main -H "$BRANCH" -a sgsaravana \
+            --label 'automated-pr' \
+            --title "$title" \
+            --body "$body"
