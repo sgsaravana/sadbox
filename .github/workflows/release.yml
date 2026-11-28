@@ -100,14 +100,36 @@ jobs:
         if: github.event_name != 'release' && needs.check.outputs.exists != 'true'
         run: |
           # GitHub's generated notes list merged pull requests by title, and
-          # ours are all "Merge feature/… into main": say what the commits did.
+          # ours used to be "Merge feature/… into main". Say what the commits
+          # did, grouped by their conventional-commit prefix (the PR title is
+          # now taken from the first commit too — feature-to-main.yml).
           prev=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
           range="${prev:+$prev..}$TAG"
           {
             echo "## Changes"
             echo
-            # not merges, and not the release bot's own version / README bumps
-            git log --no-merges --invert-grep --grep='\[skip ci\]' --format='- %s (%h)' "$range"
+            log=$(git log --no-merges --invert-grep --grep='\[skip ci\]' --format='- %s (%h)' "$range")
+            if [ -z "$log" ]; then
+              echo "_No changes since the last release._"
+            else
+              printf '%s\n' "$log" | awk '
+                {
+                  if ($0 ~ /^- (feat|add|new)(\(|:)/)             a = a $0 "\n"
+                  else if ($0 ~ /^- (fix|bug)(\(|:)/)              f = f $0 "\n"
+                  else if ($0 ~ /^- (perf|refactor)(\(|:)/)        p = p $0 "\n"
+                  else if ($0 ~ /^- docs(\(|:)/)                   d = d $0 "\n"
+                  else if ($0 ~ /^- (chore|test|ci|build|style)(\(|:)/) c = c $0 "\n"
+                  else o = o $0 "\n"
+                }
+                END {
+                  if (a != "") printf "### Added\n\n%s\n", a
+                  if (f != "") printf "### Fixed\n\n%s\n", f
+                  if (p != "") printf "### Performance and refactors\n\n%s\n", p
+                  if (o != "") printf "### Other changes\n\n%s\n", o
+                  if (c != "") printf "### Maintenance\n\n%s\n", c
+                  if (d != "") printf "### Documentation\n\n%s\n", d
+                }'
+            fi
             if [ -n "$prev" ]; then
               echo
               echo "**Full changelog:** https://github.com/${GITHUB_REPOSITORY}/compare/${prev}...${TAG}"
