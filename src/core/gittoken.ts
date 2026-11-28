@@ -122,6 +122,41 @@ export function hasGitToken(p: Pick<ProjectRow, "id" | "git_remote" | "git_token
   ).all(p.id).some((b) => (!b.expires_at || Date.parse(b.expires_at) > now) && hostMatch(b.host, host));
 }
 
+/** `hasGitToken` for a whole list, in one query (the projects list used to run
+ *  one per project). */
+export function hasGitTokenMap(
+  rows: Pick<ProjectRow, "id" | "git_remote" | "git_token_enc">[],
+): Map<string, boolean> {
+  const out = new Map<string, boolean>();
+  const need: (Pick<ProjectRow, "id" | "git_remote" | "git_token_enc"> & { git_remote: string })[] = [];
+  for (const r of rows) {
+    if (!r.git_remote) out.set(r.id, false);
+    else if (r.git_token_enc) out.set(r.id, true);
+    else need.push(r as typeof need[number]);
+  }
+  if (!need.length) return out;
+  const ids = need.map((r) => r.id);
+  const byProject = new Map<string, { host: string; expires_at: string | null }[]>();
+  const bindings = db.query<{ project_id: string; host: string; expires_at: string | null }, string[]>(
+    `SELECT ps.project_id, b.host, b.expires_at FROM secret_bindings b
+       JOIN secrets s ON s.id = b.secret_id
+       JOIN project_secrets ps ON ps.secret_id = s.id
+      WHERE s.delivery = 'proxy' AND s.value_type = 'string' AND b.method IS NULL
+        AND ps.project_id IN (${ids.map(() => "?").join(",")})`,
+  ).all(...ids);
+  for (const b of bindings) {
+    const list = byProject.get(b.project_id);
+    if (list) list.push(b); else byProject.set(b.project_id, [b]);
+  }
+  const now = Date.now();
+  for (const r of need) {
+    const host = remoteHost(r.git_remote);
+    out.set(r.id, (byProject.get(r.id) ?? []).some(
+      (b) => (!b.expires_at || Date.parse(b.expires_at) > now) && hostMatch(b.host, host)));
+  }
+  return out;
+}
+
 /** What sadbox once wrote into the VM for the token, taken out again. */
 const CLEANUP = (host: string) =>
   `rm -f ~/.git-credentials; ` +

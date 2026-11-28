@@ -3,6 +3,12 @@ import { homedir } from "os";
 
 export const VERSION = "0.6.15";
 
+/** A number from the environment, kept inside `[lo, hi]` (default otherwise). */
+const envInt = (name: string, fallback: number, lo: number, hi: number): number => {
+  const n = Math.round(Number(process.env[name]));
+  return Number.isFinite(n) && process.env[name] !== "" ? Math.max(lo, Math.min(hi, n)) : fallback;
+};
+
 export const config = {
   port: Number(process.env.SADBOX_PORT ?? 7070),
   // localhost by default (plain HTTP; front it with TLS before exposing it) —
@@ -69,6 +75,24 @@ export const config = {
   guestCaPath: "/usr/local/share/ca-certificates/sadbox-proxy.crt",
   guestCaBundle: "/etc/ssl/certs/ca-certificates.crt",
   tmuxSession: "main",
+
+  // ---- performance (docs/research/18, docs/PERFORMANCE-IMPROVEMENT-PLAN.md) ----
+  // How long the detail view's guest probe (workdir size, `git status`, tmux,
+  // free/df) is reused before it is refreshed behind the request. The cheap
+  // resources endpoint is separate and still samples every few seconds.
+  probeTtlMs: envInt("SADBOX_PROBE_TTL_MS", 30_000, 5_000, 120_000),
+  // Smallest gap between two resource samples of one VM (the detail page polls
+  // every 1.5 s; the sampler every 30 s).
+  statsMinMs: envInt("SADBOX_STATS_MIN_MS", 3_000, 1_000, 30_000),
+  // How long a project's checked-out branch is trusted before asking the VM again.
+  branchTtlMs: envInt("SADBOX_BRANCH_TTL_MS", 30_000, 5_000, 120_000),
+  // How long the `events` table keeps create/destroy/progress rows.
+  eventsDays: envInt("SADBOX_EVENTS_DAYS", 30, 1, 3_650),
+  // Rule/credential/DNS caches in the egress proxy (SADBOX_PROXY_CACHE=0 turns
+  // them off; a rule or vault change invalidates them at once regardless).
+  proxyCache: process.env.SADBOX_PROXY_CACHE !== "0",
+  // Dev-only counters at /api/perf (per endpoint, per driver op, proxy caches).
+  perf: process.env.SADBOX_PERF === "1",
 };
 
 // per-project proxy sockets (one per VM, so the proxy knows who is asking)

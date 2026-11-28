@@ -1,8 +1,9 @@
 import { join, resolve, dirname } from "path";
 import { homedir } from "os";
-import { existsSync, readdirSync, statSync } from "fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "fs";
 import { config } from "../config";
 import { staticRoutes, aceFiles } from "../assets";
+import { perfOn, perfSnapshot, perfTime, routeKey } from "../perf";
 import { getDriver } from "../driver";
 import type { TerminalHandle } from "../driver/types";
 import { addBinding, applyItem, createItem, deleteBinding, deleteItem, getItem, injectVault, listItems, projectVaultView, revealItem, revokeFetchGrant, setItemProjects, setProjectItems, updateItem } from "../core/vault";
@@ -34,6 +35,35 @@ const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 
 const err = (e: unknown, status = 400) => json({ error: String(e instanceof Error ? e.message : e) }, status);
+
+/** Static files: a strong-ish ETag from size+mtime (so a new build busts it),
+ *  gzip on text for clients that accept it, and a cache policy. Repeat loads
+ *  are a 304; the first load is ~1/3 the size (Q-06). */
+const gzipped = new Map<string, { key: string; body: Uint8Array }>();
+function serveAsset(req: Request, file: string, type: string, maxAgeSec: number): Response {
+  const st = statSync(file);
+  const etag = `W/"${st.size.toString(36)}-${Math.round(st.mtimeMs).toString(36)}"`;
+  const headers: Record<string, string> = {
+    "content-type": type,
+    etag,
+    "cache-control": maxAgeSec > 0 ? `public, max-age=${maxAgeSec}` : "no-cache",
+  };
+  if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+  const textual = /^(text\/|application\/(json|javascript))/.test(type) || type.includes("svg");
+  const acceptsGzip = (req.headers.get("accept-encoding") ?? "").includes("gzip");
+  if (textual && acceptsGzip && st.size > 1_024) {
+    const key = `${st.size}:${st.mtimeMs}`;
+    let hit = gzipped.get(file);
+    if (!hit || hit.key !== key) {
+      hit = { key, body: Bun.gzipSync(new Uint8Array(readFileSync(file))) };
+      gzipped.set(file, hit);
+    }
+    headers["content-encoding"] = "gzip";
+    headers["vary"] = "accept-encoding";
+    return new Response(hit.body as unknown as BodyInit, { headers });
+  }
+  return new Response(Bun.file(file), { headers });
+}
 
 /** Server-sent events feed for one project's live network activity. Pushes a
  *  snapshot on connect, then request/pending/resolved events as they happen. */
@@ -76,6 +106,7 @@ export function startServer() {
     // (or nginx) never reuses a connection this side has just dropped.
     idleTimeout: 255,
     async fetch(req, server) {
+      const run = async () => {
       const url = new URL(req.url);
       const p = url.pathname;
 
@@ -189,7 +220,9 @@ export function startServer() {
           return json({ ok: true });
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/details$/);
-        if (m && req.method === "GET") return json(await projectDetails(m[1]));
+        if (m && req.method === "GET") {
+          return json(await projectDetails(m[1], { refresh: url.searchParams.get("refresh") === "1" }));
+        }
         // the detail view's live usage graph: CPU, memory and disk only
         m = p.match(/^\/api\/projects\/([\w-]+)\/resources$/);
         if (m && req.method === "GET") return json(await projectResources(m[1]));
@@ -477,6 +510,10 @@ export function startServer() {
           return json(await getDriver().serviceStatus());
         }
 
+        // dev-only counters (SADBOX_PERF=1): per endpoint and driver op timings,
+        // proxy cache hits/misses. Disabled counters report enabled: false.
+        if (p === "/api/perf" && req.method === "GET") return json(perfSnapshot());
+
         // agent history kept per project name (core/history.ts): what a new
         // project of that name would get mounted
         if (p === "/api/history" && req.method === "GET") return json(listHistory());
@@ -570,14 +607,19 @@ export function startServer() {
 
       if (p.startsWith("/vendor/ace/")) {
         const f = aceFiles[p.slice("/vendor/ace/".length)];
-        if (f) return new Response(Bun.file(f), { headers: { "content-type": "text/javascript", "cache-control": "max-age=3600" } });
+        if (f) return serveAsset(req, f, "text/javascript", 3600);
       }
       if (p === "/api/editor/modes") {
         return json(Object.keys(aceFiles).filter((f) => f.startsWith("mode-")).map((f) => f.slice(5, -3)));
       }
       const s = staticRoutes[p];
-      if (s) return new Response(Bun.file(s[0]), { headers: { "content-type": s[1] } });
+      if (s) return serveAsset(req, s[0], s[1], 0);
       return new Response("not found", { status: 404 });
+      };
+      if (!perfOn()) return run();
+      const t0 = performance.now();
+      try { return await run(); }
+      finally { perfTime(`http ${req.method} ${routeKey(new URL(req.url).pathname)}`, performance.now() - t0); }
     },
 
     websocket: {

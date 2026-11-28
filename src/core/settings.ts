@@ -56,9 +56,11 @@ export function updateSettings(patch: Partial<Settings>): Settings {
   const up = db.query(
     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
   );
-  up.run("defaultCpus", String(next.defaultCpus));
-  up.run("defaultMemoryMB", String(next.defaultMemoryMB));
-  up.run("defaultDiskGB", String(next.defaultDiskGB));
+  db.transaction(() => {
+    up.run("defaultCpus", String(next.defaultCpus));
+    up.run("defaultMemoryMB", String(next.defaultMemoryMB));
+    up.run("defaultDiskGB", String(next.defaultDiskGB));
+  })();
   return next;
 }
 

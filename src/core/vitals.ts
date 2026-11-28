@@ -6,7 +6,8 @@
 // not ready by then is reported as pending and filled in by the next refresh.
 import { config } from "../config";
 import { getDriver } from "../driver";
-import type { ProjectStats } from "../driver/types";
+import type { ProjectInfo, ProjectStats } from "../driver/types";
+import { forgetGuestProbe } from "./probecache";
 import { vmToolchain, type ToolInfo } from "./toolchain";
 
 /** A status query that has not answered by now is stuck, not slow. */
@@ -16,6 +17,9 @@ const FIRST_WAIT_MS = 1_000;
 /** Stats older than this are not shown as current. */
 const STATS_MAX_AGE_MS = 30_000;
 const TOOLCHAIN_TTL_MS = 5 * 60_000;
+/** `inspect` is cheap but not free (one CLI/D-Bus call per VM); a page's
+ *  details and its resource poll share one answer for a couple of seconds. */
+const INSPECT_TTL_MS = 2_500;
 
 interface Sample { at: number; stats: ProjectStats }
 interface Vitals {
@@ -37,48 +41,32 @@ const of = (ref: string): Vitals => {
 /** Drop what is known about a VM (it was destroyed or rebuilt). */
 export function forgetVitals(ref: string): void {
   vitals.delete(ref);
-  slows.delete(ref);
+  inspects.delete(ref);
+  forgetGuestProbe(ref);
 }
 
-/** Split `key=value` lines (the guest probes print one per line). */
-export function kv(text: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const line of text.split("\n")) {
-    const i = line.indexOf("=");
-    if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
-  }
-  return out;
+/** A lifecycle change just happened: the next look asks the driver again. */
+export function forgetInspect(ref: string): void {
+  inspects.delete(ref);
 }
 
-// The expensive half of the detail view's guest probe — walking the whole
-// workdir and running `git status` — is refreshed here, behind the request.
-// On a big or busy repository it can outrun any sane timeout, and that used to
-// make a perfectly healthy VM show as "not responding"; the status page now
-// answers from the cheap probe and this fills in when it can.
-const SLOW_TTL_MS = 15_000;
-const SLOW_TIMEOUT_MS = 60_000;
-const SLOW_PROBE = [
-  `echo "workdir_bytes=$(du -sb ${config.guestWorkdir} 2>/dev/null | cut -f1)"`,
-  `cd ${config.guestWorkdir} 2>/dev/null && echo "git_dirty=$(git status --porcelain 2>/dev/null | wc -l | tr -d \\ )"`,
-  "true", // a missing repo must not make the probe look dead
-].join("; ");
+interface Inspect { at: number; value: ProjectInfo | null; running: Promise<ProjectInfo> | null }
+const inspects = new Map<string, Inspect>();
 
-interface Slow { at: number; guest: Record<string, string>; busy: boolean }
-const slows = new Map<string, Slow>();
-
-/** The last expensive readings (empty until there is one). Never waits: the
- *  caller paints what it has and asks again on its next refresh. */
-export function slowGuestProbe(ref: string): Record<string, string> {
-  let s = slows.get(ref);
-  if (!s) slows.set(ref, s = { at: 0, guest: {}, busy: false });
-  if (!s.busy && Date.now() - s.at > SLOW_TTL_MS) {
-    s.busy = true;
-    getDriver().exec(ref, ["sh", "-c", SLOW_PROBE], { timeoutMs: SLOW_TIMEOUT_MS })
-      .then((r) => { if (r.exitCode === 0) { s!.guest = kv(r.stdout); s!.at = Date.now(); } })
-      .catch(() => {})
-      .finally(() => { s!.busy = false; });
-  }
-  return s.guest;
+/** `driver.inspect`, shared for a couple of seconds between the detail page,
+ *  its resource poll and the projects list. Never cached across a start/stop/
+ *  rebuild: those call forgetInspect. */
+export function inspectCached(ref: string): Promise<ProjectInfo> {
+  let e = inspects.get(ref);
+  if (!e) inspects.set(ref, e = { at: 0, value: null, running: null });
+  if (e.running) return e.running;
+  if (e.at && Date.now() - e.at < INSPECT_TTL_MS && e.value) return Promise.resolve(e.value);
+  const p = getDriver().inspect(ref).then(
+    (value) => { e!.value = value; e!.at = Date.now(); return value; },
+    (err) => { e!.at = 0; throw err; },
+  ).finally(() => { e!.running = null; });
+  e.running = p;
+  return p;
 }
 
 /** Forget the cached tool versions after an in-VM update; the next detail
@@ -112,11 +100,13 @@ export function cpuPercent(a: Sample, b: Sample, cpus: number): number | null {
 
 export interface LiveStats { stats: ProjectStats | null; cpuPercent: number | null; pending: boolean }
 
-/** Latest resource usage of a running VM. Always starts a new sample (one at a
- *  time per VM) and answers with the most recent one there is. */
+/** Latest resource usage of a running VM. Starts a new sample unless the last
+ *  one is younger than config.statsMinMs (the detail page polls every 1.5 s;
+ *  one `stats` call takes 1–2 s on the CLI backend), and answers with the most
+ *  recent one there is. */
 export async function liveStats(ref: string, cpus: number | undefined, firstWaitMs = FIRST_WAIT_MS): Promise<LiveStats> {
   const v = of(ref);
-  if (!v.statsBusy) {
+  if (!v.statsBusy && (!v.samples.length || Date.now() - v.samples[v.samples.length - 1]!.at >= config.statsMinMs)) {
     const started = Date.now();
     v.statsBusy = getDriver().stats(ref, QUERY_TIMEOUT_MS).catch(() => null).then((stats) => {
       v.statsBusy = null;

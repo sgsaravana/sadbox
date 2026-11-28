@@ -35,4 +35,23 @@ describe("the UI's own assets", () => {
     expect(html).toContain('rel="icon"');
     expect(html).toContain("/favicon.svg");
   });
+
+  test("gzips text once, then answers a repeat load with 304", async () => {
+    const first = await fetch(`${base}/app.js`, { headers: { "accept-encoding": "gzip" } });
+    expect(first.status).toBe(200);
+    expect(first.headers.get("content-encoding")).toBe("gzip");
+    expect(first.headers.get("cache-control")).toBe("no-cache");
+    const etag = first.headers.get("etag");
+    expect(etag).toBeTruthy();
+    await first.arrayBuffer();
+
+    const again = await fetch(`${base}/app.js`, { headers: { "if-none-match": etag! } });
+    expect(again.status).toBe(304);
+    expect(await again.text()).toBe("");
+
+    // HTML is revalidated too, never served stale from a disk cache
+    const page = await fetch(`${base}/`);
+    expect(page.headers.get("etag")).toBeTruthy();
+    expect(page.headers.get("cache-control")).toBe("no-cache");
+  });
 });

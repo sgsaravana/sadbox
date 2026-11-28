@@ -23,7 +23,7 @@ import { config } from "../config";
 import { db, logEvent } from "../db";
 import { getDriver } from "../driver";
 import { LONG_TASK_MS } from "../driver/types";
-import { getProject, refFor, syncFolderOf } from "./projects";
+import { getProject, refFor, syncFolderOf, touchBranch } from "./projects";
 import { gitConfigFor } from "./wsl";
 
 const driver = getDriver();
@@ -266,6 +266,7 @@ export async function syncProject(id: string, opts?: { force?: boolean }) {
   }
 
   if (applied !== "not-applied") db.query("UPDATE projects SET last_synced_sha = ? WHERE id = ?").run(tip, id);
+  touchBranch(id); // a sync does not change the branch, but a later switch should not wait out the TTL
   logEvent(id, "sync", `${tip.slice(0, 7)} → ${folder}: ${applied}` +
     (blocking.length ? ` (${blocking.length} file(s) in the way)` : "") + (fetched ? ` · ${bundleBytes} bytes` : ""));
 

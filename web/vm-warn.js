@@ -4,9 +4,10 @@
 //
 //   sadboxVmWarn({ projectId, name })
 //
-// Polls the project's details (which the main UI uses too); the terminal keeps
-// working underneath. Dismissing hides it for ten minutes, and it comes back
-// early if usage first drops below the threshold and rises again.
+// Polls the project's light resource endpoint (CPU/memory only — not the
+// heavier details probe); the terminal keeps working underneath. Dismissing
+// hides it for ten minutes, and it comes back early if usage first drops below
+// the threshold and rises again.
 (function () {
   const CSS = `
   #vm-warn { position: fixed; top: 52px; left: 50%; transform: translateX(-50%); z-index: 30;
@@ -55,15 +56,14 @@
       if (busy || document.visibilityState === "hidden") return;
       busy = true;
       try {
-        const r = await fetch(`/api/projects/${encodeURIComponent(projectId)}/details`, {
+        const r = await fetch(`/api/projects/${encodeURIComponent(projectId)}/resources`, {
           headers: { accept: "application/json" }, signal: AbortSignal.timeout(20_000),
         });
         if (!r.ok) { el.classList.remove("show"); return; }
         const d = await r.json();
-        if (d.state !== "running") { el.classList.remove("show"); return; }
-        const res = d.resources || {};
-        const mem = res.memoryLimitBytes ? (res.memoryUsageBytes / res.memoryLimitBytes) * 100 : null;
-        const cpu = typeof res.cpuPercent === "number" ? res.cpuPercent : null;
+        if (!d.running) { el.classList.remove("show"); return; }
+        const mem = d.memoryLimitBytes ? (d.memoryUsageBytes / d.memoryLimitBytes) * 100 : null;
+        const cpu = typeof d.cpuPercent === "number" ? d.cpuPercent : null;
         const hot = (cpu != null && cpu > HOT) || (mem != null && mem > HOT);
         if (!hot) {
           // below the line again: a later spike warns afresh even after a dismissal
@@ -72,8 +72,8 @@
           return;
         }
         if (Date.now() < Number(sessionStorage.getItem(dismissKey) || 0)) return;
-        show(cpu, mem, res.memoryUsageBytes != null ? res.memoryUsageBytes / 1024 ** 3 : null,
-          res.memoryLimitBytes != null ? res.memoryLimitBytes / 1024 ** 3 : null);
+        show(cpu, mem, d.memoryUsageBytes != null ? d.memoryUsageBytes / 1024 ** 3 : null,
+          d.memoryLimitBytes != null ? d.memoryLimitBytes / 1024 ** 3 : null);
       } catch {
         el.classList.remove("show"); // the VM is down, or the page is gone
       } finally {

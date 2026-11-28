@@ -7,6 +7,7 @@ import { config } from "../config";
 import { getDriver } from "../driver";
 import { LONG_TASK_MS } from "../driver/types";
 import { getProject, noteBranch, refFor } from "./projects";
+import { invalidateGuestProbe } from "./probecache";
 
 const driver = getDriver();
 
@@ -261,6 +262,7 @@ export async function stageFile(
   if (r.exitCode === 9) throw new FileError(`what is staged for ${rel} changed in the VM — try again`, 409, { conflict: true });
   if (r.exitCode !== 0) throw new FileError(`could not stage: ${r.stderr.trim() || "is the VM running?"}`, 502);
   const oid = r.stdout.trim().split("\n").pop() ?? "-";
+  invalidateGuestProbe(ref); // what git would report about this file changed
   return { path: rel, indexOid: /^[0-9a-f]{40,64}$/.test(oid) ? oid : null };
 }
 
@@ -289,6 +291,7 @@ export async function stagePaths(projectId: string, paths: unknown, on: unknown)
     ` || exit 6`, input);
   if (r.exitCode === 3) throw new FileError("the workdir is not a git repository", 409);
   if (r.exitCode !== 0) throw new FileError(`could not ${on === true ? "stage" : "unstage"}: ${r.stderr.trim() || "is the VM running?"}`, 502);
+  invalidateGuestProbe(ref);
   return { ok: true };
 }
 
@@ -318,6 +321,7 @@ export async function commitStaged(
   if (r.exitCode !== 0) throw new FileError(`could not commit: ${r.stderr.trim() || "is the VM running?"}`, 502);
   const line = r.stdout.trim();
   const sp = line.indexOf(" ");
+  invalidateGuestProbe(ref); // the workdir is clean again
   return { sha: line.slice(0, sp), subject: line.slice(sp + 1), amended: amend };
 }
 
@@ -413,6 +417,7 @@ export async function switchBranch(
   }
   if (r.exitCode !== 0) throw new FileError("could not switch branches (is the VM running?)", 502);
   noteBranch(projectId, name); // the projects list shows it
+  invalidateGuestProbe(ref);
   return { branch: name, created };
 }
 
@@ -450,6 +455,7 @@ export async function discardPaths(projectId: string, paths: unknown): Promise<{
     `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 3; ` + script + ` || exit 6`, input);
   if (r.exitCode === 3) throw new FileError("the workdir is not a git repository", 409);
   if (r.exitCode !== 0) throw new FileError(`could not discard: ${r.stderr.trim() || "is the VM running?"}`, 502);
+  invalidateGuestProbe(ref);
   return { ok: true };
 }
 
@@ -491,6 +497,7 @@ export async function stash(
     throw new FileError(why || `could not ${action} the stash`, 409, { output: r.stdout });
   }
   if (r.exitCode !== 0) throw new FileError("could not reach the VM's git (is the VM running?)", 502);
+  invalidateGuestProbe(ref);
   return { ok: true };
 }
 
@@ -528,6 +535,7 @@ export async function writeFile(
       409, { conflict: true });
   }
   if (r.exitCode !== 0) throw new FileError(`could not save: ${r.stderr.trim() || "is the VM running?"}`, 502);
+  invalidateGuestProbe(ref);
   return { path: rel, hash: sha256(bytes), size: bytes.length };
 }
 
@@ -538,6 +546,7 @@ export async function makeDir(projectId: string, rawPath: unknown): Promise<{ pa
   const r = await driver.exec(ref, ["sh", "-c", prelude(rel) + `[ -e "$f" ] && exit 6; mkdir -p "$f"`]);
   if (r.exitCode === 6) throw new FileError(`${rel} already exists`, 409);
   if (r.exitCode !== 0) throw new FileError(`could not create the folder: ${r.stderr.trim()}`, 502);
+  invalidateGuestProbe(ref);
   return { path: rel };
 }
 
@@ -552,6 +561,7 @@ export async function renamePath(projectId: string, rawFrom: unknown, rawTo: unk
   if (r.exitCode === 3) throw new FileError(`no such file: ${from}`, 404);
   if (r.exitCode === 6) throw new FileError(`${to} already exists`, 409);
   if (r.exitCode !== 0) throw new FileError(`could not rename: ${r.stderr.trim()}`, 502);
+  invalidateGuestProbe(ref);
   return { from, to };
 }
 
@@ -563,5 +573,6 @@ export async function deletePath(projectId: string, rawPath: unknown): Promise<{
     `[ -e "$f" ] || [ -L "$f" ] || exit 3; rm -rf -- "$f"`], { timeoutMs: LONG_TASK_MS }); // a big tree takes a while
   if (r.exitCode === 3) throw new FileError(`no such file: ${rel}`, 404);
   if (r.exitCode !== 0) throw new FileError(`could not delete: ${r.stderr.trim()}`, 502);
+  invalidateGuestProbe(ref);
   return { path: rel };
 }

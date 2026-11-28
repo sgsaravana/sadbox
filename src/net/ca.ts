@@ -76,24 +76,56 @@ export function caCertPem(): string { return caPem; }
 export function leafKey(): string { return leafKeyPem; }
 export function caReady(): boolean { return caPem !== "" && leafKeyPem !== ""; }
 
-// host -> chain PEM (leaf cert + CA), minted once and cached
-const certCache = new Map<string, Promise<string>>();
+// host -> chain PEM (leaf cert + CA), minted once and cached. Entries are
+// capped: a VM that visits a thousand hosts must not leave a thousand
+// listeners/certs behind (Q-10).
+interface Minted { cert: string; readyAt: number } // readyAt: a cert that could
+// not be backdated is not valid for a straggling guest clock until then
+const certCache = new Map<string, Promise<Minted>>();
+const MAX_CERTS = 256;
 // unique serials (seeded off the clock) so parallel mints never collide on a
 // shared .srl file — avoids -CAcreateserial races.
 let serialSeq = Date.now();
 
 export function certForHost(host: string): Promise<string> {
+  return certificateForHost(host).then((m) => m.cert);
+}
+
+export function certificateForHost(host: string): Promise<Minted> {
   let pr = certCache.get(host);
   if (pr) return pr;
   pr = mintCert(host).catch((e) => { certCache.delete(host); throw e; });
   certCache.set(host, pr);
+  if (certCache.size > MAX_CERTS) {
+    const oldest = certCache.keys().next().value;
+    if (oldest) certCache.delete(oldest);
+  }
   return pr;
 }
 
-async function mintCert(host: string): Promise<string> {
+/** Mint a certificate for `host` ahead of time, so the first request to it does
+ *  not wait for openssl. Never throws; never runs under test. */
+export function premintHost(host: string): void {
+  if (process.env.NODE_ENV === "test") return;
+  if (!host || host === "*" || host.includes("*")) return;
+  void certForHost(host).catch(() => {});
+}
+
+/** A leaf from an earlier run is reusable if this CA signed it and it is not
+ *  about to expire — no fresh mint, and no settle wait after a restart. */
+async function reusable(crtFile: string): Promise<boolean> {
+  if (!existsSync(crtFile)) return false;
+  const check = await openssl(["x509", "-checkend", "86400", "-noout", "-in", crtFile]);
+  if (check.code !== 0) return false;
+  const verify = await openssl(["verify", "-CAfile", caCertPath(), crtFile]);
+  return verify.code === 0;
+}
+
+async function mintCert(host: string): Promise<Minted> {
   const safe = host.replace(/[^a-zA-Z0-9._-]/g, "_");
   const extFile = join(config.dataDir, `.leaf-${safe}.cnf`);
   const crtFile = join(config.dataDir, `.leaf-${safe}.crt`);
+  if (await reusable(crtFile)) return { cert: readFileSync(crtFile, "utf8") + caPem, readyAt: 0 };
   const isIp = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
   writeFileSync(extFile,
     `subjectAltName=${isIp ? "IP" : "DNS"}:${host}\n` +
@@ -105,6 +137,8 @@ async function mintCert(host: string): Promise<string> {
     "-set_serial", String(serialSeq++), "-days", "825", "-extfile", extFile, "-out", crtFile,
   ]);
   if (r.code !== 0) throw new Error(`cert mint failed for ${host}: ${r.err.trim()}`);
-  if (!backdate.length) await Bun.sleep(SETTLE_MS); // cannot backdate: let it age instead
-  return readFileSync(crtFile, "utf8") + caPem;
+  // Cannot backdate (LibreSSL): a VM whose clock lags would reject the cert as
+  // not yet valid, so the caller holds the connection until it has aged a bit,
+  // rather than sleeping here and delaying every parallel request too.
+  return { cert: readFileSync(crtFile, "utf8") + caPem, readyAt: backdate.length ? 0 : Date.now() + SETTLE_MS };
 }

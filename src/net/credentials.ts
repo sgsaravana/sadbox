@@ -16,6 +16,8 @@ import { db } from "../db";
 import { decrypt } from "../crypto";
 import { hostMatch, pathMatch } from "./rules";
 import { loginCredentials } from "./claudeoauth";
+import { cachedValue, invalidateProxyCaches } from "./cache";
+import { perfCount } from "../perf";
 
 interface Credential {
   secretId: string;
@@ -65,7 +67,9 @@ type Headers = Record<string, unknown>;
 
 /** The proxy items this project holds a placeholder for and may use, and the
  *  agent logins it was given. A placeholder left over from an item it lost
- *  access to doesn't count. */
+ *  access to doesn't count. The vault half is metadata only (encrypted values)
+ *  and is cached for a couple of seconds; logins are built fresh, so a refreshed
+ *  Claude token is used at once. */
 function projectCredentials(projectId: string): Credential[] {
   const logins: Credential[] = loginCredentials(projectId).map((l, i) => ({
     secretId: `login:${i}`, name: l.name, placeholder: l.placeholder, valueEnc: "", valueType: "string",
@@ -75,13 +79,27 @@ function projectCredentials(projectId: string): Credential[] {
 }
 
 function vaultCredentials(projectId: string): Credential[] {
-  return db.query<Credential, [string, string]>(
+  return cachedValue(`credentials:${projectId}`, () => db.query<Credential, [string, string]>(
     `SELECT s.id AS secretId, s.name AS name, sp.placeholder AS placeholder, s.value_enc AS valueEnc,
             s.value_type AS valueType, s.swap_url AS swapUrl, s.swap_body AS swapBody
      FROM secret_placeholders sp JOIN secrets s ON s.id = sp.secret_id
      WHERE sp.project_id = ? AND s.delivery = 'proxy'
        AND EXISTS (SELECT 1 FROM project_secrets ps WHERE ps.project_id = ? AND ps.secret_id = s.id)`,
-  ).all(projectId, projectId);
+  ).all(projectId, projectId));
+}
+
+const BINDINGS_TTL_MS = 2_000;
+function bindingsFor(secretId: string): BindingRow[] {
+  return cachedValue(`bindings:${secretId}`, () => db.query<BindingRow, [string]>(
+    "SELECT host, path, method, header, expires_at FROM secret_bindings WHERE secret_id = ?",
+  ).all(secretId), BINDINGS_TTL_MS);
+}
+
+/** Decrypt only when a request or response really needs the value; counted so
+ *  /api/perf shows the proxy's per-request work. */
+function decryptValue(enc: string): string {
+  perfCount("proxy.decrypt");
+  return decrypt(enc);
 }
 
 function bindingAllows(b: BindingRow, req: SwapRequest, header: string, now: number): boolean {
@@ -105,9 +123,7 @@ export function gitCredentialFor(projectId: string, host: string): { name: strin
   let best: { name: string; placeholder: string; rank: number } | null = null;
   for (const c of vaultCredentials(projectId)) {
     if (c.valueType !== "string") continue;
-    const bindings = db.query<BindingRow, [string]>(
-      "SELECT host, path, method, header, expires_at FROM secret_bindings WHERE secret_id = ?",
-    ).all(c.secretId);
+    const bindings = bindingsFor(c.secretId);
     for (const b of bindings) {
       if (b.expires_at && Date.parse(b.expires_at) <= now) continue;
       if (b.method || (b.header && b.header !== "authorization") || !hostMatch(b.host, host)) continue;
@@ -156,9 +172,7 @@ export function substituteRequest(
       continue;
     }
 
-    const bindings = alsoAllow.has(c.secretId) ? null : db.query<BindingRow, [string]>(
-      "SELECT host, path, method, header, expires_at FROM secret_bindings WHERE secret_id = ?",
-    ).all(c.secretId);
+    const bindings = alsoAllow.has(c.secretId) ? null : bindingsFor(c.secretId);
     // a header-scoped binding covers only that header; the URL and the body need an unscoped one
     const covers = (header: string) => !bindings || bindings.some((b) => bindingAllows(b, req, header, now));
     if (!keys.every((k) => covers(k.toLowerCase())) || ((url || inBody) && !covers(""))) {
@@ -166,7 +180,7 @@ export function substituteRequest(
       out.unbound.push({ secretId: c.secretId, name: c.name });
       continue;
     }
-    const real = decrypt(c.valueEnc);
+    const real = decryptValue(c.valueEnc);
     for (const k of keys) headers[k] = mapValue(headers[k], (v) => swap(v, ph, real));
     if (url) out.path = out.path.split(ph).join(encodeURIComponent(real)).split(encodeURIComponent(ph)).join(encodeURIComponent(real));
     if (inBody) out.body = swapBody(out.body!, body!.contentType, ph, real, c.valueType);
@@ -197,13 +211,23 @@ const MIN_REDACT = 8;
 function redactable(projectId: string): { name: string; real: string; placeholder: string }[] {
   return projectCredentials(projectId)
     .filter((c) => c.valueType === "string")
-    .map((c) => ({ name: c.name, real: c.login?.real ?? decrypt(c.valueEnc), placeholder: c.placeholder }))
+    .map((c) => ({ name: c.name, real: c.login?.real ?? decryptValue(c.valueEnc), placeholder: c.placeholder }))
     .filter((c) => c.real.length >= MIN_REDACT);
+}
+
+/** Is there anything to redact? Cheap to ask repeatedly: measured once per
+ *  cache version (vault metadata plus encrypted values), so a project with no
+ *  redactable items skips the response-body path entirely. */
+function canRedact(projectId: string): boolean {
+  return cachedValue(`redactable:${projectId}`, () => projectCredentials(projectId).some(
+    (c) => c.valueType === "string" && (c.login ? c.login.real.length : decryptValue(c.valueEnc).length) >= MIN_REDACT,
+  ));
 }
 
 /** Turn real values of this project's proxy items in response headers back
  *  into placeholders, in place. Returns the names of items it redacted. */
 export function redactResponse(projectId: string, headers: Headers): string[] {
+  if (!canRedact(projectId)) return [];
   const redacted: string[] = [];
   for (const c of redactable(projectId)) {
     const real = c.real;
@@ -224,6 +248,7 @@ export function redactResponse(projectId: string, headers: Headers): string[] {
  *  back, so a stream of events (SSE) is not delayed. Null if there is nothing
  *  to redact. */
 export function bodyRedactor(projectId: string): { write(chunk: Buffer): Buffer; end(): Buffer; redacted: Set<string> } | null {
+  if (!canRedact(projectId)) return null;
   const items = redactable(projectId).map((c) => ({ ...c, realB: Buffer.from(c.real), phB: Buffer.from(c.placeholder) }));
   if (!items.length) return null;
   const redacted = new Set<string>();
@@ -269,6 +294,7 @@ export function bindFromApproval(secretId: string, host: string, expiresAt: stri
   db.query(
     "INSERT INTO secret_bindings (id, secret_id, host, expires_at) VALUES (?, ?, ?, ?)",
   ).run(crypto.randomUUID().slice(0, 8), secretId, host, expiresAt);
+  invalidateProxyCaches(); // the item may go there from now on
 }
 
 // ---- matching & swapping ----
