@@ -13,43 +13,36 @@
 Use placeholders consistently below:
 
 ```text
-VERSION   v0.6.0-beta.1
+VERSION   v0.7.0-beta.1
 DISTRO    Ubuntu-24.04          (or the distro you test with)
 REPO      sgsaravana/sadbox
 ```
 
-`v0.6.0-beta.1` is a suggestion — any `vX.Y.Z-beta.N` works. The dash is what
+`v0.7.0-beta.1` is a suggestion — any `vX.Y.Z-beta.N` works. The dash is what
 makes GitHub publish it as a **pre-release**.
 
 ---
 
-## 1. Cut the beta
+## 1. Cut a pre-release
 
-### 1.1 Commit the branch
+### 1.1 From a feature branch
 
-The branch is `feature/windows-wsl2`, based on `main` at v0.5.1. The changes are
-currently in the working tree (the repo's rule is no commits without an explicit
-instruction). Commit them on the feature branch:
+Windows support merged and shipped as **v0.6.0** (`feature/windows-wsl2`), so the
+version strings below are examples for a future pre-release of the same kind.
+
+Work on a feature branch (the repo's rule is no commits without an explicit
+instruction), then either merge to `main` first and tag `main` — recommended,
+the beta then matches what shipped — or tag the branch commit directly. A tag
+containing a dash is published as a pre-release and touches neither `main` nor
+the Homebrew formula.
 
 ```sh
-git switch feature/windows-wsl2
+git switch -c feature/my-change
 git status                    # review: code, docs, workflows, tests
-# do not add docs/TODO.md (untracked user work)
-git add src docs/windows-wsl2.md docs/windows-wsl2-beta.md \
-  docs/research/16-windows.md docs/research/README.md \
-  README.md install.sh package.json web .github/workflows
-git commit -m "feat(windows): WSL 2 support (beta)"
-git push -u origin feature/windows-wsl2
+git add <the files you changed>
+git commit -m "feat: …"
+git push -u origin feature/my-change
 ```
-
-Two ways to tag:
-
-- **Recommended — merge to `main` first.** Open the PR from
-  `feature/windows-wsl2` (the repo's `feature-to-main` workflow can create it),
-  review, merge, then tag `main`. The beta then matches `main`.
-- **Private beta from the branch.** Push the branch and tag that commit. The
-  release workflow checks out the tag, so the artifact contains the branch code.
-  `main` is not touched either way for a pre-release.
 
 ### 1.2 Tag and push
 
@@ -57,16 +50,16 @@ Two ways to tag:
 # from main (recommended), after merging:
 git switch main
 git pull
-git tag v0.6.0-beta.1
-git push origin v0.6.0-beta.1
+git tag v0.7.0-beta.1
+git push origin v0.7.0-beta.1
 ```
 
 Or, from the branch:
 
 ```sh
-git switch feature/windows-wsl2
-git tag v0.6.0-beta.1
-git push origin v0.6.0-beta.1
+git switch feature/my-change
+git tag v0.7.0-beta.1
+git push origin v0.7.0-beta.1
 ```
 
 The tag push triggers [`release.yml`](../.github/workflows/release.yml). It:
@@ -81,8 +74,8 @@ The tag push triggers [`release.yml`](../.github/workflows/release.yml). It:
 
 ```sh
 gh run watch
-gh release view v0.6.0-beta.1
-gh release view v0.6.0-beta.1 --json assets --jq '.assets[].name'
+gh release view v0.7.0-beta.1
+gh release view v0.7.0-beta.1 --json assets --jq '.assets[].name'
 ```
 
 Expected assets:
@@ -100,7 +93,7 @@ If the run failed or the Windows asset is missing, re-run the workflow with the
 tag as input (Actions → **release** → **Run workflow**), or:
 
 ```sh
-gh workflow run release.yml -f tag=v0.6.0-beta.1
+gh workflow run release.yml -f tag=v0.7.0-beta.1
 ```
 
 The workflow's skip check now waits for `sadbox-windows-x64.exe`, so a re-run
@@ -221,7 +214,7 @@ one you test. Install into a separate bin/data pair so a stable install is not
 clobbered:
 
 ```sh
-VERSION=v0.6.0-beta.1
+VERSION=v0.7.0-beta.1
 
 curl -fsSL "https://raw.githubusercontent.com/sgsaravana/sadbox/$VERSION/install.sh" \
   | SADBOX_VERSION="$VERSION" SADBOX_BIN_DIR="$HOME/.local/bin-beta" sh
@@ -277,7 +270,7 @@ what this beta is testing.
 In PowerShell:
 
 ```powershell
-$VERSION = "v0.6.0-beta.1"
+$VERSION = "v0.7.0-beta.1"
 $dir = "$env:USERPROFILE\sadbox-beta"
 New-Item -ItemType Directory -Force $dir | Out-Null
 
@@ -444,9 +437,9 @@ result.
 ## 8. After the beta
 
 1. Record the checklist and logs in the release notes or an issue.
-2. Fix blockers; cut `v0.6.0-beta.2` with the same steps.
+2. Fix blockers; cut `v0.7.0-beta.2` with the same steps.
 3. When the checklist is green on Intel and AMD Windows 11, promote a stable
-   `v0.6.0` (no dash). That tag **does** bump `main`, the README and the
+   `v0.7.0` (no dash). That tag **does** bump `main`, the README and the
    Homebrew formula.
 4. Update [`research/16-windows.md`](research/16-windows.md)'s "As built"
    section with what the beta proved, and decide whether the native
@@ -458,7 +451,7 @@ result.
 
 ```sh
 # Inside WSL
-VERSION=v0.6.0-beta.1
+VERSION=v0.7.0-beta.1
 curl -fsSL "https://raw.githubusercontent.com/sgsaravana/sadbox/$VERSION/install.sh" \
   | SADBOX_VERSION="$VERSION" SADBOX_BIN_DIR="$HOME/.local/bin-beta" sh
 export PATH="$HOME/.local/bin-beta:$PATH"

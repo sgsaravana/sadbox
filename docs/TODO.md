@@ -1,8 +1,9 @@
 # TODO
 
-What's left after v0.5.1: Linux (v0.5.0), Intel Macs, the Windows 11/WSL 2 beta,
-vaults, agent logins/history and the network controls are merged on `main`.
-Most useful first. Phases L4, L6 and L7 are in [ROADMAP.md](ROADMAP.md).
+What's left after **v0.6.15** (2026-11-29). Everything shipped through that
+release — macOS and Linux/KVM (v0.5.0), Intel Macs, Windows 11/WSL 2 (v0.6.0),
+vaults, the credential proxy, agent logins/history, network controls, named
+routes and self-update — is on `main`. Most useful first.
 
 ## Verify before the next release
 
@@ -15,10 +16,11 @@ Most useful first. Phases L4, L6 and L7 are in [ROADMAP.md](ROADMAP.md).
   - [ ] open a port forward and a named route; sync changes back to the host
   - [ ] reboot: the service comes back and the project starts
   - [ ] the same with docker compose (`docker compose run --rm sadbox sadbox setup`, `up -d`)
-- [ ] **Run the Windows 11/WSL 2 beta acceptance checklist.**
-      `feature/windows-wsl2` is merged; the runbook is
-      [`windows-wsl2-beta.md`](windows-wsl2-beta.md) §5. Cut `v0.6.0-beta.1`
-      only after it passes.
+- [ ] **Run the Windows 11/WSL 2 acceptance checklist.** The beta merged and
+      v0.6.0 shipped, but §5 in
+      [`windows-wsl2-beta.md`](windows-wsl2-beta.md) has no recorded result in
+      the repo. Run it against the current v0.6.x build; fix blockers before
+      calling Windows supported rather than beta.
 - [ ] **Spike D round 2 (real tokens).** The credential proxy is built; the
       remaining verification is real short-lived tokens and a real Claude
       `/login` + refresh through the proxy. Procedure:
@@ -33,14 +35,59 @@ Most useful first. Phases L4, L6 and L7 are in [ROADMAP.md](ROADMAP.md).
       same name gets it back. Today the compose run only shows the mounts
       succeed (`sharedMount` is off on the native CI runner: uid 1001, and
       Ubuntu's virtiofsd can't translate ids).
-- [ ] **L6: one contract suite for all three drivers** (`container`, `kvm`,
-      `vz`) instead of separate tests.
+- [ ] **One contract suite for all three drivers** (`container`, `kvm`, `vz`)
+      instead of separate tests.
 - [ ] **arm64 Linux.** Builds already, untested: GitHub's arm64 runners have no
       `/dev/kvm`. Needs a Graviton `.metal` instance or similar.
 
+## Performance pass
+
+The measurements, a file:line index and the ordered task list are in the
+performance plan on `research/performance-deep-dive`. Phase 0 and Phase 1 are
+implemented on `perf/phase-0-1`.
+
+- [x] **Phase 0 — measure first.** Dev-only counters behind `SADBOX_PERF=1`,
+      reported at `/api/perf`: per endpoint, per driver operation, and the
+      proxy's DNS/cache/decrypt counts.
+- [x] **Phase 1 — quick wins.**
+  - [x] Cached guest probe (`SADBOX_PROBE_TTL_MS`), `?refresh=1`, invalidated
+        after commits/branches/syncs/pushes/app changes; the 1 s UI retry is
+        now 10 s.
+  - [x] Branch TTL 30 s (`SADBOX_BRANCH_TTL_MS`), batched git-token lookups,
+        shared `driver.list()`.
+  - [x] Stats sampling floor (`SADBOX_STATS_MIN_MS`), cached `inspect`, the
+        resource poll reuses the probe's `df`.
+  - [x] `vm-warn` polls `/resources`, not the heavy `/details`.
+  - [x] Hidden tabs stop polling; `/api/projects` and `/api/net/pending` are
+        shared for 2 s; nav badges update from the network stream.
+  - [x] Static assets: `ETag` + `304`, gzip, cache headers.
+  - [x] SQLite `synchronous=NORMAL`, `busy_timeout`, batched event-log
+        writes, `events` index/retention (`SADBOX_EVENTS_DAYS`), missing
+        indexes, one settings transaction.
+  - [x] Vault list: 3N queries → a fixed number; access/bindings/grants
+        fetched in bulk.
+  - [x] Proxy: short-lived rule/credential-metadata/binding caches with
+        immediate invalidation, DNS cache with check-and-connect on the same
+        address, rules evaluated before DNS, single-flight IP map,
+        `ownAddresses` cache.
+  - [x] Proxy TLS: persisted leaf certs reused, pre-mint for known hosts,
+        capped cert/listener caches, ctx keyed by socket, upstream
+        keep-alive with one retry.
+- [ ] **Phase 1 leftovers.**
+  - [ ] Defer Ace on the editor page (the inline script needs it
+        immediately; it has to move behind `DOMContentLoaded` first).
+  - [ ] Gate the startup DDL with `PRAGMA user_version` and run it in one
+        transaction.
+- [ ] **Phase 2 — structural.** Editor cadence/fan-out, streaming copy-in and
+      incremental push, provisioning batching, background loops on demand,
+      frontend render discipline, guest-agent buffering/timeouts.
+- [ ] **Phase 3 — architectural.** Fast guest agent on Apple silicon, a
+      persistent guest relay for forwards/routes/links, disk overlays and
+      snapshots, push-based telemetry.
+
 ## Named routes
 
-Built on `feature/named-routes` (host-based routes):
+Built and on `main` (host-based routes):
 
 - [x] **Host routes** `<name>.<SADBOX_ROUTE_DOMAIN>` → a VM port. One listener
       (`SADBOX_ROUTES_PORT`, loopback 7072), sign-in/open passes, WebSockets,
@@ -64,8 +111,6 @@ Built on `feature/named-routes` (host-based routes):
 
 ## Self-update
 
-Built on `feature/named-routes` (with the named routes):
-
 - [x] `sadbox update` / `sadbox upgrade` for install-script and downloaded
       binaries: GitHub release check, `SHA256SUMS` verification, atomic binary
       replacement, optional systemd/launchd restart. Flags: `--check`,
@@ -77,22 +122,14 @@ Built on `feature/named-routes` (with the named routes):
       `brew upgrade sadbox` is a real path; today `sadbox update` falls back to
       `brew upgrade sadbox` with a tap hint if it fails.
 
-## Follow-ups
+## Feature backlog
 
-- [ ] **Faster create on Linux.** Each project gets a full copy of the 2 GB
-      image disk (`cp --reflink=auto --sparse=always`), about 7 s on ext4,
-      which can't reflink. Try a qcow2 overlay on the shared image disk, if
-      Cloud Hypervisor's qcow2 support handles backing files.
-- [ ] **L4 cleanup.**
-  - [ ] UI and `doctor` text says "container" where it means a project's VM.
-  - [ ] The secrets key is a plain file in the data dir. Move it to the
-        Keychain on macOS and a compose secret (or similar) on Linux.
 - [ ] **Outbound WebSockets through the proxy.** Upgrade passthrough in
       `src/net/proxy.ts`, subject to the same rules/approvals.
-- [ ] **Vault KEK in Keychain** (pairs with the L4 item above; it also protects
-      the agent logins).
 - [ ] **Non-git local folders.** tar-in copy + tar-out sync-back with
       `git diff --no-index` preview and backed-up apply (`research/06`).
+- [ ] **Vault KEK in Keychain** (macOS) and a compose secret on Linux. Today
+      both the secrets key and the vault KEK are plain files in the data dir.
 - [ ] **Live env-file / proxy-env rotation.** Items still written to the env
       file, and the proxy env, reach new shells only.
 - [ ] **Workdir `.env` writer.** Placeholder lines in `~/workdir/.env` for apps
@@ -102,13 +139,26 @@ Built on `feature/named-routes` (with the named routes):
 - [ ] **Scale measurements.** RAM/balloon behavior with 10+ idle VMs; workdir
       copy-in throughput for 1–2 GB repos (open questions #4, #5).
 - [ ] **L7: snapshots.** CH snapshot/restore for near-instant resume (Linux).
-- [ ] **Readable release notes.** Have the auto-PR workflow title PRs from
-      their commits instead of "Merge feature/… into main", or squash-merge.
+- [ ] **Faster create on Linux.** Each project gets a full copy of the 2 GB
+      image disk (`cp --reflink=auto --sparse=always`), about 7 s on ext4,
+      which can't reflink. Try a qcow2 overlay on the shared image disk, if
+      Cloud Hypervisor's qcow2 support handles backing files.
+- [ ] **Non-root-less virtiofs detection.** Agent history is mounted only with
+      virtiofsd 1.11+ (or a uid-1000 host); without it a new VM of the same name
+      starts without history. Either bundle a mapping virtiofsd or copy history
+      in/out through the agent on every lifecycle.
+- [ ] **Windows one-click installer / distro image.** Today the beta needs
+      `install.sh` run inside WSL by hand.
 
-## Housekeeping
+## Docs and housekeeping
 
+- [x] **Readable release notes.** `feature-to-main.yml` titles a PR from the
+      branch's first commit (with a commit list in the body), and the release
+      workflow groups notes by `feat` / `fix` / `perf` / `docs` / maintenance
+      instead of listing "Merge feature/… into main".
 - [ ] Edit v0.4.4's release notes by hand, if wanted (generated before the
       commit-based notes).
 - [ ] Releases v0.4.1–v0.4.3 have no binaries. Delete them, or note on each
       to use v0.4.4.
-- [ ] Tag v0.5.0 was cut; tag the Windows beta separately if it is released.
+- [ ] Keep this file and `ROADMAP.md` current at each release: move shipped
+      items out, do not leave "in progress on `feature/…`" text behind.

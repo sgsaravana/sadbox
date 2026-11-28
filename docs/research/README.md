@@ -132,10 +132,11 @@ swappable per-platform backends.
    kept by the supervisor ([13](13-agent-sessions.md)). Spikes in
    `spikes/f-agent-sessions/`.
 7. **Linux support (Cloud Hypervisor driver)** — **shipped in v0.5.0**;
-   Intel/`vz` shipped in v0.5.0, Windows 11/WSL 2 beta merged. Remaining
-   validation (Intel CI, arm64, L6 contract suite, snapshots) is tracked in
-   [`../TODO.md`](../TODO.md), with the phased plan in
-   [`../ROADMAP.md`](../ROADMAP.md).
+   Intel/`vz` shipped in v0.5.0, Windows 11/WSL 2 beta shipped in v0.6.0.
+   Remaining validation (Intel CI, arm64, the shared driver contract suite,
+   snapshots) is tracked in [`../TODO.md`](../TODO.md); status is summarized in
+   [`../ROADMAP.md`](../ROADMAP.md). The performance work has its own measured
+   plan on `research/performance-deep-dive`.
 
 ## Doc index
 
