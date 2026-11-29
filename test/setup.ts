@@ -81,5 +81,8 @@ process.env.SADBOX_DRIVER = "container"; // the stub above, on Linux too (the KV
 process.env.SADBOX_CONTAINER_BIN = bin;
 process.env.SADBOX_CONTAINER_DATA = containerData;
 process.env.SADBOX_FORWARD_HOST = "127.0.0.1";
+// the driver tests exercise the CLI path against the stub; the agent path has
+// its own tests (src/driver/container.agent.test.ts) and turns it on itself
+process.env.SADBOX_FAST_EXEC = "0";
 
 process.on("exit", () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} });

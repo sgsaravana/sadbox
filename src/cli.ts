@@ -183,7 +183,7 @@ async function doctor() {
       console.log(`${agent?.stdout.includes("yes") ? "✓" : "✗"} guest agent in the base image (fast exec)`);
     }
   }
-  console.log(`fast exec:   ${config.fastExec ? "on (SADBOX_FAST_EXEC=1)" : "off (CLI; set SADBOX_FAST_EXEC=1)"}`);
+  console.log(`fast exec:   ${config.fastExec ? "on" : "off (CLI; SADBOX_FAST_EXEC=0)"}`);
   const ssl = await has("openssl");
   console.log(`${ssl ? "✓" : "✗"} openssl (egress proxy TLS interception)`);
   console.log(`proxy port:   ${config.proxyPort}`);

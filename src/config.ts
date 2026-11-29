@@ -41,9 +41,10 @@ export const config = {
   // to it over a published unix socket instead of `container exec` per call
   guestAgentBin: "/usr/local/bin/sadbox-agent",
   guestAgentSocket: "/run/sadbox/agent.sock",
-  // A-01 rollout: off until the fast path is proven on a release. Set 1 to use
-  // the agent when the image has it; the CLI is always the fallback.
-  fastExec: process.env.SADBOX_FAST_EXEC === "1",
+  // A-01: on since 0.7.0. The agent carries exec, stdin, byte capture, streams,
+  // terminals and stats; an image without it (or one that will not start)
+  // falls back to the CLI. SADBOX_FAST_EXEC=0 forces the CLI (the kill switch).
+  fastExec: process.env.SADBOX_FAST_EXEC !== "0",
   guestBun: "/home/agent/.bun/bin/bun",
   // where inbound port forwards (host port → VM port) listen. All interfaces by
   // default, so a forwarded app is reachable at <web UI's domain>:<port> from
