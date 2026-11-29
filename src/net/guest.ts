@@ -143,18 +143,29 @@ const connectPath = `${config.guestToolsDir}/connect.js`;
 const installed = new Set<string>(); // refs written to since this supervisor started
 
 /** Write the guest programs into the VM (idempotent; once per supervisor run). */
-export async function ensureGuestTools(ref: string): Promise<void> {
-  if (installed.has(ref)) return;
-  const script =
+/** The guest-tools install as one shell script (heredocs, no secrets), so a
+ *  create can fold it into the same round trip as the CA and net.env (S-03). */
+export function guestToolsScript(): string {
+  return (
     `mkdir -p ${config.guestToolsDir} && ` +
     `cat > ${relayPath} <<'SADBOX_EOF'\n${RELAY_JS}SADBOX_EOF\n` +
     `cat > ${connectPath} <<'SADBOX_EOF'\n${CONNECT_JS}SADBOX_EOF\n` +
     `cat > /usr/local/bin/sadbox-vault <<'SADBOX_EOF'\n${VAULT_SH}SADBOX_EOF\n` +
     `cat > /usr/local/bin/git-credential-sadbox <<'SADBOX_EOF'\n${GIT_CREDENTIAL_SH}SADBOX_EOF\n` +
     `chmod 755 ${config.guestToolsDir} /usr/local/bin/sadbox-vault /usr/local/bin/git-credential-sadbox && chmod 644 ${relayPath} ${connectPath} && ` +
-    `git config --system credential.helper sadbox`;
-  const r = await driver.exec(ref, ["sh", "-c", script], { user: "root" });
+    `git config --system credential.helper sadbox`
+  );
+}
+
+export async function ensureGuestTools(ref: string): Promise<void> {
+  if (installed.has(ref)) return;
+  const r = await driver.exec(ref, ["sh", "-c", guestToolsScript()], { user: "root" });
   if (r.exitCode !== 0) throw new Error(`could not install guest tools: ${r.stderr.trim()}`);
+  noteGuestTools(ref);
+}
+
+/** The tools are on disk now (a combined provisioning script just wrote them). */
+export function noteGuestTools(ref: string): void {
   installed.add(ref);
 }
 
@@ -163,17 +174,22 @@ export const forgetGuestTools = (ref: string) => { installed.delete(ref); };
 
 /** Start the proxy relay in a network-less VM, unless it is already running.
  *  Runs as root so the agent's own processes cannot take its place by accident. */
-export async function startGuestRelay(ref: string): Promise<void> {
-  await ensureGuestTools(ref);
+/** The relay start as a shell script (bash; the caller picks the shell). */
+export function relayStartScript(): string {
   // "Is it running" = "is the port answering" (matching on the process list
   // would match this very command line). Then wait until it accepts
   // connections — the caller uses it at once.
-  const r = await driver.exec(ref, ["bash", "-c",
+  return (
     `up() { (exec 3<>/dev/tcp/127.0.0.1/${config.guestProxyPort}) 2>/dev/null; }; ` +
     `up || (setsid nohup ${config.guestBun} ${relayPath} ${config.guestProxyPort} ${config.guestCarrierSocket} >/dev/null 2>&1 &); ` +
     `for i in $(seq 50); do up && exit 0; sleep 0.1; done; ` +
-    `echo "relay did not start listening" >&2; exit 1`,
-  ], { user: "root" });
+    `echo "relay did not start listening" >&2; exit 1`
+  );
+}
+
+export async function startGuestRelay(ref: string): Promise<void> {
+  await ensureGuestTools(ref);
+  const r = await driver.exec(ref, ["bash", "-c", relayStartScript()], { user: "root" });
   if (r.exitCode !== 0) throw new Error(`could not start the proxy relay in the VM: ${r.stderr.trim()}`);
 }
 

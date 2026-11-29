@@ -8,7 +8,7 @@ import { config } from "../config";
 import { getDriver } from "../driver";
 import type { ProjectInfo, ProjectStats } from "../driver/types";
 import { forgetGuestProbe } from "./probecache";
-import { vmToolchain, type ToolInfo } from "./toolchain";
+import { mergeToolchains, vmToolchain, type ToolInfo } from "./toolchain";
 
 /** A status query that has not answered by now is stuck, not slow. */
 export const QUERY_TIMEOUT_MS = 8_000;
@@ -134,9 +134,14 @@ export async function liveToolchain(ref: string, firstWaitMs = FIRST_WAIT_MS): P
   const v = of(ref);
   if (!v.toolsBusy && Date.now() - v.toolsAt > TOOLCHAIN_TTL_MS) {
     const gen = v.toolsGen;
-    v.toolsBusy = vmToolchain(ref, QUERY_TIMEOUT_MS).catch(() => null).then((tools) => {
+    // The first look probes every tool; after that only the four that can
+    // change in place (S-04), merged over the ones already known.
+    v.toolsBusy = vmToolchain(ref, QUERY_TIMEOUT_MS, { all: !v.tools }).catch(() => null).then((tools) => {
       v.toolsBusy = null;
-      if (tools && gen === v.toolsGen) { v.tools = tools; v.toolsAt = Date.now(); }
+      if (tools && gen === v.toolsGen) {
+        v.tools = v.tools ? mergeToolchains(tools, v.tools) : tools;
+        v.toolsAt = Date.now();
+      }
     });
   }
   if (!v.tools && v.toolsBusy) await briefly(v.toolsBusy, firstWaitMs);

@@ -91,7 +91,7 @@ export async function updateTool(projectId: string, key: string): Promise<{ ok: 
       throw new Error(`${spec.label} update failed (exit ${r.exitCode}): ${out || "no output"}`);
     }
     forgetToolchain(ref);
-    const tools = await vmToolchain(ref, 15_000).catch(() => null);
+    const tools = await vmToolchain(ref, 15_000, { all: true }).catch(() => null);
     if (tools) setToolchain(ref, tools);
     return { ok: true, tools };
   } finally {

@@ -102,21 +102,30 @@ export function prepareHistory(name: string): Mount[] {
   return mounts;
 }
 
-/** After the VM is created: hand the folders the runtime made for the mount
- *  points to the VM user (it makes them root-owned), and link the SQLite files
- *  into their mounted folder. */
-export async function linkHistory(ref: string): Promise<void> {
+/** The two guest snippets linkHistory runs: ownership of the folders the
+ *  runtime made for the mount points (as root), and the SQLite links. They are
+ *  exported so a create can fold them into one provisioning script (S-03). */
+export function historyOwnScript(): string {
   const h = config.guestHome;
   const parents = new Set<string>();
   const mountPoints = [...SPOTS.filter((s) => s.kind !== "sqlite").map((s) => `${h}/${s.guest}`), ...HISTORY_TOOLS.map(sqliteMount)];
   for (const m of mountPoints) for (let d = dirname(m); d.startsWith(`${h}/`); d = dirname(d)) parents.add(d);
-  const own = await getDriver().exec(ref, ["sh", "-c",
-    `for d in ${[...parents].sort().map(q).join(" ")}; do [ -d "$d" ] && [ ! -L "$d" ] && chown ${config.guestUser}:${config.guestUser} "$d"; done; true`],
-    { user: "root" });
+  return `for d in ${[...parents].sort().map(q).join(" ")}; do [ -d "$d" ] && [ ! -L "$d" ] && chown ${config.guestUser}:${config.guestUser} "$d"; done; true`;
+}
+
+export function historyLinkScript(): string {
+  const h = config.guestHome;
+  return SPOTS.filter((s) => s.kind === "sqlite").map((s) =>
+    `mkdir -p ${q(dirname(`${h}/${s.guest}`))} && ln -sfn ${q(`${sqliteMount(s.tool)}/${s.store.split("/").pop()}`)} ${q(`${h}/${s.guest}`)}`).join(" && ");
+}
+
+/** After the VM is created: hand the folders the runtime made for the mount
+ *  points to the VM user (it makes them root-owned), and link the SQLite files
+ *  into their mounted folder. */
+export async function linkHistory(ref: string): Promise<void> {
+  const own = await getDriver().exec(ref, ["sh", "-c", historyOwnScript()], { user: "root" });
   if (own.exitCode !== 0) throw new Error(`agent history: could not prepare the VM's folders: ${own.stderr.trim()}`);
-  const links = SPOTS.filter((s) => s.kind === "sqlite").map((s) =>
-    `mkdir -p ${q(dirname(`${h}/${s.guest}`))} && ln -sfn ${q(`${sqliteMount(s.tool)}/${s.store.split("/").pop()}`)} ${q(`${h}/${s.guest}`)}`);
-  const ln = await getDriver().exec(ref, ["sh", "-c", links.join(" && ")]);
+  const ln = await getDriver().exec(ref, ["sh", "-c", historyLinkScript()]);
   if (ln.exitCode !== 0) throw new Error(`agent history: could not link the SQLite files: ${ln.stderr.trim()}`);
 }
 
@@ -169,6 +178,7 @@ export async function copyOutHistory(name: string, ref: string): Promise<number>
         for (const side of SQLITE_SIDES) if (isFile(from + side)) { copyFileSync(from + side, to + side); copied++; }
       }
     }
+    forgetHistorySizes(name);
     return copied;
   } finally {
     await rm(tmp, { recursive: true, force: true });
@@ -224,7 +234,25 @@ export function listHistory(): HistoryView[] {
   return names.filter((n) => /^[a-z0-9][a-z0-9-]*$/.test(n)).sort().map(historyOf).filter((h): h is HistoryView => h !== null);
 }
 
+const sizes = new Map<string, { at: number; view: HistoryView | null }>();
+const SIZES_TTL_MS = 15_000;
+
+/** The store changed under us (a copy-out, a delete): the next look measures. */
+export function forgetHistorySizes(name?: string): void {
+  if (name == null) sizes.clear(); else sizes.delete(name);
+}
+
 export function historyOf(name: string): HistoryView | null {
+  // a walk of every tool folder on every create/Agents load is wasted work;
+  // tests write files directly, so they always measure
+  const cached = process.env.NODE_ENV !== "test" ? sizes.get(name) : undefined;
+  if (cached && Date.now() - cached.at < SIZES_TTL_MS) return cached.view;
+  const view = measureHistory(name);
+  if (process.env.NODE_ENV !== "test") sizes.set(name, { at: Date.now(), view });
+  return view;
+}
+
+function measureHistory(name: string): HistoryView | null {
   const root = storeDir(name);
   if (!isDir(root)) return null;
   let latest = 0;
@@ -249,4 +277,5 @@ export function deleteHistory(name: string, liveNames: string[]): void {
   if (liveNames.includes(name)) throw new Error(`"${name}" is a live project with this history mounted — destroy it first`);
   if (!isDir(root)) throw new Error(`no agent history kept for ${name}`);
   rmSync(root, { recursive: true, force: true }); // does not follow links
+  forgetHistorySizes(name);
 }
