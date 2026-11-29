@@ -37,6 +37,13 @@ export const config = {
   guestProxyPort: 7071,
   guestCarrierSocket: "/run/sadbox/proxy.sock",
   guestToolsDir: "/usr/local/lib/sadbox",
+  // the Go guest agent baked into the macOS base image (A-01): the host talks
+  // to it over a published unix socket instead of `container exec` per call
+  guestAgentBin: "/usr/local/bin/sadbox-agent",
+  guestAgentSocket: "/run/sadbox/agent.sock",
+  // A-01 rollout: off until the fast path is proven on a release. Set 1 to use
+  // the agent when the image has it; the CLI is always the fallback.
+  fastExec: process.env.SADBOX_FAST_EXEC === "1",
   guestBun: "/home/agent/.bun/bin/bun",
   // where inbound port forwards (host port → VM port) listen. All interfaces by
   // default, so a forwarded app is reachable at <web UI's domain>:<port> from

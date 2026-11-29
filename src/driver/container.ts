@@ -1,12 +1,130 @@
 // Apple `container` CLI driver (macOS). Every recipe here was proven in
 // spikes/a-terminal and spikes/b-image — see their READMEs for the gotchas.
+import { createHash } from "crypto";
+import { chmodSync, mkdirSync, rmSync } from "fs";
 import { readFile, rename, rm, writeFile } from "fs/promises";
-import { join } from "path";
-import { VERSION, config } from "../config";
+import { dirname, join } from "path";
+import { VERSION, config, runDir } from "../config";
+import { agentClient, unixSocket, waitForAgent, type AgentClient } from "./agent";
 import type { ByteStream, ExecInput, ExecResult, ImageStore, TerminalHandle, ProjectDriver, ProjectInfo, ProjectStats, ServiceStatus } from "./types";
 
 const BIN = config.containerBin;
 const volname = (ref: string) => `${ref}-workdir`;
+
+// ---- the guest agent (A-01) ----
+// The base image carries /usr/local/bin/sadbox-agent. It listens on a guest
+// unix socket published to the host; the driver talks to it with the same
+// client the KVM and vz drivers use. The CLI stays the fallback: old images
+// have no agent, and SADBOX_FAST_EXEC=0 forces the CLI.
+interface AgentState {
+  host: string;
+  client: AgentClient;
+  ready: boolean;
+  starting: Promise<void> | null;
+  warned: boolean;
+  failedAt: number; // do not retry a broken start on every single operation
+}
+const agentStates = new Map<string, AgentState>();
+const agentHostPath = (ref: string) =>
+  join(runDir(), `${createHash("sha256").update(ref).digest("hex").slice(0, 16)}.agent.sock`);
+
+function agentState(ref: string): AgentState {
+  let a = agentStates.get(ref);
+  if (!a) {
+    const host = agentHostPath(ref);
+    a = { host, client: agentClient(unixSocket(host)), ready: false, starting: null, warned: false, failedAt: 0 };
+    agentStates.set(ref, a);
+  }
+  return a;
+}
+
+/** Forget what is known about a VM's agent (stopped, rebuilt, destroyed). */
+function forgetAgent(ref: string, removeSocket = false): void {
+  const a = agentStates.get(ref);
+  if (removeSocket) { try { rmSync(a?.host ?? agentHostPath(ref), { force: true }); } catch {} }
+  agentStates.delete(ref);
+}
+
+function agentLost(ref: string): void {
+  const a = agentStates.get(ref);
+  if (a) a.ready = false;
+}
+
+function agentUnreachable(r: ExecResult): boolean {
+  return r.exitCode === 255 && /cannot reach the agent|the agent hung up/.test(r.stderr);
+}
+
+function warnAgentOff(a: AgentState, ref: string, why: string): void {
+  if (a.warned) return;
+  a.warned = true;
+  console.warn(`⚠ ${ref}: fast exec is off (${why}); using the container CLI`);
+}
+
+/** The agent for `ref`, starting it if it is not answering yet. Null means
+ *  "use the CLI": disabled, an image without the agent, or a failed start. */
+async function ensureAgent(ref: string): Promise<AgentClient | null> {
+  if (!config.fastExec) return null;
+  const a = agentState(ref);
+  if (a.ready) return a.client;
+  if (a.starting) { await a.starting; return a.ready ? a.client : null; }
+  if (a.failedAt && Date.now() - a.failedAt < 60_000) return null;
+  a.starting = (async () => {
+    try {
+      const has = await run(["exec", "-u", "root", ref, "sh", "-c", `test -x ${config.guestAgentBin}`], undefined, 5_000);
+      if (has.exitCode !== 0) {
+        a.failedAt = Date.now();
+        warnAgentOff(a, ref, "the image has no guest agent — rebuild it");
+        return;
+      }
+      // maybe it is already running (a supervisor restart, the second call)
+      try {
+        await waitForAgent(unixSocket(a.host), { timeoutMs: 300, attemptMs: 150 });
+        a.ready = true;
+        a.failedAt = 0;
+        return;
+      } catch { /* start it below */ }
+      const started = await run(["exec", "-u", "root", ref, "sh", "-c",
+        `mkdir -p ${dirname(config.guestAgentSocket)} && ` +
+        `setsid ${config.guestAgentBin} -listen unix:${config.guestAgentSocket} -init off ` +
+        `>/tmp/sadbox-agent.log 2>&1 < /dev/null &`], undefined, 10_000);
+      if (started.exitCode !== 0) {
+        a.failedAt = Date.now();
+        warnAgentOff(a, ref, `could not start it: ${started.stderr.trim() || `exit ${started.exitCode}`}`);
+        return;
+      }
+      await waitForAgent(unixSocket(a.host), { timeoutMs: 1_500, attemptMs: 250 });
+      a.ready = true;
+      a.failedAt = 0;
+      try { chmodSync(a.host, 0o600); } catch {}
+    } catch (e) {
+      a.failedAt = Date.now();
+      warnAgentOff(a, ref, (e as Error).message);
+    } finally {
+      a.starting = null;
+    }
+  })();
+  await a.starting;
+  return a.ready ? a.client : null;
+}
+
+/** Run `fn` on the agent; null means the caller should use the CLI. A thrown
+ *  connection error (or a 255 from the agent itself) marks it dead so the next
+ *  call starts it again. */
+async function viaAgent<T>(ref: string, fn: (c: AgentClient) => Promise<T>): Promise<T | null> {
+  const c = await ensureAgent(ref);
+  if (!c) return null;
+  try {
+    const r = await fn(c);
+    if (r && typeof r === "object" && "exitCode" in r && agentUnreachable(r as unknown as ExecResult)) {
+      agentLost(ref);
+      return null;
+    }
+    return r;
+  } catch {
+    agentLost(ref);
+    return null;
+  }
+}
 
 // No call into a VM or the container service waits forever: a stuck VM hangs
 // commands rather than failing them, and every hung command is a process (and
@@ -182,6 +300,9 @@ export const containerDriver: ProjectDriver = {
   },
 
   async create(ref, image, opts) {
+    forgetAgent(ref, true); // a recreate starts a fresh VM
+    mkdirSync(runDir(), { recursive: true, mode: 0o700 });
+    chmodSync(runDir(), 0o700);
     const res: string[] = [];
     if (opts?.cpus) res.push("--cpus", String(opts.cpus));
     if (opts?.memoryMB) res.push("--memory", `${opts.memoryMB}M`);
@@ -201,6 +322,11 @@ export const containerDriver: ProjectDriver = {
       await rm(opts.socket.host, { force: true }); // the runtime creates it
       res.push("--publish-socket", `${opts.socket.host}:${opts.socket.guest}`);
     }
+    // the guest agent's own socket (A-01); the runtime creates it, the agent
+    // binds when it starts below
+    const agentHost = agentHostPath(ref);
+    await rm(agentHost, { force: true });
+    res.push("--publish-socket", `${agentHost}:${config.guestAgentSocket}`);
     // virtiofs, verified on container 1.4.1 (research/13, Spike F.1): ownership
     // maps to the guest user both ways, a single file can be mounted too, and
     // the mounts come back after a stop / start
@@ -210,10 +336,12 @@ export const containerDriver: ProjectDriver = {
     }
     const r = await run(["run", "--name", ref, "--detach", ...res, image], undefined, LIFECYCLE_MS);
     if (r.exitCode !== 0) throw failed("container run failed", r.stderr);
+    await ensureAgent(ref);
   },
 
   async destroy(ref) {
     await this.stop(ref).catch(() => {}); // also gets a hung VM out of the way
+    forgetAgent(ref, true);
     const r = await run(["rm", "--force", ref], undefined, LIFECYCLE_MS);
     if (r.exitCode !== 0 && !/no such|not found/i.test(r.stderr)) {
       throw failed("container rm failed", r.stderr);
@@ -224,11 +352,15 @@ export const containerDriver: ProjectDriver = {
   async start(ref) {
     const r = await run(["start", ref], undefined, 60_000);
     if (r.exitCode !== 0) throw failed("container start failed", r.stderr);
+    const a = agentStates.get(ref);
+    if (a) { a.ready = false; a.failedAt = 0; } // a fresh boot: try the agent again
+    await ensureAgent(ref);
   },
 
   async stop(ref) {
     // A hung VM ignores a polite stop, and its commands (this one included)
     // hang with it — so escalate, each step with its own limit.
+    agentLost(ref); // the agent dies with the VM
     const r = await run(["stop", "--time", "5", ref], undefined, 12_000);
     if (r.exitCode === 0 && (await this.inspect(ref)).state !== "running") return;
     await run(["kill", ref], undefined, 5_000);
@@ -330,8 +462,13 @@ export const containerDriver: ProjectDriver = {
   },
 
   async ping(ref, timeoutMs = 3_000) {
-    // Apple's container CLI has no agent to ping: the cheapest shell command
-    // that proves the VM answers is `true`.
+    const via = await ensureAgent(ref);
+    if (via) {
+      try { await via.ping(Math.min(timeoutMs, 2_000)); return true; }
+      catch { agentLost(ref); }
+    }
+    // no agent (or it just failed): the cheapest shell command that proves the
+    // VM answers is `true`
     try {
       return (await run(["exec", ref, "true"], undefined, timeoutMs)).exitCode === 0;
     } catch {
@@ -340,16 +477,33 @@ export const containerDriver: ProjectDriver = {
   },
 
   async exec(ref, cmd, opts) {
+    const via = await viaAgent(ref, (c) => c.exec(cmd, { user: opts?.user, timeoutMs: opts?.timeoutMs }));
+    if (via) return via;
     const user = opts?.user ? ["-u", opts.user] : [];
     return run(["exec", ...user, ref, ...cmd], undefined, opts?.timeoutMs);
   },
 
   async execWithStdin(ref, shellCmd, stdin, opts) {
+    const c = await ensureAgent(ref);
+    if (c) {
+      try {
+        const r = await c.execWithStdin(shellCmd, stdin, { user: opts?.user, timeoutMs: opts?.timeoutMs });
+        if (!agentUnreachable(r)) return r;
+        agentLost(ref);
+      } catch (e) {
+        agentLost(ref);
+        // a stream may have been partly consumed; replaying it through the CLI
+        // would duplicate input, so fail this one rather than corrupt a copy
+        if (stdin instanceof ReadableStream) throw e;
+      }
+    }
     const user = opts?.user ? ["-u", opts.user] : [];
     return run(["exec", "-i", ...user, ref, "sh", "-c", shellCmd], stdin, opts?.timeoutMs);
   },
 
   stream(ref, shellCmd): ByteStream {
+    const a = config.fastExec ? agentStates.get(ref) : undefined;
+    if (a?.ready) return a.client.stream(shellCmd);
     let dataCb: (chunk: Uint8Array) => void = () => {};
     let closeCb: () => void = () => {};
     const proc = Bun.spawn([BIN, "exec", "-i", ref, "sh", "-c", shellCmd], {
@@ -370,6 +524,8 @@ export const containerDriver: ProjectDriver = {
   },
 
   async execCaptureBytes(ref, shellCmd, opts) {
+    const via = await viaAgent(ref, (c) => c.execCaptureBytes(shellCmd, { timeoutMs: opts?.timeoutMs }));
+    if (via) return via;
     const proc = Bun.spawn([BIN, "exec", ref, "sh", "-c", shellCmd], {
       stdout: "pipe",
       stderr: "ignore",
@@ -384,6 +540,8 @@ export const containerDriver: ProjectDriver = {
   },
 
   terminal(ref, cmd, size) {
+    const agent = config.fastExec ? agentStates.get(ref) : undefined;
+    if (agent?.ready) return agent.client.terminal(cmd, size);
     let dataCb: (chunk: Uint8Array) => void = () => {};
     let exitCb: () => void = () => {};
     const proc = Bun.spawn(

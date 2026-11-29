@@ -153,6 +153,7 @@ func environ(img imageConfig, a *account, req *request) []string {
 	}
 	if req.TTY != nil {
 		set("TERM=xterm-256color")
+		set("COLORTERM=truecolor") // same as the macOS CLI's PTY (spike A)
 	}
 	for _, kv := range req.Env {
 		set(kv)
