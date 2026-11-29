@@ -381,7 +381,9 @@ function shellHookScript(): string {
  *  round trip each (S-03). */
 async function prepareGuest(ref: string, p: ProjectRow, opts: { chownWorkdir: boolean; shared: boolean }): Promise<void> {
   const root = [
-    opts.chownWorkdir ? `chown ${config.guestUser}:${config.guestUser} ${config.guestWorkdir}` : "",
+    // a fresh image (or a sized volume) may not have the workdir yet; make it
+    // before handing it to the agent user
+    opts.chownWorkdir ? `mkdir -p ${config.guestWorkdir} && chown ${config.guestUser}:${config.guestUser} ${config.guestWorkdir}` : "",
     opts.shared ? historyOwnScript() : "",
     opts.shared ? historyLinkScript() : "",
   ].filter(Boolean).join("; ");
