@@ -12,23 +12,20 @@
 # A run uses the machine as it is: it does not restart a running helper or
 # replace the kernel. On a fresh Mac, set SADBOX_CI_SETUP=1 once to let the
 # workflow install the recommended kernel.
+#
+# On demand, not on every push: an offline runner leaves a job queued rather
+# than skipped, and that would hold up an unrelated branch or main. Run it when
+# the machine is ready — start the runner service, dispatch, stop it again:
+#
+#   cd ~/actions-runner-sadbox && ./svc.sh start
+#   gh workflow run container-fast.yml        # or Run workflow in the UI
+#   ./svc.sh stop
+#
+# workflow_dispatch only appears once this file is on the default branch.
 name: Container fast exec (macOS)
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - "feature/a01-*"
-      - "perf/a01-*"
-      - "spike/a01-*"
-    paths:
-      - "src/driver/agent.ts"
-      - "src/driver/container.ts"
-      - "guest/agent/**"
-      - "images/base/**"
-      - "scripts/build-base-image.ts"
-      - "test/container-fast.it.ts"
-      - ".github/workflows/container-fast.yml"
 
 permissions:
   contents: read
@@ -71,6 +68,5 @@ jobs:
         env:
           SADBOX_CONTAINER_IT: "1"
           SADBOX_BASE_IMAGE: sadbox-base:fast-it
-          SADBOX_FAST_EXEC: "1"
           SADBOX_DATA: ${{ runner.temp }}/sadbox-fast
         run: bun run test/container-fast.it.ts

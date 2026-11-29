@@ -1044,7 +1044,7 @@ in place; logins are captured on the same cadence.
 | `SADBOX_EVENTS_DAYS` | `30` | Retention of the `events` table (create/destroy progress logs) |
 | `SADBOX_PROXY_CACHE` | `1` | Set `0` to turn the proxy's rule/credential/DNS caches off |
 | `SADBOX_PERF` | unset | Set `1` for `/api/perf`: per-endpoint and per-driver timings, cache hits/misses |
-| `SADBOX_FAST_EXEC` | `0` | Set `1` to run guest commands through the agent in macOS `container` VMs instead of the CLI; the CLI remains the fallback |
+| `SADBOX_FAST_EXEC` | `1` | Run guest commands through the agent in macOS `container` VMs; the CLI is the fallback for images without it. Set `0` to force the CLI |
 
 ### Network proxy and isolation
 

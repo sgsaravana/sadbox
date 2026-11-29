@@ -597,7 +597,7 @@ Suggested flag defaults:
 | `SADBOX_BRANCH_TTL_MS` | `30000` | branch lookup per project |
 | `SADBOX_EVENTS_DAYS` | `30` | `events` retention |
 | `SADBOX_PROXY_CACHE` | `1` | rule/credential/DNS caches (kill switch) |
-| `SADBOX_FAST_EXEC` | `0` → `1` | agent exec on macOS (0 during rollout) |
+| `SADBOX_FAST_EXEC` | `1` | agent exec on macOS (`0` forces the CLI) |
 | `SADBOX_PERSISTENT_RELAY` | `0` → `1` | forwards/routes/links relay |
 
 Rough effort for one person: Phase 1 **2–4 days**, Phase 2 **1–2 weeks**,

@@ -2,9 +2,12 @@
 // from the agent-bearing image and exercise exec, stdin, byte capture, stats,
 // streams, a PTY, and stop/start.
 //
-//   SADBOX_CONTAINER_IT=1 SADBOX_FAST_EXEC=1 \
+//   SADBOX_CONTAINER_IT=1 \
 //   SADBOX_BASE_IMAGE=sadbox-base:fast-it SADBOX_DATA=$PWD/.fast-it-data \
 //     bun run test/container-fast.it.ts
+//
+// Fast exec is on by default (SADBOX_FAST_EXEC=0 would force the CLI, and the
+// "fast exec is enabled" check below then fails, as it should).
 //
 // Needs macOS 26 + Apple's container CLI, and an image built by
 // `bun run scripts/build-base-image.ts`. Not a `bun test` file: it must not use
@@ -37,7 +40,7 @@ try {
   const createAt = performance.now();
   await driver.create(ref, image, { cpus: 2, memoryMB: 1024 });
   console.log(`create ${Math.round(performance.now() - createAt)} ms (${image})`);
-  check("fast exec is enabled", config.fastExec, "set SADBOX_FAST_EXEC=1");
+  check("fast exec is enabled", config.fastExec, "SADBOX_FAST_EXEC=0 forces the CLI");
   check("image is ready", (await driver.inspect(ref)).state === "running");
 
   const sock = await driver.exec(ref, ["sh", "-c", "test -S /run/sadbox/agent.sock && echo yes"]);
