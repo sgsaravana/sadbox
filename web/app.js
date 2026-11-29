@@ -1,4 +1,31 @@
 const $ = (s) => document.querySelector(s);
+// Real links, not window.open: mobile browsers block popups in ways that
+// depend on the gesture, and an <a> always works.
+const terminalHref = (id, name) => `/terminal?id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}`;
+const editorHref = (id, name) => `/editor?id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}`;
+
+// A native <dialog> sits in the top layer, but mobile browsers still let the
+// page behind it scroll. Lock the page while any dialog is open, keeping the
+// scroll position to restore on close.
+let modalLocks = 0;
+let modalScrollY = 0;
+function lockPageForModal() {
+  if (modalLocks++ > 0) return;
+  modalScrollY = window.scrollY;
+  document.documentElement.classList.add("modal-open");
+  document.body.classList.add("modal-open");
+  document.body.style.top = `-${modalScrollY}px`;
+}
+function unlockPageForModal() {
+  if (modalLocks === 0 || --modalLocks > 0) return;
+  document.documentElement.classList.remove("modal-open");
+  document.body.classList.remove("modal-open");
+  document.body.style.top = "";
+  window.scrollTo(0, modalScrollY);
+}
+for (const d of document.querySelectorAll("dialog")) {
+  d.addEventListener("toggle", () => { if (d.open) lockPageForModal(); else unlockPageForModal(); });
+}
 // A 4 s refresh should not rebuild a panel whose HTML is identical (S-05).
 function setHtml(el, html) {
   if (!el || el.__sadboxHtml === html) return false;
@@ -650,8 +677,8 @@ async function refreshProjects() {
       <div class="row">
         <button data-details="${p.id}">Details</button>
         ${powerButton(p)}
-        <button data-term="${p.id}" data-name="${p.name}">${ICON.terminal}Terminal ↗</button>
-        <button data-edit="${p.id}" data-name="${p.name}">${ICON.editor}Editor ↗</button>
+        <a class="btn" href="${terminalHref(p.id, p.name)}" target="_blank" rel="noopener">${ICON.terminal}Terminal ↗</a>
+        <a class="btn" href="${editorHref(p.id, p.name)}" target="_blank" rel="noopener">${ICON.editor}Editor ↗</a>
         ${p.sync_folder ? `<button data-sync="${p.id}">${ICON.sync}Sync back</button>` : ""}
         ${p.sync_folder ? pushButton(p) : ""}
         <button data-secrets="${p.id}" data-name="${p.name}">${ICON.secrets}Vault…</button>
@@ -828,11 +855,7 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   try {
-    if (b.dataset.term) {
-      window.open(`/terminal?id=${b.dataset.term}&name=${b.dataset.name}`, "_blank");
-    } else if (b.dataset.edit) {
-      window.open(`/editor?id=${b.dataset.edit}&name=${b.dataset.name}`, "_blank");
-    } else if (b.dataset.details) {
+    if (b.dataset.details) {
       location.hash = `project/${b.dataset.details}`;
     } else if (b.dataset.start) {
       await power(b.dataset.start, "start");
@@ -2342,8 +2365,8 @@ function paintDetail(d) {
     : `<span class="dim">none attached</span>`;
 
   setHtml($("#detail-actions"), `
-    <button data-term="${d.id}" data-name="${d.name}">${ICON.terminal}Terminal ↗</button>
-    <button data-edit="${d.id}" data-name="${d.name}" title="Browse and edit the workdir">${ICON.editor}Editor ↗</button>
+    <a class="btn" href="${terminalHref(d.id, d.name)}" target="_blank" rel="noopener">${ICON.terminal}Terminal ↗</a>
+    <a class="btn" href="${editorHref(d.id, d.name)}" target="_blank" rel="noopener" title="Browse and edit the workdir">${ICON.editor}Editor ↗</a>
     ${d.sync_folder ? `<button data-sync="${d.id}">${ICON.sync}Sync back</button>` : ""}
     ${d.sync_folder ? pushButton(d) : ""}
     <button data-secrets="${d.id}" data-name="${escapeHtml(d.name)}">${ICON.secrets}Vault…</button>
