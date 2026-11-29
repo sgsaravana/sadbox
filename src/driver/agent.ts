@@ -332,7 +332,11 @@ export function agentClient(dial: Dial): AgentClient {
       const end = await limited(x, x.done, ms, null);
       x.close();
       if (!end) return { exitCode: TIMED_OUT, stdout: new Uint8Array() };
-      return { exitCode: outcome(end).exitCode, stdout: new Uint8Array(Buffer.concat(out)) };
+      const { exitCode, message } = outcome(end);
+      // a dropped/corrupt stream is not a command exit code: the driver
+      // retries and then falls back to the CLI (A-01)
+      if (message) throw new Error(message);
+      return { exitCode, stdout: new Uint8Array(Buffer.concat(out)) };
     },
 
     stream(shellCmd): ByteStream {

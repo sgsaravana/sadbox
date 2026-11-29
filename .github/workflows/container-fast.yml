@@ -1,0 +1,62 @@
+# A-01: the macOS fast path with the real guest agent in an Apple `container`
+# VM. The unit glue tests run with `bun test` (kvm.yml); this job proves the
+# actual agent, socket and PTY on a machine with a hypervisor.
+#
+# Manual dispatch (and relevant pushes) on an Apple silicon macOS 26 runner.
+# It builds the base image (the agent comes from guest/agent) and runs
+# test/container-fast.it.ts, which creates and destroys one VM.
+name: Container fast exec (macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feature/a01-*"
+      - "perf/a01-*"
+      - "spike/a01-*"
+    paths:
+      - "src/driver/agent.ts"
+      - "src/driver/container.ts"
+      - "guest/agent/**"
+      - "images/base/**"
+      - "scripts/build-base-image.ts"
+      - "test/container-fast.it.ts"
+      - ".github/workflows/container-fast.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  fast:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Apple container
+        run: |
+          if ! command -v container >/dev/null 2>&1; then
+            brew install container
+          fi
+          container system start --disable-kernel-install || true
+          container system kernel set --recommended
+          container system status
+
+      - run: bun install --frozen-lockfile
+
+      - name: Build the base image (with the agent)
+        env:
+          SADBOX_BASE_IMAGE: sadbox-base:fast-it
+        run: bun run scripts/build-base-image.ts
+
+      - name: Fast-path integration
+        env:
+          SADBOX_CONTAINER_IT: "1"
+          SADBOX_BASE_IMAGE: sadbox-base:fast-it
+          SADBOX_FAST_EXEC: "1"
+          SADBOX_DATA: ${{ runner.temp }}/sadbox-fast
+        run: bun run test/container-fast.it.ts
