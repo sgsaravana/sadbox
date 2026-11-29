@@ -1,6 +1,19 @@
 # sadbox worker base image — Spike B
 # Debian trixie: tmux 3.5a (>= 3.4 gives synchronized-output passthrough,
 # the flicker fix for Claude Code's TUI).
+#
+# The guest agent (A-01) is built here and installed in the image, so the
+# macOS driver can run it as a daemon and stop shelling out to `container exec`
+# for every guest operation. Linux/Intel disks take their own copy (images/disk);
+# the copy here is only used by the macOS `container` driver.
+FROM golang:1.26-trixie AS agent
+WORKDIR /src
+COPY agent/go.mod agent/go.sum ./
+RUN go mod download
+COPY agent/*.go ./
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /sadbox-agent .
+
 FROM debian:trixie-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -13,6 +26,9 @@ ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
 
 RUN useradd -m -s /bin/bash agent \
  && echo 'agent ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/agent
+
+# the guest agent the macOS driver talks to over a published unix socket
+COPY --from=agent /sadbox-agent /usr/local/bin/sadbox-agent
 
 USER agent
 WORKDIR /home/agent
@@ -48,5 +64,15 @@ ENV PATH="/home/agent/.local/bin:/home/agent/.bun/bin:/home/agent/.nvm/current/b
     DISABLE_AUTOUPDATER=1
 
 COPY --chown=agent:agent tmux.conf /home/agent/.tmux.conf
+
+# The settings a disk would otherwise lose (images/disk writes the same file):
+# what the guest agent runs commands as, where, and with which environment.
+# Keep this in step with the USER/WORKDIR/ENV above.
+USER root
+RUN mkdir -p /etc/sadbox && printf '%s\n' \
+      '{"User":"agent","WorkingDir":"/home/agent","Env":["PATH=/home/agent/.local/bin:/home/agent/.bun/bin:/home/agent/.nvm/current/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","LANG=en_US.UTF-8","LC_ALL=en_US.UTF-8","NVM_DIR=/home/agent/.nvm","DISABLE_AUTOUPDATER=1"]}' \
+      > /etc/sadbox/image.json \
+ && chmod 0644 /etc/sadbox/image.json
+USER agent
 
 CMD ["sleep", "infinity"]

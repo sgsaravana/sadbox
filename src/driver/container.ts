@@ -2,7 +2,7 @@
 // spikes/a-terminal and spikes/b-image — see their READMEs for the gotchas.
 import { readFile, rename, rm, writeFile } from "fs/promises";
 import { join } from "path";
-import { config } from "../config";
+import { VERSION, config } from "../config";
 import type { ByteStream, ExecInput, ExecResult, ImageStore, TerminalHandle, ProjectDriver, ProjectInfo, ProjectStats, ServiceStatus } from "./types";
 
 const BIN = config.containerBin;
@@ -141,7 +141,9 @@ const images: ImageStore = {
 
   async build(contextDir, image, recipe, opts) {
     // not --quiet: on container 1.4.1 a quiet build never finishes
-    await runBuild([BIN, "build", "--progress", "plain", "-t", image, "--label", `${RECIPE_LABEL}=${recipe}`, contextDir],
+    await runBuild([BIN, "build", "--progress", "plain", "-t", image,
+      "--build-arg", `VERSION=${VERSION}`,
+      "--label", `${RECIPE_LABEL}=${recipe}`, contextDir],
       "base image build", opts?.inherit);
   },
 
