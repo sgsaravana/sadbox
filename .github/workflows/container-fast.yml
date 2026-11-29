@@ -1,0 +1,76 @@
+# A-01: the macOS fast path with the real guest agent in an Apple `container`
+# VM. The unit glue tests run with `bun test` (kvm.yml); this job proves the
+# actual agent, socket and PTY on a machine with a hypervisor.
+#
+# Self-hosted on purpose. GitHub's arm64 macOS runners are VMs and cannot nest
+# a VM ("Nested-virtualization is not supported due to the limitation of
+# Apple's Virtualization Framework"), so `container build` — the first step that
+# boots a VM — fails there. Point this at an Apple silicon Mac with `container`
+# installed and the base image built once; the runner needs the custom label
+# `apple-container` beside the defaults (self-hosted, macOS, ARM64).
+#
+# A run uses the machine as it is: it does not restart a running helper or
+# replace the kernel. On a fresh Mac, set SADBOX_CI_SETUP=1 once to let the
+# workflow install the recommended kernel.
+name: Container fast exec (macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feature/a01-*"
+      - "perf/a01-*"
+      - "spike/a01-*"
+    paths:
+      - "src/driver/agent.ts"
+      - "src/driver/container.ts"
+      - "guest/agent/**"
+      - "images/base/**"
+      - "scripts/build-base-image.ts"
+      - "test/container-fast.it.ts"
+      - ".github/workflows/container-fast.yml"
+
+permissions:
+  contents: read
+
+# One self-hosted Mac: queue runs instead of overlapping them.
+concurrency:
+  group: container-fast
+  cancel-in-progress: false
+
+jobs:
+  fast:
+    runs-on: [self-hosted, macOS, ARM64, apple-container]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Apple container
+        run: |
+          command -v container >/dev/null 2>&1 || brew install container
+          if ! container system status >/dev/null 2>&1; then
+            container system start --disable-kernel-install
+          fi
+          if [ "${SADBOX_CI_SETUP:-0}" = "1" ]; then
+            container system kernel set --recommended
+          fi
+          container system status
+
+      - run: bun install --frozen-lockfile
+
+      - name: Build the base image (with the agent)
+        env:
+          SADBOX_BASE_IMAGE: sadbox-base:fast-it
+        run: bun run scripts/build-base-image.ts
+
+      - name: Fast-path integration
+        env:
+          SADBOX_CONTAINER_IT: "1"
+          SADBOX_BASE_IMAGE: sadbox-base:fast-it
+          SADBOX_FAST_EXEC: "1"
+          SADBOX_DATA: ${{ runner.temp }}/sadbox-fast
+        run: bun run test/container-fast.it.ts

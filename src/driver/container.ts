@@ -45,6 +45,22 @@ function forgetAgent(ref: string, removeSocket = false): void {
   agentStates.delete(ref);
 }
 
+/** Test seam (src/driver/container.agent.test.ts): put a client in a VM's
+ *  agent state without a container VM, or clear it. No effect in production. */
+export function __setAgentForTest(ref: string, client: AgentClient | null): void {
+  if (process.env.NODE_ENV !== "test") return;
+  const a = agentState(ref);
+  if (client == null) { agentStates.delete(ref); return; }
+  a.client = client;
+  a.ready = true;
+  a.starting = null;
+  a.failedAt = 0;
+}
+
+export function __resetAgentsForTest(): void {
+  if (process.env.NODE_ENV === "test") agentStates.clear();
+}
+
 function agentLost(ref: string): void {
   const a = agentStates.get(ref);
   if (a) a.ready = false;
@@ -572,8 +588,17 @@ export const containerDriver: ProjectDriver = {
   },
 
   async execCaptureBytes(ref, shellCmd, opts) {
-    const via = await viaAgent(ref, (c) => c.execCaptureBytes(shellCmd, { timeoutMs: opts?.timeoutMs }));
-    if (via) return via;
+    // A large capture can occasionally lose the published socket mid-stream
+    // (Apple's container bridge, not the agent); a second attempt usually goes
+    // through, and the CLI is the final fallback. This is a read, so retrying
+    // cannot duplicate work.
+    const c = await ensureAgent(ref);
+    if (c) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try { return await c.execCaptureBytes(shellCmd, { timeoutMs: opts?.timeoutMs }); }
+        catch { if (attempt === 1) agentLost(ref); }
+      }
+    }
     const proc = Bun.spawn([BIN, "exec", ref, "sh", "-c", shellCmd], {
       stdout: "pipe",
       stderr: "ignore",
