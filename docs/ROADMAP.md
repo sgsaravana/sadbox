@@ -1,8 +1,9 @@
 # sadbox — Roadmap
 
-> **Status: v0.6.15 (2026-11-29).** Everything described here as shipped is on
-> `main`. What is still open — verification runs, the performance pass and the
-> feature backlog — is tracked with task-level detail in [`TODO.md`](TODO.md).
+> **Status: v0.6.18 (2026-11-29).** Everything described here as shipped is on
+> `main`. What is still open — verification runs, the rest of the performance
+> pass and the feature backlog — is tracked with task-level detail in
+> [`TODO.md`](TODO.md).
 > Design background lives in [`research/`](research/README.md); the de-risk
 > experiments are in [`spikes/`](../spikes/).
 
@@ -69,27 +70,30 @@ measured results remain in [`research/`](research/README.md),
 
 ### Performance
 
-The measured plan is on `research/performance-deep-dive`; Phase 0 and Phase 1
-are implemented on `perf/phase-0-1`. It removes the steady-state guest
-probe cost, caches the proxy's rules/credentials/DNS, fixes the first-HTTPS-host
-stall, compresses static assets and bounds the database's growth. Phase 2
-(editor, copy/push, provisioning, UI rendering, agent robustness) and Phase 3
+The measured plan is in
+[`PERFORMANCE-IMPROVEMENT-PLAN.md`](PERFORMANCE-IMPROVEMENT-PLAN.md) and
+[`research/18-performance-deep-dive.md`](research/18-performance-deep-dive.md).
+Phase 0 and Phase 1 shipped in v0.6.16 (guest-probe cache, proxy
+rules/credentials/DNS caches, first-HTTPS-host stall, compressed static assets,
+bounded database growth). Phase 2 shipped in v0.6.17–v0.6.18: the source archive
+streams into the guest, push compares size/mtime before hashing,
+`.sadboxignore` and plain-folder excludes apply, the editor polls less and
+fetches only what it shows, provisioning batches its guest round trips, idle
+loops are on demand, and the detail/activity/terminal UI does less work. Phase 3
 (fast agent on Apple silicon, persistent guest relay, disk overlays/snapshots,
-push telemetry) follow.
+push telemetry) remains.
 
 ### Feature backlog
 
 1. Outbound WebSockets through the proxy.
-2. Non-git local folders (tar-in/tar-out with a diff preview and backed-up apply).
-3. Vault KEK in Keychain (macOS) / compose secret (Linux), replacing keyfiles.
-4. Live env-file and proxy-env rotation; a workdir `.env` writer.
-5. Database backup (Litestream or periodic snapshots).
-6. Scale measurements: 10+ idle VMs, 1–2 GB repositories.
-7. CH snapshot/restore (Linux) and a faster create than the 2 GB disk copy.
-8. Publish the Homebrew tap; Windows one-click installer / distro image.
-9. Named-route public shape (domain + wildcard DNS/cert + Caddy) and TLS-correct
+2. Vault KEK in Keychain (macOS) / compose secret (Linux), replacing keyfiles.
+3. Live env-file and proxy-env rotation; a workdir `.env` writer.
+4. Database backup (Litestream or periodic snapshots).
+5. Scale measurements: 10+ idle VMs, 1–2 GB repositories.
+6. CH snapshot/restore (Linux) and a faster create than the 2 GB disk copy.
+7. Publish the Homebrew tap; Windows one-click installer / distro image.
+8. Named-route public shape (domain + wildcard DNS/cert + Caddy) and TLS-correct
    forward links.
-10. Readable generated release notes.
 
 Path-based named routes are deliberately **not** planned: they break
 root-absolute URLs and put the app on the UI's origin, where it could call
@@ -116,8 +120,8 @@ sadbox's API with the operator's session (see
   [credential proxy](research/11-credential-proxy.md) · [vaults](research/12-vaults.md) ·
   [agent sessions](research/13-agent-sessions.md) · [Intel](research/14-intel-mac.md) ·
   [Docker Sandboxes](research/15-docker-sandboxes.md) · [Windows](research/16-windows.md) ·
-  [named routes](research/17-named-routes.md) · 18: performance deep dive (on
-  `research/performance-deep-dive`).
+  [named routes](research/17-named-routes.md) ·
+  [performance deep dive](research/18-performance-deep-dive.md).
 - Spikes: [A terminal](../spikes/a-terminal/README.md), [B image](../spikes/b-image/README.md),
   [C sync](../spikes/c-sync/README.md), [D credential proxy](../spikes/d-credential-proxy/README.md),
   [E Cloud Hypervisor](../spikes/e-cloud-hypervisor/README.md),

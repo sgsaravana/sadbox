@@ -917,10 +917,10 @@ over vsock instead.
     expiry; a refresh a VM asks for is answered by sadbox (at most one real
     refresh a minute), so no VM ever holds a real token or can invalidate the
     others' by rotating it. A VM that already had a real login is taken over
-    within about 30 s. If a refresh is refused, the Agents page says so — log in
+    within five minutes (or at its next start). If a refresh is refused, the Agents page says so — log in
     again in any VM. **Refresh now** and **Forget** are on the page.
   - **API keys** you enter in `omp` or `opencode` are captured from running VMs
-    (about every 30 s) and put into the others. For a provider sadbox knows the
+    (every five minutes, and when a VM starts) and put into the others. For a provider sadbox knows the
     host of (Anthropic, OpenAI, DeepSeek, OpenRouter, Groq, xAI, Mistral,
     Moonshot, Together) the key is kept in the **vault** as a proxy item for
     that host, and VMs get a placeholder — the proxy swaps the real key in on
@@ -1014,13 +1014,27 @@ over vsock instead.
 
 ### Performance and tuning
 
+Provisioning is batched: a create makes one guest pass for workdir/history
+ownership, links and shell hooks, one for the CA, guest tools, relay and
+`net.env`, and one `apt-get update` for all extra/optional packages; on KVM and
+vz the shares are mounted together. Source copies and pushes stream the archive
+and compare size/mtime before hashing (a `.sadboxignore` works like a
+`.gitignore`). The editor polls git status every 12 s (and on window focus),
+fetches the HEAD version only for the visible tab, and leaves ignored files out
+unless asked. Detail panels are only redrawn when their content changes; the
+activity table at most four times a second; chart hover redraws just the canvas
+under the pointer. The terminal keeps 10 000 lines and caps input the socket
+cannot take.
+
 The detail view's guest probe (workdir size, `git status`, tmux counts) is
 cached and refreshed behind the page, and the live graph samples at most once
 every few seconds — a busy VM is not probed four times a second. Egress rules,
 vault metadata and DNS answers are cached for a couple of seconds inside the
 proxy and invalidated by any rule, binding or access change, so a block or an
 approval still applies to the very next request. Static files are gzipped and
-served with an `ETag` (a repeat load is a `304`).
+served with an `ETag` (a repeat load is a `304`). Toolchain versions in a VM
+are refreshed every five minutes and probe only the four tools that can change
+in place; logins are captured on the same cadence.
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -1563,9 +1577,6 @@ Notes:
 
 ## Known limitations (v0)
 
-- A **local-folder** source must be a git repo with ≥ 1 commit (tar-out fallback
-  for non-git folders is designed in `docs/research/06`, not built); or create
-  from a **git URL** and the VM clones it instead.
 - The web UI speaks plain HTTP. It is password-protected, but to reach it from
   other machines put a TLS reverse proxy in front (see the Caddy setup under
   [Deploying](#deploying)) rather than exposing `SADBOX_HOST=0.0.0.0` directly,
