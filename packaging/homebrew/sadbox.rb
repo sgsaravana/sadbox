@@ -7,7 +7,7 @@
 class Sadbox < Formula
   desc "Supervisor for microVM AI-agent sandboxes"
   homepage "https://github.com/sgsaravana/sadbox"
-  version "0.6.17"
+  version "0.6.18"
   license "MIT"
 
   depends_on "container" if Hardware::CPU.arm?
@@ -15,12 +15,12 @@ class Sadbox < Formula
   depends_on :macos
 
   on_arm do
-    url "https://github.com/sgsaravana/sadbox/releases/download/v0.6.17/sadbox-darwin-arm64"
-    sha256 "f65e7f1cfef06c890991fab35b87df69087ca752ff9134171aab1507d094d6f4"
+    url "https://github.com/sgsaravana/sadbox/releases/download/v0.6.18/sadbox-darwin-arm64"
+    sha256 "e6adda73b07324a3a9fad47f75e16afe817a1d3ee674771496e19cf16e11cc04"
   end
   on_intel do
-    url "https://github.com/sgsaravana/sadbox/releases/download/v0.6.17/sadbox-darwin-x64"
-    sha256 "98f962a4e65e36653fc1be6ea4c5dea4669efa8cd14601eaaafe127a2d1b64d7"
+    url "https://github.com/sgsaravana/sadbox/releases/download/v0.6.18/sadbox-darwin-x64"
+    sha256 "3917a438a11912f49fb4216af821741cdb92035a02b0dc3d31d9e26606212adb"
   end
 
   def install
