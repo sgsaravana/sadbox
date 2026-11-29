@@ -61,13 +61,14 @@ const pidOf = (ref: string) => pidOfAt(file(ref, "vfkit.pid"));
 /** The vfkit processes that still carry this VM on their command line. The pid
  *  file alone is not enough: a failed boot overwrites it with the pid that just
  *  exited, while an older vfkit may still hold the disk. Exported for tests. */
-export function vmmPids(ref: string): number[] {
-  const r = Bun.spawnSync(["ps", "-axww", "-o", "pid=,command="], { stdout: "pipe", stderr: "ignore" });
-  if (r.exitCode !== 0) return [];
+export async function vmmPids(ref: string): Promise<number[]> {
+  const proc = Bun.spawn(["ps", "-axww", "-o", "pid=,command="], { stdout: "pipe", stderr: "ignore" });
+  const text = await new Response(proc.stdout).text();
+  if ((await proc.exited) !== 0) return [];
   const marker = `sadbox.hostname=${ref}`;
   const bin = vfkitBin();
   const out: number[] = [];
-  for (const line of new TextDecoder().decode(r.stdout).split("\n")) {
+  for (const line of text.split("\n")) {
     const m = line.trimStart().match(/^(\d+)\s+(.*)$/);
     if (!m) continue;
     const at = m[2].indexOf(marker);
@@ -85,8 +86,8 @@ export function vmmPids(ref: string): number[] {
 
 /** Every pid that may still be this VM's VMM: the recorded one and any that
  *  lost their pid file. */
-function vmPids(ref: string): number[] {
-  return [...new Set([pidOf(ref), ...vmmPids(ref)])].filter((p): p is number => !!p);
+async function vmPids(ref: string): Promise<number[]> {
+  return [...new Set([pidOf(ref), ...(await vmmPids(ref))])].filter((p): p is number => !!p);
 }
 
 async function allGone(pids: number[], ms: number): Promise<boolean> {
@@ -107,7 +108,7 @@ async function terminate(pid: number, graceMs = 5_000): Promise<boolean> {
  *  refuses the second attachment ("storage device attachment is invalid"), or
  *  — worse — runs a second guest against the same filesystem. */
 async function clearStaleVmm(ref: string): Promise<void> {
-  for (const pid of vmPids(ref)) {
+  for (const pid of await vmPids(ref)) {
     if (!(await terminate(pid))) throw new Error(`the old vfkit for ${ref} (pid ${pid}) would not stop`);
   }
 }
@@ -201,9 +202,8 @@ async function boot(ref: string): Promise<void> {
     clearTimeout(timer);
     announced.close();
   }
-  for (const m of plan.mounts) {
-    await client(ref).mount({ tag: m.tag, sub: m.sub, guestPath: m.guest, file: m.file });
-  }
+  // independent shares: replay them together, not one round trip after another
+  await Promise.all(plan.mounts.map((m) => client(ref).mount({ tag: m.tag, sub: m.sub, guestPath: m.guest, file: m.file })));
 }
 
 // ---- the host-dials-in socket ----
@@ -237,11 +237,12 @@ export function parseClock(s: string): number | null {
   return whole * 1_000_000 + Number((frac + "000000").slice(0, 6));
 }
 
-function cpuUsec(pid: number | null): number | undefined {
+async function cpuUsec(pid: number | null): Promise<number | undefined> {
   if (!pid) return undefined;
-  const r = Bun.spawnSync(["ps", "-p", String(pid), "-o", "time="], { stdout: "pipe", stderr: "pipe" });
-  if (r.exitCode !== 0) return undefined;
-  return parseClock(new TextDecoder().decode(r.stdout)) ?? undefined;
+  const proc = Bun.spawn(["ps", "-p", String(pid), "-o", "time="], { stdout: "pipe", stderr: "ignore" });
+  const text = await new Response(proc.stdout).text();
+  if ((await proc.exited) !== 0) return undefined;
+  return parseClock(text) ?? undefined;
 }
 
 export const vzDriver: ProjectDriver = {
@@ -286,7 +287,7 @@ export const vzDriver: ProjectDriver = {
       await boot(ref);
     } catch (e) {
       closeBridge(ref);
-      for (const pid of vmPids(ref)) if (pidAlive(pid)) try { process.kill(pid, "SIGKILL"); } catch {}
+      for (const pid of await vmPids(ref)) if (pidAlive(pid)) try { process.kill(pid, "SIGKILL"); } catch {}
       rmSync(vmDir(ref), { recursive: true, force: true });
       throw e;
     }
@@ -294,11 +295,11 @@ export const vzDriver: ProjectDriver = {
 
   async destroy(ref) {
     restore();
-    if (!existsSync(vmDir(ref)) && !vmPids(ref).length) return;
+    if (!existsSync(vmDir(ref)) && !(await vmPids(ref)).length) return;
     await this.stop(ref).catch(() => {});
     // a stop the agent refused (or a pid file that named the wrong process)
     // must not leave a VMM behind once its disk is gone
-    for (const pid of vmPids(ref)) await terminate(pid, 2_000).catch(() => {});
+    for (const pid of await vmPids(ref)) await terminate(pid, 2_000).catch(() => {});
     closeBridge(ref);
     clients.delete(ref);
     rmSync(vmDir(ref), { recursive: true, force: true });
@@ -320,7 +321,7 @@ export const vzDriver: ProjectDriver = {
     restore();
     // the pid file can name a process that already exited while an older
     // vfkit is still running — stop them all
-    const pids = vmPids(ref);
+    const pids = await vmPids(ref);
     if (!pids.length) return;
     // politely: the agent shuts everything down and syncs the disk. Ask it even
     // when the REST API is unreachable — only the VMM's socket may be wedged.
@@ -399,7 +400,7 @@ export const vzDriver: ProjectDriver = {
       }
       if (total && available) s.memoryUsageBytes = total - available;
     }
-    s.cpuUsageUsec = cpuUsec(pidOf(ref));
+    s.cpuUsageUsec = await cpuUsec(pidOf(ref));
     if (!Number.isFinite(s.cpuUsageUsec)) delete s.cpuUsageUsec;
     return s;
   },

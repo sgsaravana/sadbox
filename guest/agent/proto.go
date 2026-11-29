@@ -100,10 +100,16 @@ func (c *conn) read() (byte, []byte, error) {
 	return h[0], p, err
 }
 
+// One 128 KiB buffer per pump, reused across streams rather than allocated
+// (and zeroed) for every exec.
+var pumpBuffers = sync.Pool{New: func() any { b := make([]byte, 128<<10); return &b }}
+
 // pump copies r to the host as frames of type t until EOF, then closes done.
 func (c *conn) pump(t byte, r io.Reader, done chan<- struct{}) {
 	defer close(done)
-	buf := make([]byte, 128<<10)
+	bufp := pumpBuffers.Get().(*[]byte)
+	defer pumpBuffers.Put(bufp)
+	buf := *bufp
 	for {
 		n, err := r.Read(buf)
 		c.lastOutput.Store(time.Now().UnixNano())
