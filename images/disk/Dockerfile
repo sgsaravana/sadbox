@@ -32,6 +32,7 @@ COPY image.json /image.json
 # agent grows the filesystem to fit at boot.
 RUN --mount=type=bind,from=base,target=/rootfs,rw \
     install -m 0755 /sadbox-agent /rootfs/sbin/sadbox-agent \
+ && rm -f /rootfs/usr/local/bin/sadbox-agent \
  && mkdir -p /rootfs/etc/sadbox && install -m 0644 /image.json /rootfs/etc/sadbox/image.json \
  && user=$(sed -n 's/.*"User": *"\([^"]*\)".*/\1/p' /image.json | cut -d: -f1) \
  && awk -F: -v u="${user:-root}" '$1 == u || $3 == u { print $3 ":" $4; exit }' /rootfs/etc/passwd > /user \

@@ -185,10 +185,21 @@ export const aceFiles: Record<string, string> = {
   "mode-zig.js": ace_mode_zig,
 };
 
-// build-context files for `container build` of the base image (used by setup)
+// build-context files for `container build` of the base image (used by setup).
+// The agent's source is compiled into the macOS image (A-01), so a change to
+// guest/agent is part of the recipe: the next create/rebuild rebuilds the image.
 export const baseImageFiles: Record<string, string> = {
   Dockerfile: baseDockerfile,
   "tmux.conf": baseTmuxConf,
+  "agent/go.mod": agentGoMod,
+  "agent/go.sum": agentGoSum,
+  "agent/main.go": agentMainGo,
+  "agent/proto.go": agentProtoGo,
+  "agent/serve.go": agentServeGo,
+  "agent/exec.go": agentExecGo,
+  "agent/proc.go": agentProcGo,
+  "agent/system_linux.go": agentSystemLinuxGo,
+  "agent/system_other.go": agentSystemOtherGo,
 };
 
 // build-context files for the Linux driver's disk (src/driver/kvm/images.ts):

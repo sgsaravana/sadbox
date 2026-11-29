@@ -23,7 +23,14 @@ agent_src=../../guest/agent
 CGO_ENABLED=0 GOOS=linux GOARCH=$goarch go -C "$agent_src" build -trimpath -ldflags "-s -w -X main.version=spike-e" -o "$PWD/$OUT/sadbox-agent" .
 
 t=$(now)
-docker build -q -t sadbox-base:spike-e ../../images/base >/dev/null
+# images/base compiles the guest agent for the macOS driver, so its context
+# needs the agent source (the embedded baseImageFiles does the same)
+ctx=$(mktemp -d)
+trap 'rm -rf "$ctx"' EXIT
+cp ../../images/base/Dockerfile ../../images/base/tmux.conf "$ctx/"
+mkdir -p "$ctx/agent"
+cp "$agent_src"/*.go "$agent_src"/go.mod "$agent_src"/go.sum "$ctx/agent/"
+docker build -q -t sadbox-base:spike-e "$ctx" >/dev/null
 build_ms=$(( $(now) - t ))
 
 t=$(now)
@@ -35,6 +42,7 @@ docker export "$cid" | sudo tar -x -p --numeric-owner -C "$root"
 docker rm "$cid" >/dev/null
 sudo mkdir -p "$root/etc/sadbox"
 docker image inspect sadbox-base:spike-e | jq '.[0].Config | {Env, User, WorkingDir}' | sudo tee "$root/etc/sadbox/image.json" >/dev/null
+sudo rm -f "$root/usr/local/bin/sadbox-agent"
 sudo install -m 0755 "$OUT/sadbox-agent" "$root/sbin/sadbox-agent"
 
 used_mb=$(sudo du -sm "$root" | cut -f1)
