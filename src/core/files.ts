@@ -83,13 +83,29 @@ export async function fileIndex(projectId: string): Promise<{ files: string[]; t
     `for g in */.git */*/.git */*/*/.git; do [ -e "$g" ] || continue; d=\${g%/.git}; ` +
     `printf '\\001%s/\\0' "$d"; git -C "$d" ls-files -co --exclude-standard -z; done; ` +
     `printf '\\001\\0'; ` +
-    `find . -mindepth 1 \\( -type d \\( -name .git -o -name node_modules -o -exec test -e {}/.git \\; \\) \\) -prune -o -type f -print 2>/dev/null | head -n ${MAX_INDEX_FILES + 1} | tr '\\n' '\\0'`);
+    `find . -mindepth 1 \\( -type d \\( -name .git -o -name node_modules \\) -prune \\) -o -type f -print 2>/dev/null | head -n ${MAX_INDEX_FILES + 1} | tr '\\n' '\\0'`);
   if (r.exitCode !== 0) throw new FileError("could not index the workdir (is the VM running?)", 502);
-  let prefix = "";
-  const all = new TextDecoder().decode(r.stdout).split("\0").filter(Boolean).flatMap((f) => {
-    if (f.startsWith("\x01")) { prefix = f.slice(1); return []; }
-    return [prefix + (f.startsWith("./") ? f.slice(2) : f)];
-  });
+  // The listing comes in two parts: each nested repository's files behind a
+  // "\x01<dir>/" marker, then everything else. Files under a nested repository
+  // are taken only from git there (so its build output and .gitignore apply);
+  // the raw find pass may have listed them too.
+  const raw = new TextDecoder().decode(r.stdout).split("\0").filter(Boolean);
+  const repoFiles: string[] = [];
+  const otherFiles: string[] = [];
+  const repoDirs: string[] = [];
+  let inRepo = false;
+  for (const f of raw) {
+    if (f.startsWith("\x01")) {
+      const dir = f.slice(1).replace(/\/$/, "");
+      inRepo = dir !== "";
+      if (inRepo) repoDirs.push(dir);
+      continue;
+    }
+    const rel = (inRepo ? `${repoDirs[repoDirs.length - 1]}/` : "") + (f.startsWith("./") ? f.slice(2) : f);
+    (inRepo ? repoFiles : otherFiles).push(rel);
+  }
+  const underRepo = (p: string) => repoDirs.some((d) => p === d || p.startsWith(d + "/"));
+  const all = [...new Set([...repoFiles, ...otherFiles.filter((p) => !underRepo(p))])];
   return { files: all.slice(0, MAX_INDEX_FILES), truncated: all.length > MAX_INDEX_FILES };
 }
 
@@ -106,7 +122,7 @@ export type GitState = "new" | "modified" | "deleted" | "renamed" | "conflict" |
  *  tracks, `ahead`/`behind` how far apart they are, and `remote` whether there
  *  is an `origin` to push to.
  *  `repo: false` when the workdir is not a git repository. */
-export async function gitStatus(projectId: string): Promise<{
+export async function gitStatus(projectId: string, opts: { ignored?: boolean } = {}): Promise<{
   repo: boolean; files: Record<string, GitState>; dirs: Record<string, GitState>;
   staged: Record<string, "all" | "some">;
   branch: string | null; upstream: string | null; ahead: number; behind: number; remote: boolean;
@@ -116,7 +132,7 @@ export async function gitStatus(projectId: string): Promise<{
     `cd ${config.guestWorkdir} || exit 2; ` +
     `git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 3; ` +
     `if git remote get-url origin >/dev/null 2>&1; then printf 'R1\\0'; else printf 'R0\\0'; fi; ` +
-    `git status --porcelain=v1 -z --ignored --branch 2>/dev/null`);
+    `git status --porcelain=v1 -z --branch${opts.ignored ? " --ignored" : ""} 2>/dev/null`);
   const head = { branch: null as string | null, upstream: null as string | null, ahead: 0, behind: 0, remote: false };
   if (r.exitCode === 3) return { repo: false, files: {}, dirs: {}, staged: {}, ...head };
   if (r.exitCode !== 0) throw new FileError("could not read the git status (is the VM running?)", 502);
@@ -187,7 +203,7 @@ export async function readFile(projectId: string, rawPath: unknown) {
  *  the staged version; `indexOid` names it (null: not in the index, or in
  *  conflict), for stageFile to check nothing moved in between. */
 export async function headFile(projectId: string, rawPath: unknown): Promise<{
-  path: string; repo: boolean; inHead: boolean; content: string | null;
+  path: string; repo: boolean; inHead: boolean; headOid: string | null; content: string | null;
   inIndex: boolean; indexOid: string | null; index: string | null;
 }> {
   const ref = refOf(projectId);
@@ -203,7 +219,7 @@ export async function headFile(projectId: string, rawPath: unknown): Promise<{
     `printf '%s %s %s %s\\n' $h $hs $i $is; ` +
     `[ $h = - ] || [ $hs -gt ${MAX_FILE_BYTES} ] || git cat-file blob $h; ` +
     `[ $i = - ] || [ $i = $h ] || [ $is -gt ${MAX_FILE_BYTES} ] || git cat-file blob $i; exit 0`);
-  const none = { path: rel, repo: false, inHead: false, content: null, inIndex: false, indexOid: null, index: null };
+  const none = { path: rel, repo: false, inHead: false, headOid: null, content: null, inIndex: false, indexOid: null, index: null };
   if (r.exitCode === 3) return none;
   const nl = r.stdout.indexOf(10);
   if (r.exitCode !== 0 || nl < 0) throw new FileError("could not read the committed version (is the VM running?)", 502);
@@ -219,7 +235,7 @@ export async function headFile(projectId: string, rawPath: unknown): Promise<{
   const content = hLen < 0 ? null : text(r.stdout.subarray(nl + 1, nl + 1 + hLen));
   const index = !inIndex ? null : i === h ? content
     : +is > MAX_FILE_BYTES ? null : text(r.stdout.subarray(nl + 1 + Math.max(hLen, 0)));
-  return { path: rel, repo: true, inHead, content, inIndex, indexOid: inIndex ? i : null, index };
+  return { path: rel, repo: true, inHead, headOid: inHead ? h : null, content, inIndex, indexOid: inIndex ? i : null, index };
 }
 
 /** Set what is staged for one file \u2014 how the editor stages and unstages single
@@ -517,16 +533,19 @@ export async function writeFile(
   const bytes = new TextEncoder().encode(content);
   if (bytes.length > MAX_FILE_BYTES) throw new FileError("file is too large to save from the editor", 413);
 
-  let expect: string;
-  if (opts.force) expect = "any";
-  else if (opts.baseHash == null) expect = "none";
-  else if (/^[0-9a-f]{64}$/.test(opts.baseHash)) expect = opts.baseHash;
-  else throw new FileError("invalid baseHash");
+  // `force` overwrites whatever is there: reading and hashing the old file
+  // first would only be discarded (S-01)
+  let expect: string | null = null;
+  if (!opts.force) {
+    if (opts.baseHash == null) expect = "none";
+    else if (/^[0-9a-f]{64}$/.test(opts.baseHash)) expect = opts.baseHash;
+    else throw new FileError("invalid baseHash");
+  }
+  const check = expect == null ? ""
+    : `if [ -e "$f" ]; then cur=$(${SHA}); else cur=none; fi; [ "$cur" = ${expect} ] || exit 9; `;
 
   const r = await driver.execWithStdin(ref, prelude(rel) +
-    `[ -d "$f" ] && exit 5; ` +
-    `if [ -e "$f" ]; then cur=$(${SHA}); else cur=none; fi; ` +
-    `[ ${expect} = any ] || [ "$cur" = ${expect} ] || exit 9; ` +
+    `[ -d "$f" ] && exit 5; ` + check +
     `mkdir -p "$(dirname "$f")" && cat > "$f"`, bytes);
   if (r.exitCode === 5) throw new FileError(`${rel} is a directory`, 409);
   if (r.exitCode === 9) {
