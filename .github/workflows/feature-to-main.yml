@@ -1,13 +1,17 @@
-name: Feature Branch PR to Main
+# Open a pull request to main for every long-lived branch whose name starts
+# with one of the prefixes in AGENTS.md. A spike branch gets a PR too, so its
+# findings can be reviewed and merged.
+name: Branch PR to Main
 
 on:
   push:
     branches:
       - "feature/*"
       - "fix/*"
-      - "docs/*"
       - "perf/*"
       - "chore/*"
+      - "docs/*"
+      - "spike/*"
   workflow_dispatch: # Allows manual triggering of the workflow.
 
 # The default GITHUB_TOKEN is read-only in repos with restricted workflow
