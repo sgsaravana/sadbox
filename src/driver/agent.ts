@@ -6,7 +6,7 @@
 // One operation per connection. How a connection is made is the caller's
 // (`Dial`): CH's hybrid vsock in a VM, a plain unix socket in tests.
 import net from "node:net";
-import type { ByteStream, ExecResult, TerminalHandle } from "./types";
+import type { ByteStream, ExecInput, ExecResult, TerminalHandle } from "./types";
 
 /** The vsock port the agent serves on. */
 export const AGENT_PORT = 1024;
@@ -163,18 +163,36 @@ class Exec {
     for (let i = 0; i < b.length; i += CHUNK) this.send(frame(F.stdin, b.subarray(i, i + CHUNK)));
   }
 
-  /** Stream a large input, holding back while the guest catches up. */
-  async pipe(src: Blob | Uint8Array) {
+  /** Stream a large input, holding back while the guest catches up. A
+   *  ReadableStream is read chunk by chunk, so a tar archive never sits in
+   *  host memory as a whole (Q S-02). */
+  async pipe(src: ExecInput) {
     const sock = await this.connected;
     if (!sock) return;
+    const send = async (value: Uint8Array) => {
+      for (let i = 0; i < value.length && !this.closed; i += CHUNK) {
+        await writeFlowing(sock, frame(F.stdin, value.subarray(i, i + CHUNK)));
+      }
+    };
     if (src instanceof Uint8Array) {
-      for (let i = 0; i < src.length && !this.closed; i += CHUNK) await writeFlowing(sock, frame(F.stdin, src.subarray(i, i + CHUNK)));
+      await send(src);
+    } else if (src instanceof ReadableStream) {
+      const reader = src.getReader();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done || this.closed) break;
+          if (value?.length) await send(value);
+        }
+      } finally {
+        reader.releaseLock();
+      }
     } else {
       const reader = src.stream().getReader();
       for (;;) {
         const { done, value } = await reader.read();
         if (done || this.closed) break;
-        for (let i = 0; i < value.length; i += CHUNK) await writeFlowing(sock, frame(F.stdin, value.subarray(i, i + CHUNK)));
+        await send(value);
       }
     }
     this.end();
@@ -214,7 +232,7 @@ export interface AgentClient {
   /** Ask the guest to shut down; resolves once it has said yes. */
   poweroff(timeoutMs?: number): Promise<void>;
   exec(argv: string[], opts?: { user?: string; env?: string[]; cwd?: string; timeoutMs?: number }): Promise<ExecResult>;
-  execWithStdin(shellCmd: string, stdin: Blob | Uint8Array, opts?: { user?: string; timeoutMs?: number }): Promise<ExecResult>;
+  execWithStdin(shellCmd: string, stdin: ExecInput, opts?: { user?: string; timeoutMs?: number }): Promise<ExecResult>;
   execCaptureBytes(shellCmd: string, opts?: { timeoutMs?: number }): Promise<{ exitCode: number; stdout: Uint8Array }>;
   stream(shellCmd: string): ByteStream;
   terminal(argv: string[], size: { cols: number; rows: number }): TerminalHandle;
@@ -246,7 +264,7 @@ export function agentClient(dial: Dial): AgentClient {
     finally { clearTimeout(timer); s?.destroy(); }
   }
 
-  async function run(req: ExecRequest, stdin: Blob | Uint8Array | null, timeoutMs: number): Promise<ExecResult> {
+  async function run(req: ExecRequest, stdin: ExecInput | null, timeoutMs: number): Promise<ExecResult> {
     const out: Buffer[] = [], err: Buffer[] = [];
     const x = new Exec(dial, req, (d, st) => (st === "stdout" ? out : err).push(Buffer.from(d)));
     if (stdin) x.pipe(stdin); else x.end();

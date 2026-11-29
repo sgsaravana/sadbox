@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "fs";
+import { existsSync, realpathSync, statSync } from "fs";
 import { rm } from "fs/promises";
 import { join } from "path";
 import { config } from "../config";
@@ -26,6 +26,8 @@ import { copyOutHistory, historyOf, linkHistory, prepareHistory } from "./histor
 import { applyLoginsQuietly, purgeProjectLogins } from "./logins";
 import { forgetInspect, forgetVitals, inspectCached, liveStats, liveToolchain, QUERY_TIMEOUT_MS } from "./vitals";
 import { guestProbeSnapshot, invalidateGuestProbe, kv, peekGuestProbe, probeAgeMsOf } from "./probecache";
+import { countBytes } from "./transfer";
+import { loadIgnore, plainFiles } from "./ignore";
 import { gitTokenForCreate, hasGitToken, hasGitTokenMap, migrateGitToken, setProjectGitToken } from "./gittoken";
 import {
   guestAppVersion, installAppInGuest, normalizeAppIds, optionalApp, optionalAppProbe,
@@ -120,18 +122,37 @@ async function resolveImage(note: (msg: string) => void): Promise<string> {
   return config.baseImage; // create() will surface a clear error if it's missing
 }
 
+/** A source folder being streamed into a VM. `stream` is the tar archive as it
+ *  is produced — not buffered — and `done` settles with tar's exit code once
+ *  the consumer has read it all. `cancel` stops tar when the guest side fails,
+ *  so nothing is left writing into a pipe nobody reads. */
+export interface SourceCopy {
+  stream: ReadableStream<Uint8Array>;
+  done: Promise<number>;
+  cancel: () => void;
+  trackedEnv: string[];
+  plain: boolean;
+  files: number;
+  bytes: number;
+}
+
 /** Tar up the source folder (spike B + C recipes). A repository: tracked +
  *  untracked-but-not-ignored files, plus .git for full history. Any other
  *  folder (plain, or a repository with no commit yet) is copied as every file
- *  it holds. Never an env file, tracked or not (envfiles.ts). Returns the env
+ *  it holds, minus build output and whatever its `.gitignore`/`.sadboxignore`
+ *  names. Never an env file, tracked or not (envfiles.ts). Returns the env
  *  files the repository tracks too: missing from the copy, they must be marked
  *  so git in the VM does not take them for deleted (see markEnvFilesSkipped),
  *  and whether the folder was copied as plain files (provisionVM commits them
  *  in the VM so its workdir is still a repository).
  *  The name list is materialized first — tar reads it from stdin (-T -)
  *  while the archive streams out on stdout. */
-export async function tarSource(sourcePath: string): Promise<{ bytes: Uint8Array; trackedEnv: string[]; plain: boolean }> {
+export async function tarSource(
+  sourcePath: string,
+  onProgress?: (sent: number) => void,
+): Promise<SourceCopy> {
   const plain = !(await sourceIsRepo(sourcePath));
+  const ignore = loadIgnore(sourcePath, { plain });
   const ls = async (...args: string[]) => {
     const list = Bun.spawn(["git", ...gitConfigFor(sourcePath), "-C", sourcePath, "ls-files", "-z", ...args], { stdout: "pipe", stderr: "ignore" });
     const out = await new Response(list.stdout).text();
@@ -140,11 +161,11 @@ export async function tarSource(sourcePath: string): Promise<{ bytes: Uint8Array
   };
   const tracked = plain ? [] : await ls("-c");
   const listed = plain
-    ? (readdirSync(sourcePath, { recursive: true }) as string[]).filter((n) => {
-        if (n === ".git" || n.startsWith(".git/")) return false;
-        try { const s = lstatSync(join(sourcePath, n)); return s.isFile() || s.isSymbolicLink(); } catch { return false; }
-      })
-    : [...new Set([...tracked, ...await ls("-o", "--exclude-standard")])];
+    ? plainFiles(sourcePath, ignore)
+    : [...new Set([...tracked, ...await ls("-o", "--exclude-standard")])].filter((n) => !ignore.ignores(n));
+  // how much is travelling, for a progress line (symlinks and .git are not counted)
+  let bytes = 0;
+  for (const n of listed) { try { bytes += statSync(join(sourcePath, n)).size; } catch {} }
   // .git rides in the NUL-separated name list — bsdtar stops option parsing
   // at the first positional arg, so everything must stay an option
   const names = new TextEncoder().encode(
@@ -159,9 +180,15 @@ export async function tarSource(sourcePath: string): Promise<{ bytes: Uint8Array
       env: { ...process.env, COPYFILE_DISABLE: "1" },
     },
   );
-  const bytes = await new Response(tar.stdout).bytes();
-  if ((await tar.exited) !== 0) throw new Error("tar failed on source folder");
-  return { bytes, trackedEnv: tracked.filter(isEnvFile), plain };
+  return {
+    stream: onProgress ? countBytes(tar.stdout, 16 * 1024 * 1024, onProgress) : tar.stdout,
+    done: tar.exited,
+    cancel: () => { try { tar.kill(); } catch {} },
+    trackedEnv: tracked.filter(isEnvFile),
+    plain,
+    files: listed.length,
+    bytes,
+  };
 }
 
 /** Env files the repository tracks are left out of the VM's copy. Marked
@@ -427,7 +454,15 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
     db.query("UPDATE projects SET base_sha = ?, last_synced_sha = ?, source_branch = ? WHERE id = ?")
       .run(info.base, info.base, info.branch, p.id);
   } else {
-    const { bytes: tarBytes, trackedEnv, plain } = await tarSource(p.source_path);
+    let loggedAt = 0;
+    const src = await tarSource(p.source_path, (sent) => {
+      // a big copy gets a line every 64 MiB, not one per chunk
+      if (sent - loggedAt >= 64 * 1024 * 1024) {
+        loggedAt = sent;
+        logLine(p.id, "copy", `${mb(sent)} copied${src.bytes ? ` of about ${mb(src.bytes)}` : ""}`);
+      }
+    });
+    const { trackedEnv, plain } = src;
     // a repository with a commit: its HEAD is the project's base and its branch
     // the starting one. A plain folder gets a fresh commit after the copy below.
     if (!plain) {
@@ -438,16 +473,30 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
       db.query("UPDATE projects SET base_sha = ?, last_synced_sha = ?, source_branch = ? WHERE id = ?")
         .run(head.out, head.out, branch.out || "HEAD", p.id);
     }
-    const cp = await driver.execWithStdin(
-      ref,
-      `mkdir -p ${config.guestWorkdir} && tar -xf - -C ${config.guestWorkdir}`,
-      tarBytes,
-      { timeoutMs: LONG_TASK_MS },
-    );
+    let cp;
+    try {
+      cp = await driver.execWithStdin(
+        ref,
+        `mkdir -p ${config.guestWorkdir} && tar -xf - -C ${config.guestWorkdir}`,
+        src.stream, // streamed as tar produces it: no whole-archive buffer (S-02)
+        { timeoutMs: LONG_TASK_MS },
+      );
+    } catch (e) {
+      src.cancel();
+      await src.done.catch(() => {});
+      throw e;
+    }
     if (cp.exitCode !== 0) {
+      src.cancel(); // the guest stopped reading; do not leave tar writing
+      await src.done.catch(() => {});
       logLine(p.id, "copy.error", `copy-in exited ${cp.exitCode}`);
       logOutput(p.id, "copy.error", cp.stderr || "(no output)");
       throw new Error(`copy-in failed: ${cp.stderr}`);
+    }
+    const tarCode = await src.done.catch(() => -1);
+    if (tarCode !== 0) {
+      logLine(p.id, "copy.error", `tar exited ${tarCode} on the source folder`);
+      throw new Error(`tar failed on source folder (exit ${tarCode})`);
     }
     await markEnvFilesSkipped(ref, trackedEnv);
     if (plain) {

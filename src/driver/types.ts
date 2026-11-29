@@ -53,6 +53,10 @@ export interface ExecResult {
   stderr: string;
 }
 
+/** What can be piped into a guest command: bytes, a Blob, or a stream that is
+ *  read as it is produced (a tar archive is no longer held in memory). */
+export type ExecInput = Blob | Uint8Array | ReadableStream<Uint8Array>;
+
 export interface TerminalHandle {
   write(data: Uint8Array | string): void;
   resize(cols: number, rows: number): void;
@@ -129,7 +133,7 @@ export interface ProjectDriver {
   /** Run a command in the guest, capture output. */
   exec(ref: string, cmd: string[], opts?: { user?: string; timeoutMs?: number }): Promise<ExecResult>;
   /** Run a shell snippet in the guest with a byte stream piped to stdin. */
-  execWithStdin(ref: string, shellCmd: string, stdin: Blob | Uint8Array, opts?: { user?: string; timeoutMs?: number }): Promise<ExecResult>;
+  execWithStdin(ref: string, shellCmd: string, stdin: ExecInput, opts?: { user?: string; timeoutMs?: number }): Promise<ExecResult>;
   /** Run a shell snippet in the guest with both directions streamed: a raw
    *  byte pipe to a process in the guest (port forwards ride on this). */
   stream(ref: string, shellCmd: string): ByteStream;
