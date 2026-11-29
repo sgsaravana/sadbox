@@ -270,6 +270,38 @@ const images: ImageStore = {
   },
 };
 
+/** The guest's own counters, as one shell command (the KVM/vz drivers use the
+ *  same fields). `/proc/stat` jiffies → microseconds for cpuUsageUsec. */
+const GUEST_STATS = [
+  `awk '/^cpu /{s=0;for(i=2;i<=NF;i++)s+=$i} END{print "cpu="s}' /proc/stat`,
+  `echo "clk=$(getconf CLK_TCK 2>/dev/null || echo 100)"`,
+  `awk '/^MemTotal:/{print "mem_total="$2} /^MemAvailable:/{print "mem_avail="$2}' /proc/meminfo`,
+  `awk '$3=="vda"{print "disk_read="$6; print "disk_write="$10}' /proc/diskstats 2>/dev/null`,
+  `awk -F'[: ]+' '/^[ ]*[^:]+:/{rx+=$3; tx+=$11} END{print "net_rx="rx; print "net_tx="tx}' /proc/net/dev`,
+  `echo "procs=$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)"`,
+  "true",
+].join("; ");
+
+function parseGuestStats(out: string): ProjectStats | null {
+  const v: Record<string, number> = {};
+  for (const line of out.split("\n")) {
+    const i = line.indexOf("=");
+    if (i > 0) { const n = Number(line.slice(i + 1)); if (Number.isFinite(n)) v[line.slice(0, i)] = n; }
+  }
+  const clk = v.clk || 100;
+  const stats: ProjectStats = {
+    ...(v.cpu != null ? { cpuUsageUsec: (v.cpu * 1_000_000) / clk } : {}),
+    ...(v.mem_total != null && v.mem_avail != null
+      ? { memoryUsageBytes: (v.mem_total - v.mem_avail) * 1024 } : {}),
+    ...(v.procs != null ? { numProcesses: v.procs } : {}),
+    ...(v.disk_read != null ? { blockReadBytes: v.disk_read * 512 } : {}),
+    ...(v.disk_write != null ? { blockWriteBytes: v.disk_write * 512 } : {}),
+    ...(v.net_rx != null ? { networkRxBytes: v.net_rx } : {}),
+    ...(v.net_tx != null ? { networkTxBytes: v.net_tx } : {}),
+  };
+  return Object.keys(stats).length ? stats : null;
+}
+
 export const containerDriver: ProjectDriver = {
   name: "container",
   capabilities: { snapshot: false, sharedMount: true, routableIp: true },
@@ -440,6 +472,22 @@ export const containerDriver: ProjectDriver = {
   },
 
   async stats(ref, timeoutMs): Promise<ProjectStats | null> {
+    // The CLI's stats takes 1–2 s. Through the agent the same numbers come from
+    // /proc in a few milliseconds (A-01); the CLI remains the fallback.
+    const c = await ensureAgent(ref);
+    if (c) {
+      try {
+        const r = await c.exec(["sh", "-c", GUEST_STATS], { timeoutMs: Math.min(timeoutMs ?? 5_000, 5_000) });
+        if (r.exitCode === 0) {
+          const s = parseGuestStats(r.stdout);
+          if (s) {
+            const info = await this.inspect(ref).catch(() => null);
+            if (info?.memoryLimitBytes) s.memoryLimitBytes = info.memoryLimitBytes;
+            return s;
+          }
+        }
+      } catch { agentLost(ref); }
+    }
     const r = await run(["stats", "--no-stream", "--format", "json", ref], undefined, timeoutMs);
     if (r.exitCode !== 0) return null;
     try {
