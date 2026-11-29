@@ -86,15 +86,36 @@ const jframe = (t: number, v: unknown) => frame(t, Buffer.from(JSON.stringify(v)
 
 /** Frames off a socket as they arrive; `onEnd` once it closes. */
 function readFrames(s: net.Socket, on: (t: number, p: Buffer) => void, onEnd: () => void) {
-  let buf: Buffer = Buffer.alloc(0);
+  // A chunk list, not one buffer: a frame split over many reads used to copy
+  // the whole accumulated buffer on every chunk (quadratic on a big stream).
+  const parts: Buffer[] = [];
+  let total = 0;
+  const byteAt = (at: number): number => {
+    for (const p of parts) { if (at < p.length) return p[at]!; at -= p.length; }
+    return 0;
+  };
+  const u32At = (at: number): number =>
+    ((byteAt(at) << 24) | (byteAt(at + 1) << 16) | (byteAt(at + 2) << 8) | byteAt(at + 3)) >>> 0;
+  const take = (n: number): Buffer => {
+    const out: Buffer[] = [];
+    let need = n;
+    while (need > 0) {
+      const p = parts[0]!;
+      if (p.length <= need) { out.push(p); parts.shift(); need -= p.length; }
+      else { out.push(p.subarray(0, need)); parts[0] = p.subarray(need); need = 0; }
+    }
+    total -= n;
+    return out.length === 1 ? out[0]! : Buffer.concat(out, n);
+  };
   s.on("data", (d: Buffer) => {
-    buf = buf.length ? Buffer.concat([buf, d]) : d;
-    while (buf.length >= 5) {
-      const n = buf.readUInt32BE(1);
-      if (buf.length < 5 + n) break;
-      const t = buf[0], p = buf.subarray(5, 5 + n);
-      buf = buf.subarray(5 + n);
-      on(t, p);
+    if (d.length) { parts.push(d); total += d.length; }
+    for (;;) {
+      if (total < 5) return;
+      const n = u32At(1);
+      if (total < 5 + n) return;
+      const t = byteAt(0);
+      take(5);
+      on(t, take(n));
     }
   });
   s.on("close", onEnd);
@@ -248,20 +269,26 @@ export function agentClient(dial: Dial): AgentClient {
   /** A request answered by one ok (or error) frame. */
   async function request(req: Record<string, unknown>, timeoutMs: number): Promise<any> {
     let s: net.Socket | undefined;
+    let closed = false;
     const attempt = (async () => {
-      s = await dial();
+      const sock = await dial();
+      s = sock;
+      // the timeout may have fired while dial() was still connecting; without
+      // this the late socket would stay open with nobody reading it
+      if (closed) { sock.destroy(); throw new Error(timedOutMsg(timeoutMs)); }
       return new Promise((resolve, reject) => {
-        readFrames(s!, (t, p) => {
+        readFrames(sock, (t, p) => {
           if (t === F.ok) resolve(JSON.parse(p.toString()));
           else if (t === F.error) reject(new Error(JSON.parse(p.toString()).message));
         }, () => reject(new Error("the agent hung up")));
-        s!.write(jframe(F.req, req));
+        sock.write(jframe(F.req, req));
       });
     })();
+    attempt.catch(() => {}); // the race may leave it to settle after a timeout
     let timer: Timer | undefined;
     const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(timedOutMsg(timeoutMs))), timeoutMs); });
     try { return await Promise.race([attempt, timeout]); }
-    finally { clearTimeout(timer); s?.destroy(); }
+    finally { closed = true; clearTimeout(timer); s?.destroy(); }
   }
 
   async function run(req: ExecRequest, stdin: ExecInput | null, timeoutMs: number): Promise<ExecResult> {
@@ -372,12 +399,14 @@ export function agentClient(dial: Dial): AgentClient {
 export async function waitForAgent(dial: Dial, opts: { timeoutMs: number; attemptMs?: number; gone?: () => boolean }): Promise<Hello> {
   const client = agentClient(dial);
   const until = Date.now() + opts.timeoutMs;
+  let wait = 50;
   for (;;) {
     try { return await client.ping(opts.attemptMs ?? 250); }
     catch (e) {
       if (opts.gone?.()) throw new Error("the VM exited before its agent answered");
       if (Date.now() >= until) throw new Error(`the agent did not answer within ${Math.round(opts.timeoutMs / 1000)} s: ${(e as Error).message}`);
-      await Bun.sleep(20);
+      await Bun.sleep(wait);
+      wait = Math.min(500, wait * 2); // 50 → 100 → 200 → 400 → 500 ms
     }
   }
 }

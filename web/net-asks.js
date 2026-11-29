@@ -66,7 +66,15 @@
           </div>
         </div>`;
       }).join("");
+      ensureTick();
       tick();
+    }
+
+    // the countdown only needs a timer while something is waiting
+    let tickTimer = null;
+    function ensureTick() {
+      if (asks.size && !tickTimer) tickTimer = setInterval(tick, 1000);
+      else if (!asks.size && tickTimer) { clearInterval(tickTimer); tickTimer = null; }
     }
 
     function tick() {
@@ -77,8 +85,6 @@
         el.querySelector("[data-left]").textContent = p.expiresAt ? `denied in ${s}s` : "";
       }
     }
-    setInterval(tick, 1000);
-
     box.addEventListener("click", async (e) => {
       const btn = e.target.closest("[data-act]");
       if (!btn) return;

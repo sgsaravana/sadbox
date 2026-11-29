@@ -1,4 +1,11 @@
 const $ = (s) => document.querySelector(s);
+// A 4 s refresh should not rebuild a panel whose HTML is identical (S-05).
+function setHtml(el, html) {
+  if (!el || el.__sadboxHtml === html) return false;
+  el.__sadboxHtml = html;
+  el.innerHTML = html;
+  return true;
+}
 // A couple of endpoints are read by several parts of the page at once (the nav
 // tree and the projects list both ask for /api/projects; the card and the nav
 // both ask for pending approvals). Share one answer for two seconds, and drop
@@ -1209,13 +1216,25 @@ function startCreateProgress(name, mode, startedAt) {
   btn.textContent = "Creating…";
 
   let stopped = false, timer = null, lastId = 0, id = null;
+  // raw output arrives line by line; collect it and write in batches, so a
+  // verbose create does not re-lay-out the pane for every line (S-05)
+  const rawLines = [];
+  let rawTimer = null, stepCount = 0;
+  const flushRaw = () => {
+    if (rawTimer) { clearTimeout(rawTimer); rawTimer = null; }
+    if (!rawLines.length) return;
+    cpRaw.textContent += (cpRaw.textContent ? "\n" : "") + rawLines.join("\n");
+    rawLines.length = 0;
+    if (cpRaw.textContent.length > 200_000) cpRaw.textContent = cpRaw.textContent.slice(-150_000);
+    cpRaw.scrollTop = cpRaw.scrollHeight;
+  };
   const tick = setInterval(() => { $("#cp-elapsed").textContent = elapsedText(Date.now() - startedAt); }, 500);
   const phase = (text) => { $("#cp-phase").textContent = text; };
   const addLog = (ev) => {
     const source = ev.type.slice(4) || "log";
-    const line = `${eventTime(ev.at)} [${source}] ${ev.detail}`;
-    cpRaw.textContent += (cpRaw.textContent ? "\n" : "") + line;
-    cpRaw.scrollTop = cpRaw.scrollHeight;
+    rawLines.push(`${eventTime(ev.at)} [${source}] ${ev.detail}`);
+    if (rawLines.length >= 50) flushRaw();
+    else if (!rawTimer) rawTimer = setTimeout(flushRaw, 250);
   };
   const addEvent = (ev) => {
     // raw command output goes to its own tab; the step list stays readable
@@ -1229,6 +1248,7 @@ function startCreateProgress(name, mode, startedAt) {
     const label = CREATE_PHASES[ev.type] || ev.type;
     d.innerHTML = `<strong>${escapeHtml(label)}</strong>` + (ev.detail ? ` <span class="hint">${escapeHtml(ev.detail)}</span>` : "");
     li.append(t, d);
+    if (++stepCount > 300) $("#cp-log").firstElementChild?.remove(); // bounded
     $("#cp-log").append(li);
     $("#cp-log").scrollTop = $("#cp-log").scrollHeight;
     phase(label);
@@ -1261,7 +1281,7 @@ function startCreateProgress(name, mode, startedAt) {
   };
   poll();
   createWatch = {
-    stop() { stopped = true; clearInterval(tick); clearTimeout(timer); },
+    stop() { stopped = true; clearInterval(tick); clearTimeout(timer); flushRaw(); },
     phase,
     drain,
   };
@@ -1844,7 +1864,7 @@ function updateResourceTip(key) {
   tip.style.top = `${Math.min(hover.clientY + 12, window.innerHeight - 48)}px`;
 }
 
-function paintResourceGraph(r, redraw = true) {
+function paintResourceGraph(r, redraw = true, onlyKey = null) {
   const stateEl = $("#rg-state");
   const running = r?.running === true;
   const windowMs = activeResourceMs();
@@ -1886,6 +1906,7 @@ function paintResourceGraph(r, redraw = true) {
   }
   const netMax = redraw ? niceRateMax(samples("net"), windowMs) : 0;
   for (const m of RESOURCE_METRICS) {
+    if (onlyKey && m.key !== onlyKey) continue; // hover: redraw the canvas under the pointer only
     const el = document.getElementById(`rg-${m.key}-now`);
     if (el) el.textContent = now[m.key];
     if (!redraw) continue;
@@ -2021,17 +2042,22 @@ function startResourceWatch(id) {
   if (host) {
     host.innerHTML = resourcePanelHtml();
     host.querySelectorAll("[data-rg-range]").forEach((b) => { b.onclick = () => setResourceRange(b.dataset.rgRange); });
+    let hoverFrame = 0;
+    const paintHover = (key) => {
+      if (hoverFrame) return;
+      hoverFrame = requestAnimationFrame(() => { hoverFrame = 0; paintResourceGraph(lastResource, true, key); });
+    };
     host.querySelectorAll("canvas.rg-canvas").forEach((canvas) => {
       const key = canvas.id.slice("rg-".length);
       canvas.addEventListener("pointermove", (e) => {
         const rect = canvas.getBoundingClientRect();
         resourceHover.set(key, { x: e.clientX - rect.left, clientX: e.clientX, clientY: e.clientY });
-        paintResourceGraph(lastResource);
+        paintHover(key); // at most once a frame (S-05)
       });
       canvas.addEventListener("pointerleave", () => {
         resourceHover.delete(key);
         hideResourceTip(key);
-        paintResourceGraph(lastResource);
+        paintResourceGraph(lastResource, true, key);
       });
     });
   }
@@ -2066,6 +2092,7 @@ async function openDetail(id) {
 //   folderKnown   — its outcome, applied over any details that were requested
 //                   before it happened and would otherwise flip the row back
 let lastDetail = null;
+let lastDetailAsked = 0; // a slower poll must not overwrite a newer answer (S-05)
 let folderPending = null; // { id, label }
 let folderKnown = null;   // { id, path: string | null, at: ms }
 
@@ -2097,6 +2124,8 @@ async function renderDetail(id) {
     return;
   }
   if (location.hash !== `#project/${id}`) return; // a slow answer for a page we left
+  if (asked <= lastDetailAsked) return; // an older request answered after a newer one
+  lastDetailAsked = asked;
   clearDetailStale();
   if (folderKnown && folderKnown.id === id && asked < folderKnown.at) {
     d.sync_path = folderKnown.path;
@@ -2227,7 +2256,7 @@ function baseImageHtml(d) {
 function paintTools(d) {
   const el = $("#detail-tools");
   if (!el) return;
-  el.innerHTML = toolsAndAppsHtml(d);
+  setHtml(el, toolsAndAppsHtml(d));
   renderToolsAsks();
 }
 
@@ -2312,7 +2341,7 @@ function paintDetail(d) {
     ? `<span class="ok">● ${d.tmux.clients} attached</span>`
     : `<span class="dim">none attached</span>`;
 
-  $("#detail-actions").innerHTML = `
+  setHtml($("#detail-actions"), `
     <button data-term="${d.id}" data-name="${d.name}">${ICON.terminal}Terminal ↗</button>
     <button data-edit="${d.id}" data-name="${d.name}" title="Browse and edit the workdir">${ICON.editor}Editor ↗</button>
     ${d.sync_folder ? `<button data-sync="${d.id}">${ICON.sync}Sync back</button>` : ""}
@@ -2320,9 +2349,9 @@ function paintDetail(d) {
     <button data-secrets="${d.id}" data-name="${escapeHtml(d.name)}">${ICON.secrets}Vault…</button>
     ${powerButton(d)}
     <button data-rebuild="${d.id}" data-name="${d.name}" data-empty="${d.empty ? 1 : 0}" title="${d.empty ? "Destroy the VM and start an empty one" : "Destroy the VM and recreate it from the original source"}">${ICON.rebuild}Rebuild</button>
-    <button class="danger" data-destroy="${d.id}" data-name="${d.name}">${ICON.destroy}Destroy</button>`;
+    <button class="danger" data-destroy="${d.id}" data-name="${d.name}">${ICON.destroy}Destroy</button>`);
 
-  stats.innerHTML = `
+  setHtml(stats, `
     <div class="detail-grid">
       <div class="panel stat">
         <h3>Status</h3>
@@ -2368,7 +2397,7 @@ function paintDetail(d) {
       </div>
       ${baseImageHtml(d)}
     </div>
-    ${d.error ? `<div class="panel" style="color:var(--bad)">${escapeHtml(d.error)}</div>` : ""}`;
+    ${d.error ? `<div class="panel" style="color:var(--bad)">${escapeHtml(d.error)}</div>` : ""}`);
   paintTools(d);
   paintResourceGraph(lastResource);
 }
@@ -2898,11 +2927,12 @@ function hostAccess(host) {
 }
 
 // ---- activity: by host (default) or every request ----
-let activityQueued = false;
+let activityTimer = null;
 function renderLog() { // (kept name: called whenever requests or rules change)
-  if (activityQueued) return;
-  activityQueued = true;
-  requestAnimationFrame(() => { activityQueued = false; renderActivity(); renderNetCounts(); });
+  // a burst (bun install) can deliver dozens of rows a second; one rebuild
+  // every 250 ms is plenty, and the table is not rebuilt per frame (S-05)
+  if (activityTimer) return;
+  activityTimer = setTimeout(() => { activityTimer = null; renderActivity(); renderNetCounts(); }, 250);
 }
 
 const RANGE_MS = { "24h": 86_400_000, "7d": 7 * 86_400_000 };
@@ -2992,8 +3022,8 @@ async function loadOlder(btn) {
     const { requests } = await api(`/api/projects/${netId}/net/requests?before=${first.ts}&limit=200`);
     const seen = new Set([...netModel.older, ...netModel.requests].map((r) => r.id));
     const fresh = requests.filter((r) => !seen.has(r.id));
-    netModel.older = [...fresh, ...netModel.older];
-    if (requests.length < 200) netModel.noOlder = true;
+    netModel.older = [...fresh, ...netModel.older].slice(-1_000); // bounded (S-05)
+    if (requests.length < 200 || netModel.older.length >= 1_000) netModel.noOlder = true;
     renderActivity();
   } catch (err) { alert(err.message); }
   btn.disabled = false;
@@ -3056,8 +3086,9 @@ function hostsTable(groups) {
 }
 
 function requestsTable(rows) {
-  // the live window, plus whatever older pages were loaded
-  const shown = rows.slice(-(150 + netModel.older.length)).reverse();
+  // the live window, plus the most recent older pages; at most 600 rows are
+  // drawn, however much was paged back (S-05)
+  const shown = rows.slice(-600).reverse();
   return `<thead><tr><th>time</th><th>method</th><th>host / path</th><th>status</th><th>decision</th><th class="num">size</th></tr></thead>
     <tbody>${shown.map((r) => {
       const s = r.status;
@@ -3188,7 +3219,12 @@ function bindNetHandlers(el) {
     if (dh) { try { await api(`/api/net/headers/${dh.dataset.delHeader}`, { method: "DELETE" }); } catch {} return reloadNetRules(); }
   });
   el.querySelector("#net-online").addEventListener("change", (e) => toggleCutoff(e.target));
-  el.querySelector("#net-filter").addEventListener("input", (e) => { netUi.filter = e.target.value; renderActivity(); });
+  let filterTimer = null;
+  el.querySelector("#net-filter").addEventListener("input", (e) => {
+    const value = e.target.value;
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => { netUi.filter = value; renderActivity(); }, 200);
+  });
   el.querySelector("#net-range").addEventListener("change", (e) => {
     netUi.range = e.target.value; saveNetUi(); netModel.summary = null; renderActivity();
   });

@@ -25,12 +25,18 @@ const TOOLS: { key: string; label: string; cmd: string }[] = [
   { key: "tmux",     label: "tmux",        cmd: "tmux -V" },
 ];
 
+// In a running VM only the tools that can change in place are probed (S-04);
+// the rest come from the base image, shown read-only. nvm is a shell function,
+// so the image probe sources it; the VM probe never needs to.
+const VM_KEYS = new Set(["claude", "omp", "opencode", "bun"]);
+const VM_TOOLS = TOOLS.filter((t) => VM_KEYS.has(t.key));
+
 // A POSIX-sh script that prints "<key>\t<first line of version output>" for
 // each tool. PATH is set explicitly (the agents live in ~/.local/bin and
 // ~/.bun/bin, node under ~/.nvm/current/bin) so this works under a plain
 // `sh -c`, not just a login shell. nvm is a shell function: sourced, not run.
-function probeScript(): string {
-  const lines = TOOLS.map((t) => {
+function probeScript(tools: { key: string; label: string; cmd: string }[] = TOOLS): string {
+  const lines = tools.map((t) => {
     const bin = t.cmd.split(" ")[0];
     return `command -v ${bin} >/dev/null 2>&1 && printf '${t.key}\\t%s\\n' "$(${t.cmd} 2>/dev/null | head -1)"`;
   });
@@ -63,11 +69,20 @@ export function parseToolchain(stdout: string): ToolInfo[] {
 }
 
 /** Probe the toolchain inside a running VM. */
-export async function vmToolchain(ref: string, timeoutMs?: number): Promise<ToolInfo[]> {
+export async function vmToolchain(ref: string, timeoutMs?: number, opts: { all?: boolean } = {}): Promise<ToolInfo[]> {
   const driver = getDriver();
-  const r = await driver.exec(ref, ["sh", "-c", probeScript()], { timeoutMs });
+  const r = await driver.exec(ref, ["sh", "-c", probeScript(opts.all ? TOOLS : VM_TOOLS)], { timeoutMs });
   if (r.exitCode !== 0 && !r.stdout) throw new Error("toolchain probe failed");
   return parseToolchain(r.stdout);
+}
+
+/** A VM probe (the four agent tools) plus the base image's tools for the rest,
+ *  in display order. `base` null leaves the VM's answer as it is. */
+export function mergeToolchains(vm: ToolInfo[], base: ToolInfo[] | null): ToolInfo[] {
+  if (!base) return vm;
+  const by = new Map(base.map((t) => [t.key, t]));
+  for (const t of vm) by.set(t.key, t);
+  return TOOLS.map((t) => by.get(t.key) ?? { key: t.key, label: t.label, version: null });
 }
 
 // --- base-image toolchain (for the new-project form) ------------------------

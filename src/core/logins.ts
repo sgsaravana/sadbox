@@ -267,24 +267,57 @@ export async function applyToRunning(): Promise<{ project: string; wrote?: strin
 }
 
 let ticking = false;
-/** One pass over the running VMs. */
-export async function loginTick(): Promise<void> {
+const lastStamp = new Map<string, string>();
+
+/** A cheap stat of the files the guest script reads. Unchanged since the last
+ *  capture means the Bun script need not start in the VM at all. Production
+ *  only: tests run the guest script directly against scratch homes. */
+async function loginStamp(ref: string): Promise<string | null> {
+  if (process.env.NODE_ENV === "test") return null;
+  const h = config.guestHome;
+  const script =
+    `for f in ${h}/.claude/.credentials.json ${h}/.local/share/opencode/auth.json ${h}/.omp/agent/agent.db; do ` +
+    `[ -e "$f" ] && printf '%s:%s;' "$f" "$(stat -c %Y "$f" 2>/dev/null || stat -f %m "$f")"; done; true`;
+  const r = await getDriver().exec(ref, ["sh", "-c", script], { timeoutMs: 5_000 }).catch(() => null);
+  return r?.exitCode === 0 ? r.stdout : null;
+}
+
+/** One pass over the running VMs (or just one, on create/start). */
+export async function loginTick(only?: string): Promise<void> {
   if (ticking) return;
   ticking = true;
   try {
-    for (const p of runningProjects()) {
-      try {
-        const r = await captureLogins(p);
-        if (r.replaceClaude) await applyLogins(p);
-      } catch {} // a VM that does not answer is looked at next time
-    }
+    const all = runningProjects().filter((p) => !only || p.id === only);
+    if (!all.length) return;
+    const stamps = await Promise.all(all.map((p) => loginStamp(refOf(p))));
+    const stampOf = new Map(all.map((p, i) => [p.id, stamps[i]!]));
+    const work = all.filter((p) => stampOf.get(p.id) == null || lastStamp.get(p.id) !== stampOf.get(p.id));
+    let next = 0;
+    const worker = async () => {
+      for (;;) {
+        const p = work[next++];
+        if (!p) return;
+        try {
+          const r = await captureLogins(p);
+          if (r.replaceClaude) await applyLogins(p);
+          const stamp = stampOf.get(p.id);
+          if (stamp != null) lastStamp.set(p.id, stamp);
+        } catch {} // a VM that does not answer is looked at next time
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, work.length) }, worker));
   } finally { ticking = false; }
 }
 
-let timer: ReturnType<typeof setInterval> | null = null;
+let timer: ReturnType<typeof setTimeout> | null = null;
+/** Capture on demand (create/start) and every five minutes — a login made in
+ *  a VM is picked up then, not every thirty seconds (S-04). */
 export function startLoginLoop(): void {
   if (timer) return;
-  timer = setInterval(() => { loginTick().catch(() => {}); }, 30_000);
+  const tick = () => {
+    loginTick().catch(() => {}).finally(() => { timer = setTimeout(tick, 5 * 60_000); });
+  };
+  timer = setTimeout(tick, 5 * 60_000);
 }
 
 // ---- for the Agents page -----------------------------------------------------

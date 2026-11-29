@@ -68,8 +68,20 @@ type account struct {
 	name     string
 }
 
+// Accounts are looked up once each: every exec used to read /etc/passwd and
+// /etc/group again (and /etc/passwd a second time for the shell).
+var (
+	userMu sync.Mutex
+	users  = map[string]*account{}
+)
+
 func lookupUser(name string) (*account, error) {
 	name, _, _ = strings.Cut(name, ":") // USER may be user:group
+	userMu.Lock()
+	defer userMu.Unlock()
+	if a, ok := users[name]; ok {
+		return a, nil
+	}
 	u, err := user.Lookup(name)
 	if err != nil {
 		if u, err = user.LookupId(name); err != nil {
@@ -95,6 +107,7 @@ func lookupUser(name string) (*account, error) {
 			}
 		}
 	}
+	users[name] = a
 	return a, nil
 }
 

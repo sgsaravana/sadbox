@@ -83,6 +83,7 @@
       fontSize: 13,
       cursorBlink: true,
       allowProposedApi: true,
+      scrollback: 10_000,
       // tmux runs with `mouse on`, so the app grabs the mouse and xterm forwards
       // events to it instead of doing a native selection. These let the viewer
       // still select/copy text (e.g. an OAuth URL when authorizing a provider):
@@ -95,6 +96,13 @@
     term.loadAddon(fit);
     term.open(document.getElementById("term"));
     fit.fit();
+    // the pane can resize without a window resize (the mobile drawer, a split
+    // view); fit once a frame when it does
+    let fitFrame = 0;
+    new ResizeObserver(() => {
+      if (fitFrame) return;
+      fitFrame = requestAnimationFrame(() => { fitFrame = 0; try { fit.fit(); } catch {} });
+    }).observe(document.getElementById("term"));
 
     // --- clipboard: select-to-copy + ⌘/Ctrl+Shift C/V ------------------------
     const toast = document.getElementById("toast");
@@ -237,6 +245,14 @@
         attempts = 0; clearTimeout(retryTimer); retryTimer = null; connect();
       }
     });
+    // Do not pile keystrokes into a socket the browser has not managed to send:
+    // past a few megabytes the terminal would keep accepting input nobody sees.
+    const MAX_BUFFERED = 4 * 1024 * 1024;
+    function sendWs(data) {
+      if (ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > MAX_BUFFERED) return false;
+      ws.send(data);
+      return true;
+    }
     const startBtn = document.getElementById("startvm");
     startBtn.onclick = async () => {
       startBtn.disabled = true; startBtn.textContent = "starting…";
@@ -254,7 +270,7 @@
 
     // tmux shortcut buttons: send the prefix (Ctrl+b = 0x02) then the command key
     function sendKeys(s) {
-      if (ws?.readyState === WebSocket.OPEN) ws.send(enc.encode(s));
+      sendWs(enc.encode(s));
       term.focus();
     }
     document.getElementById("toolbar").addEventListener("click", (e) => {
@@ -262,13 +278,9 @@
       if (b) sendKeys("\x02" + b.dataset.tmux);
     });
 
-    term.onData((d) => { if (ws?.readyState === WebSocket.OPEN) ws.send(enc.encode(d)); });
-    term.onBinary((d) => {
-      if (ws?.readyState === WebSocket.OPEN) ws.send(Uint8Array.from(d, (c) => c.charCodeAt(0)));
-    });
-    term.onResize(({ cols, rows }) => {
-      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols, rows }));
-    });
+    term.onData((d) => { sendWs(enc.encode(d)); });
+    term.onBinary((d) => { sendWs(Uint8Array.from(d, (c) => c.charCodeAt(0))); });
+    term.onResize(({ cols, rows }) => { sendWs(JSON.stringify({ type: "resize", cols, rows })); });
     addEventListener("resize", () => fit.fit());
     connect();
 

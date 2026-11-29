@@ -22,7 +22,7 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { config, runDir } from "../config";
 import { perfCount, perfTime } from "../perf";
-import { ensureGuestTools, startGuestRelay } from "./guest";
+import { guestToolsScript, noteGuestTools, relayStartScript, startGuestRelay } from "./guest";
 import { db } from "../db";
 import { logEvent } from "../db";
 import { getDriver } from "../driver";
@@ -662,35 +662,10 @@ export function closeProjectSocket(projectId: string): void {
 }
 
 // ---- guest wiring: trust the CA + point tools at the proxy ----
-export async function installGuestProxy(ref: string): Promise<void> {
-  if (!caReady()) throw new Error("proxy CA not initialized (is openssl installed?)");
-  const ca = caCertPem();
-
-  const install = await repeatableGuestExec(
-    ref,
-    `umask 022 && cat > ${config.guestCaPath} && update-ca-certificates >/dev/null 2>&1`,
-    { stdin: new TextEncoder().encode(ca), user: "root" },
-  );
-  if (install.exitCode !== 0) throw new Error(`CA install failed: ${install.stderr}`);
-
-  const info = await driver.inspect(ref);
-  await ensureGuestTools(ref); // the relay, and sadbox-vault — on a network or not
-  if (info.isolated) {
-    await startGuestRelay(ref);
-    const owner = [...ipMapRows()].find((p) => refFor(p.name) === ref);
-    if (owner) redialProjectSocket(owner.id); // carriers dialed before the relay was up are dead
-  }
-  await writeGuestNetEnv(ref);
-}
-
-/** Write the VM's proxy environment file (and the named-route export Vite
- *  reads). Also refreshed when a VM starts: the file is written at create, so
- *  a supervisor upgrade that adds a variable (PI_PROXY, say) would otherwise
- *  never reach a project created before it. */
-export async function writeGuestNetEnv(ref: string): Promise<void> {
+/** The VM's proxy environment (also the named-route export Vite reads). */
+function netEnvContent(info: { isolated?: boolean; gateway?: string }): string {
   // A network-less VM reaches the proxy through the relay on its own loopback;
   // a legacy VM on a real network dials the host's address on that network.
-  const info = await driver.inspect(ref);
   let url: string, noProxy = "localhost,127.0.0.1,::1";
   if (info.isolated) {
     url = `http://127.0.0.1:${config.guestProxyPort}`;
@@ -700,7 +675,7 @@ export async function writeGuestNetEnv(ref: string): Promise<void> {
     noProxy += `,${info.gateway}`;
   }
   const routeHosts = viteAllowedHostsEnv(); // Vite in the VM answers on named-route hosts
-  const env = [
+  return [
     `export HTTP_PROXY="${url}"`, `export HTTPS_PROXY="${url}"`, `export ALL_PROXY="${url}"`,
     `export http_proxy="${url}"`, `export https_proxy="${url}"`, `export all_proxy="${url}"`,
     `export NO_PROXY="${noProxy}"`, `export no_proxy="${noProxy}"`,
@@ -713,6 +688,48 @@ export async function writeGuestNetEnv(ref: string): Promise<void> {
     ...(routeHosts ? [routeHosts] : []),
     "",
   ].join("\n");
+}
+
+/** Trust the CA, install the guest tools (and relay), and write net.env — one
+ *  guest round trip instead of four (S-03). None of it is secret: the CA is
+ *  public and net.env holds proxy URLs only. */
+export async function installGuestProxy(ref: string): Promise<void> {
+  if (!caReady()) throw new Error("proxy CA not initialized (is openssl installed?)");
+  const ca = caCertPem();
+  const info = await driver.inspect(ref);
+  const env = netEnvContent(info);
+  const caBlock = ca.endsWith("\n") ? ca : `${ca}\n`;
+  const envBlock = env.endsWith("\n") ? env : `${env}\n`;
+  const script = [
+    `umask 022 && mkdir -p $(dirname ${config.guestCaPath}) && cat > ${config.guestCaPath} <<'SADBOX_CA_EOF'\n${caBlock}SADBOX_CA_EOF\nupdate-ca-certificates >/dev/null 2>&1 || exit 6`,
+    guestToolsScript(),
+    // a subshell: the relay script ends with `exit 0` on success, which must
+    // not skip the net.env write after it
+    ...(info.isolated ? [`( ${relayStartScript()} ) || exit 7`] : []),
+    `mkdir -p $(dirname ${config.guestNetEnvFile}) && cat > ${config.guestNetEnvFile} <<'SADBOX_ENV_EOF'\n${envBlock}SADBOX_ENV_EOF\nchown ${config.guestUser}:${config.guestUser} $(dirname ${config.guestNetEnvFile}) ${config.guestNetEnvFile} 2>/dev/null; true`,
+  ].join("; ");
+  let install;
+  for (let attempt = 1; ; attempt++) {
+    install = await driver.exec(ref, ["bash", "-c", script], { user: "root", timeoutMs: 30_000 });
+    if (install.exitCode === 0 || (install.exitCode !== 124 && install.exitCode !== 255) || attempt >= 3) break;
+    console.error(`⚠ ${ref}: the VM did not answer (exit ${install.exitCode}) — retrying (${attempt + 1}/3)`);
+    await Bun.sleep(1000 * attempt);
+  }
+  if (install.exitCode !== 0) throw new Error(`could not connect the VM to the proxy: ${install.stderr.trim() || `exit ${install.exitCode}`}`);
+  noteGuestTools(ref);
+  if (info.isolated) {
+    const owner = [...ipMapRows()].find((p) => refFor(p.name) === ref);
+    if (owner) redialProjectSocket(owner.id); // carriers dialed before the relay was up are dead
+  }
+}
+
+/** Write the VM's proxy environment file (and the named-route export Vite
+ *  reads). Also refreshed when a VM starts: the file is written at create, so
+ *  a supervisor upgrade that adds a variable (PI_PROXY, say) would otherwise
+ *  never reach a project created before it. */
+export async function writeGuestNetEnv(ref: string): Promise<void> {
+  const info = await driver.inspect(ref);
+  const env = netEnvContent(info);
   const write = await repeatableGuestExec(
     ref,
     `mkdir -p $(dirname ${config.guestNetEnvFile}) && umask 077 && cat > ${config.guestNetEnvFile}`,

@@ -96,7 +96,7 @@ function canTranslateIds(bin: string): boolean {
   return translateIds;
 }
 
-function startVirtiofsd(ref: string, spec: VmSpec, s: Share): string {
+function startVirtiofsd(ref: string, spec: VmSpec, s: Share): { path: string; pid: number } {
   const bin = virtiofsdBin();
   if (!bin) throw new Error("this VM shares folders, but virtiofsd is not installed");
   const path = sock(ref, `${s.tag}.sock`);
@@ -104,8 +104,14 @@ function startVirtiofsd(ref: string, spec: VmSpec, s: Share): string {
   const args = [`--socket-path=${path}`, `--shared-dir=${s.dir}`, "--sandbox=none", "--cache=auto"];
   const uid = process.getuid?.() ?? 0, gid = process.getgid?.() ?? 0;
   if (canTranslateIds(bin)) args.push(`--translate-uid=map:${spec.uid}:${uid}:1`, `--translate-gid=map:${spec.gid}:${gid}:1`);
-  detached(bin, args, file(ref, `${s.tag}.log`));
-  return path;
+  const pid = detached(bin, args, file(ref, `${s.tag}.log`));
+  return { path, pid };
+}
+
+/** A failed boot must not leave the virtiofsd helpers running against the
+ *  folder (they would outlive the VM and pile up on every retry). */
+function killVirtiofsd(fss: { pid: number }[]): void {
+  for (const f of fss) { try { process.kill(f.pid, "SIGKILL"); } catch {} }
 }
 
 // ---- boot ----
@@ -139,9 +145,15 @@ async function boot(ref: string): Promise<void> {
   mkdirSync(sockDir(ref), { recursive: true, mode: 0o700 });
 
   const plan = planMounts(spec.mounts.filter((m) => existsSync(m.host)));
-  const fsSockets = plan.shares.map((s) => ({ tag: s.tag, sock: startVirtiofsd(ref, spec, s) }));
-  for (const f of fsSockets) {
-    if (!(await waitFor(f.sock, 5_000))) throw new Error(`virtiofsd did not start for ${f.tag} (see ${file(ref, `${f.tag}.log`)})`);
+  const fsStarted = plan.shares.map((s) => ({ tag: s.tag, ...startVirtiofsd(ref, spec, s) }));
+  const fsSockets = fsStarted.map((f) => ({ tag: f.tag, sock: f.path }));
+  try {
+    for (const f of fsSockets) {
+      if (!(await waitFor(f.sock, 5_000))) throw new Error(`virtiofsd did not start for ${f.tag} (see ${file(ref, `${f.tag}.log`)})`);
+    }
+  } catch (e) {
+    killVirtiofsd(fsStarted);
+    throw e;
   }
 
   const announced = awaitAnnouncement(sock(ref, `vsock.sock_${ANNOUNCE_PORT}`));
@@ -163,6 +175,7 @@ async function boot(ref: string): Promise<void> {
   } catch (e) {
     done = true;
     try { process.kill(pid, "SIGKILL"); } catch {}
+    killVirtiofsd(fsStarted);
     const console = consoleTail(ref);
     const log = tail(file(ref, "ch.log"));
     throw new Error(`${(e as Error).message}${log ? `\n${log}` : ""}${console ? `\n--- console\n${console}` : ""}`);
@@ -171,9 +184,8 @@ async function boot(ref: string): Promise<void> {
     clearTimeout(timer);
     announced.close();
   }
-  for (const m of plan.mounts) {
-    await client(ref).mount({ tag: m.tag, sub: m.sub, guestPath: m.guest, file: m.file });
-  }
+  // independent shares: replay them together, not one round trip after another
+  await Promise.all(plan.mounts.map((m) => client(ref).mount({ tag: m.tag, sub: m.sub, guestPath: m.guest, file: m.file })));
 }
 
 // ---- the host-dials-in socket ----

@@ -100,9 +100,9 @@ describe("planning a VM", () => {
     });
     try {
       await Bun.sleep(50);
-      expect(vmmPids(orphan)).toContain(p.pid);
+      expect(await vmmPids(orphan)).toContain(p.pid);
       // one ref must not match a longer one that starts the same way
-      expect(vmmPids("sadbox-orphan")).not.toContain(p.pid);
+      expect(await vmmPids("sadbox-orphan")).not.toContain(p.pid);
     } finally {
       p.kill("SIGKILL");
       await p.exited;
@@ -148,7 +148,7 @@ describe.skipIf(!go)("the vz driver, with a stand-in VMM", () => {
     expect(newPid).not.toBe(oldPid);
     expect(pidAlive(oldPid)).toBe(false);
     // exactly the new one is left; a second vfkit on the same disk is the bug
-    const pids = vmmPids(ref);
+    const pids = await vmmPids(ref);
     expect(pids).toContain(newPid);
     expect(pids).not.toContain(oldPid);
     expect((await driver.exec(ref, ["echo", "back again"])).stdout).toBe("back again\n");

@@ -155,6 +155,50 @@ export async function guestAppVersion(ref: string, app: OptionalApp): Promise<st
   return r.exitCode === 0 ? cleanVersion(r.stdout) : null;
 }
 
+/** Install several optional apps — and any `extras` package names — in one
+ *  apt update and two installs at most, instead of update+install per app
+ *  (S-03). Best effort, like provisionApp: an offline registry must not fail
+ *  the whole create. */
+export async function provisionApps(
+  projectId: string,
+  ref: string,
+  apps: OptionalApp[],
+  extras: string[],
+  log: (type: string, detail: string) => void,
+): Promise<void> {
+  if (!apps.length && !extras.length) return;
+  for (const app of apps) log("app.install", `${app.label} — installing`);
+  if (extras.length) log("app.install", `extra packages: ${extras.join(", ")}`);
+  let appFailure = "", extraFailure = "";
+  try {
+    await duringSetup(projectId, async () => {
+      const up = await driver.exec(ref, ["sh", "-c", aptEnv() + "apt-get update -qq"], { user: "root", timeoutMs: LONG_TASK_MS });
+      if (up.exitCode !== 0) { appFailure = extraFailure = `apt-get update: exit ${up.exitCode}`; return; }
+      if (extras.length) {
+        const r = await driver.exec(ref, ["sh", "-c",
+          aptEnv() + `for p in ${extras.join(" ")}; do command -v "$p" >/dev/null 2>&1 || apt-get install -y -qq "$p" || exit 6; done`],
+          { user: "root", timeoutMs: LONG_TASK_MS });
+        if (r.exitCode !== 0) extraFailure = `exit ${r.exitCode}`; // the optional apps still get their turn
+      }
+      if (apps.length) {
+        const pkgs = [...new Set(apps.flatMap((a) => a.packages))].map((p) => p.replace(/[^a-zA-Z0-9.+_-]/g, "")).filter(Boolean).join(" ");
+        const r = await driver.exec(ref, ["sh", "-c",
+          aptEnv() + `apt-get install -y -qq --no-install-recommends ` +
+            `-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold ${pkgs}`],
+          { user: "root", timeoutMs: LONG_TASK_MS });
+        if (r.exitCode !== 0) appFailure = `exit ${r.exitCode}`;
+      }
+    });
+  } catch (e) { appFailure = e instanceof Error ? e.message : String(e); }
+  for (const app of apps) {
+    if (appFailure) { log("app.install.error", `${app.label}: ${appFailure}`); continue; }
+    let version: string | null = null;
+    try { version = await guestAppVersion(ref, app); } catch {}
+    log("app.installed", `${app.label}${version ? ` ${version}` : ""}`);
+  }
+  if (extras.length && extraFailure) log("app.install.error", `extra packages: ${extraFailure}`);
+}
+
 /** Install and record it in one call, for provisioning a new/rebuilt VM.
  *  Best effort: an offline registry must not fail the whole create. */
 export async function provisionApp(

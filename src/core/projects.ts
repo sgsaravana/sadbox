@@ -22,8 +22,8 @@ import { type ToolInfo } from "./toolchain";
 import { ensureBaseImage } from "./baseimage";
 import { isEnvFile } from "./envfiles";
 import { displayHostPath, gitConfigFor, normalizeHostPath } from "./wsl";
-import { copyOutHistory, historyOf, linkHistory, prepareHistory } from "./history";
-import { applyLoginsQuietly, purgeProjectLogins } from "./logins";
+import { copyOutHistory, historyLinkScript, historyOf, historyOwnScript, prepareHistory } from "./history";
+import { applyLoginsQuietly, loginTick, purgeProjectLogins } from "./logins";
 import { forgetInspect, forgetVitals, inspectCached, liveStats, liveToolchain, QUERY_TIMEOUT_MS } from "./vitals";
 import { guestProbeSnapshot, invalidateGuestProbe, kv, peekGuestProbe, probeAgeMsOf } from "./probecache";
 import { countBytes } from "./transfer";
@@ -31,7 +31,7 @@ import { loadIgnore, plainFiles } from "./ignore";
 import { gitTokenForCreate, hasGitToken, hasGitTokenMap, migrateGitToken, setProjectGitToken } from "./gittoken";
 import {
   guestAppVersion, installAppInGuest, normalizeAppIds, optionalApp, optionalAppProbe,
-  optionalAppsFromGuest, provisionApp, removeAppFromGuest, storedAppIds,
+  optionalAppsFromGuest, provisionApps, removeAppFromGuest, storedAppIds,
 } from "./apps";
 
 const driver = getDriver();
@@ -83,14 +83,24 @@ export const branchFor = (name: string) => `sadbox/${name}`;
  *  the vault's tokens, through the git credential helper — net/guest.ts). */
 export const isEmptyProject = (p: Pick<ProjectRow, "empty">) => p.empty === 1;
 
+/** Host git is fast; a hook or a network filesystem can still hang it, so a
+ *  call is given 60 s and killed rather than holding a request forever. */
+const HOST_GIT_TIMEOUT_MS = 60_000;
 async function hostGit(repo: string, args: string[]): Promise<{ code: number; out: string }> {
   const proc = Bun.spawn(["git", ...gitConfigFor(repo), "-C", repo, ...args], { stdout: "pipe", stderr: "pipe" });
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { code, out: code === 0 ? out.trim() : err.trim() };
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; try { proc.kill(); } catch {} }, HOST_GIT_TIMEOUT_MS);
+  try {
+    const [out, err, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    if (timedOut) return { code: 124, out: `git did not finish within ${HOST_GIT_TIMEOUT_MS / 1000} s` };
+    return { code, out: code === 0 ? out.trim() : err.trim() };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function imageExists(image: string): Promise<boolean> {
@@ -354,16 +364,41 @@ async function cloneIntoWorkdir(ref: string, url: string, name: string, projectI
   return { base: info.base || "", branch: info.defbr || "HEAD" };
 }
 
-/** Append the secrets + proxy env source-hooks to the guest's shells (common to
- *  both create modes). .bashrc for interactive tmux shells, .profile for login. */
-async function installShellHooks(ref: string) {
-  const r = await repeatableGuestExec(ref,
-    `for f in ~/.bashrc ~/.profile; do ` +
-    `grep -q sadbox/env $f 2>/dev/null || printf 'set -a; [ -f ~/.sadbox/env ] && . ~/.sadbox/env; set +a\\n' >> $f; ` +
-    `grep -q sadbox/net.env $f 2>/dev/null || printf '[ -f ~/.sadbox/net.env ] && . ~/.sadbox/net.env\\n' >> $f; ` +
-    `done`,
-  );
-  if (r.exitCode !== 0) throw new Error(`shell hook setup failed: ${r.stderr}`);
+/** Source-hooks for the secrets + proxy env files, for .bashrc (interactive
+ *  tmux shells) and .profile (login shells). Absolute paths: this runs as
+ *  root, where `~` would be root's home. */
+function shellHookScript(): string {
+  const h = config.guestHome;
+  return `for f in ${h}/.bashrc ${h}/.profile; do ` +
+    `grep -q sadbox/env $f 2>/dev/null || printf 'set -a; [ -f ${h}/.sadbox/env ] && . ${h}/.sadbox/env; set +a\\n' >> $f; ` +
+    `grep -q sadbox/net.env $f 2>/dev/null || printf '[ -f ${h}/.sadbox/net.env ] && . ${h}/.sadbox/net.env\\n' >> $f; ` +
+    `done; chown ${config.guestUser}:${config.guestUser} ${h}/.bashrc ${h}/.profile 2>/dev/null; true`;
+}
+
+/** What a fresh VM needs before anything else: the workdir and mounted history
+ *  folders owned by the agent user, the SQLite history links, the shell hooks
+ *  and git's identity. One root script and one agent script instead of a
+ *  round trip each (S-03). */
+async function prepareGuest(ref: string, p: ProjectRow, opts: { chownWorkdir: boolean; shared: boolean }): Promise<void> {
+  const root = [
+    // a fresh image (or a sized volume) may not have the workdir yet; make it
+    // before handing it to the agent user
+    opts.chownWorkdir ? `mkdir -p ${config.guestWorkdir} && chown ${config.guestUser}:${config.guestUser} ${config.guestWorkdir}` : "",
+    opts.shared ? historyOwnScript() : "",
+    opts.shared ? historyLinkScript() : "",
+  ].filter(Boolean).join("; ");
+  if (root) {
+    const r = await driver.exec(ref, ["sh", "-c", root], { user: "root" });
+    if (r.exitCode !== 0) throw new Error(`could not prepare the VM's folders: ${r.stderr.trim()}`);
+  }
+  const user = [
+    `mkdir -p ${config.guestWorkdir} ${config.guestHome}/.sadbox`,
+    shellHookScript(),
+    `git config --global user.name ${shellArg(`sadbox project ${p.name}`)}`,
+    `git config --global user.email "project@sadbox.local"`,
+  ].join("; ");
+  const u = await driver.exec(ref, ["sh", "-c", user]);
+  if (u.exitCode !== 0) throw new Error(`guest setup failed: ${u.stderr.trim() || `exit ${u.exitCode}`}`);
 }
 
 /** Boot and seed the VM for an existing project row, then start tmux. Shared by
@@ -406,11 +441,9 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
   logEvent(p.id, "vm.ready", "VM booted");
   db.query("UPDATE projects SET history_mounted = ? WHERE id = ?").run(shared ? 1 : 0, p.id);
 
-  // a sized workdir volume mounts root-owned — hand it to the agent user
-  if (s.defaultDiskGB) {
-    await driver.exec(ref, ["chown", "agent:agent", config.guestWorkdir], { user: "root" });
-  }
-  if (shared) await linkHistory(ref);
+  // one root + one agent script: workdir/history ownership, history links,
+  // shell hooks and git identity (S-03)
+  await prepareGuest(ref, p, { chownWorkdir: !!s.defaultDiskGB, shared });
 
   // Trust the proxy CA + point the guest's tools at the proxy — before anything
   // below needs the network. For a network-less VM the proxy is the only way
@@ -434,17 +467,8 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
   catch (e) { logLine(p.id, "vault.error", String(e)); throw e; }
 
   if (empty) {
-    // nothing to seed: the workdir is where repositories get cloned, and commits
-    // in them need an author
-    const setup = await repeatableGuestExec(ref,
-      `mkdir -p ${config.guestWorkdir} && ` +
-      `git config --global user.name "sadbox project ${p.name}" && ` +
-      `git config --global user.email "project@sadbox.local"`);
-    if (setup.exitCode !== 0) {
-      logLine(p.id, "git.error", `guest setup exited ${setup.exitCode}`);
-      logOutput(p.id, "git.error", setup.stderr || "(no output)");
-      throw new Error(`guest setup failed: ${setup.stderr}`);
-    }
+    // nothing to seed: the workdir is where repositories get cloned (the git
+    // identity and the folder came from prepareGuest)
     db.query("UPDATE projects SET base_sha = NULL, last_synced_sha = NULL, source_branch = NULL WHERE id = ?").run(p.id);
   } else if (cloneMode) {
     if (!p.git_remote) throw new Error("no git remote to clone from");
@@ -521,9 +545,6 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
   }
   logEvent(p.id, "workdir.ready", empty ? "empty workdir ready" : cloneMode ? "repository cloned" : "source copied in");
 
-  // secrets + proxy env source-hooks for the guest's shells (both modes)
-  await installShellHooks(ref);
-
   // external git remote — local mode only; clone mode already has origin (from the clone)
   if (!cloneMode && !empty) {
     try { await configureGitRemote(ref, p); }
@@ -536,29 +557,12 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
   // the project in `creating`. Run `sadbox setup` to rebuild the image with
   // newer releases.
 
-  // extra apps (best effort — base toolchain is baked into the image). Run as
-  // root with the proxy env, inside the provisioning window; the image ships
-  // without package lists, so refresh them first.
-  const apps = (JSON.parse(p.apps || "[]") as string[])
+  // extra apt packages and the optional apps chosen at create: one apt update
+  // and at most two installs, in the provisioning window (S-03)
+  const extras = (JSON.parse(p.apps || "[]") as string[])
     .map((a) => a.replace(/[^a-zA-Z0-9._+-]/g, "")).filter(Boolean);
-  if (apps.length) {
-    const env = `[ -f ${config.guestNetEnvFile} ] && . ${config.guestNetEnvFile}; export DEBIAN_FRONTEND=noninteractive; `;
-    await duringSetup(p.id, async () => {
-      const up = await driver.exec(ref, ["sh", "-c", env + "apt-get update -qq"], { user: "root", timeoutMs: LONG_TASK_MS });
-      if (up.exitCode !== 0) logEvent(p.id, "app.install", `apt-get update: exit ${up.exitCode}`);
-      for (const pkg of apps) {
-        const r = await driver.exec(ref, ["sh", "-c",
-          env + `command -v ${pkg} >/dev/null 2>&1 || apt-get install -y -qq ${pkg}`], { user: "root", timeoutMs: LONG_TASK_MS });
-        logEvent(p.id, "app.install", `${pkg}: exit ${r.exitCode}`);
-      }
-    });
-  }
-
-  // optional apps chosen at create (or installed later): Blender and friends,
-  // best effort like the extras above, so one failing does not fail the create.
-  for (const id of storedAppIds(p.optional_apps)) {
-    await provisionApp(p.id, ref, optionalApp(id), (type, detail) => logEvent(p.id, type, detail));
-  }
+  const optional = storedAppIds(p.optional_apps).map(optionalApp);
+  await provisionApps(p.id, ref, optional, extras, (type, detail) => logEvent(p.id, type, detail));
 
   // the agents' logins sadbox keeps (Claude's as placeholders)
   await applyLoginsQuietly(p);
@@ -811,24 +815,35 @@ export function projectResourceHistory(id: string, range: string) {
 }
 
 let resourceSamplerStarted = false;
-/** Sample every running VM every 30 s so the 15m/1h/12h graphs have history
- *  even when no detail page is open. */
+/** Sample every running VM about every 30 s so the 15m/1h/12h graphs have
+ *  history even when no detail page is open. Jittered, a few at a time, and a
+ *  VM sampled by an open detail page a moment ago is skipped (S-04). */
 export function startResourceSampler(): void {
   if (resourceSamplerStarted) return;
   resourceSamplerStarted = true;
+  const sampledAt = new Map<string, number>();
   let busy = false;
   const tick = async () => {
     if (busy) return;
     busy = true;
     try {
-      const running = listProjects().filter((p) => p.state === "running");
-      await Promise.allSettled(running.map((p) => projectResources(p.id)));
-    } finally {
-      busy = false;
-    }
+      const now = Date.now();
+      const due = listProjects().filter((p) => p.state === "running" && now - (sampledAt.get(p.id) ?? 0) >= 20_000);
+      let next = 0;
+      const worker = async () => {
+        for (;;) {
+          const p = due[next++];
+          if (!p) return;
+          try { await projectResources(p.id); sampledAt.set(p.id, Date.now()); } catch {}
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, due.length) }, worker));
+    } finally { busy = false; }
   };
-  void tick();
-  setInterval(tick, 30_000);
+  const schedule = (ms: number) => {
+    setTimeout(() => { void tick().finally(() => schedule(30_000 * (0.8 + Math.random() * 0.4))); }, ms);
+  };
+  schedule(5_000); // after boot settles, not while it is still starting
 }
 
 async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
@@ -1218,11 +1233,15 @@ export async function startProject(id: string): Promise<ProjectRow> {
   db.query("UPDATE projects SET state = 'starting', error = NULL WHERE id = ?").run(id);
   try {
     if (before.state !== "running") await driver.start(ref);
-    // booted is not yet answering: wait until a command gets through
-    let up = false;
-    for (let i = 0; i < 30 && !up; i++) {
-      up = (await driver.exec(ref, ["sh", "-c", `test -d ${config.guestWorkdir}`], { timeoutMs: 5_000 })).exitCode === 0;
-      if (!up) await Bun.sleep(500);
+    // The KVM/vz boot waits for the agent's announcement, so one ping proves
+    // it. The CLI backend has no agent: poll it (a short ping, not a full
+    // shell probe) until it answers (S-03).
+    let up = await driver.ping(ref, 5_000).catch(() => false);
+    if (!up && driver.name === "container") {
+      for (let i = 0; i < 30 && !up; i++) {
+        await Bun.sleep(500);
+        up = await driver.ping(ref, 5_000).catch(() => false);
+      }
     }
     if (!up) throw new Error("the VM started but is not responding");
 
@@ -1248,6 +1267,7 @@ export async function startProject(id: string): Promise<ProjectRow> {
     await migrateGitToken(p).catch((e) => logEvent(id, "vault.git.migrate.error", String(e)));
     await injectVault(id).catch((e) => logEvent(id, "vault.inject.error", String(e)));
     await applyLoginsQuietly(p);
+    void loginTick(p.id).catch(() => {}); // pick up a login made in this VM before it stopped
     const tmux = await driver.exec(ref, ["sh", "-c",
       `tmux has-session -t ${config.tmuxSession} 2>/dev/null || ` +
       `tmux new-session -d -s ${config.tmuxSession} -c ${config.guestWorkdir}`]);
