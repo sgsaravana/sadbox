@@ -95,6 +95,16 @@ describe.skipIf(!go)("sadbox-agent client", () => {
     expect((await client.execWithStdin("wc -c", data)).stdout.trim()).toBe(String(1 << 20));
   });
 
+  test("execWithStdin: a ReadableStream is streamed through, not buffered first", async () => {
+    const chunks = Array.from({ length: 40 }, (_, i) => new Uint8Array(64 * 1024).fill(i % 256));
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) { for (const chunk of chunks) c.enqueue(chunk); c.close(); },
+    });
+    const r = await client.execWithStdin("wc -c", stream);
+    expect(r.exitCode).toBe(0);
+    expect(r.stdout.trim()).toBe(String(chunks.length * 64 * 1024));
+  });
+
   test("execCaptureBytes: binary output, untouched", async () => {
     const r = await client.execCaptureBytes("printf '\\000\\377\\001abc'");
     expect(r.exitCode).toBe(0);

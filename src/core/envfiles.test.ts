@@ -11,6 +11,14 @@ const put = (root: string, path: string, text: string) => {
   writeFileSync(join(root, path), text);
 };
 const run = (cwd: string, ...cmd: string[]) => Bun.spawnSync(cmd, { cwd }).stdout.toString().trim();
+/** Read a source copy's stream to the end (as the guest would) and return its bytes. */
+async function archive(src: string): Promise<{ bytes: Uint8Array; trackedEnv: string[]; plain: boolean }> {
+  const copy = await tarSource(src);
+  const bytes = new Uint8Array(await new Response(copy.stream).arrayBuffer());
+  const code = await copy.done;
+  if (code !== 0) throw new Error(`tar exited ${code}`);
+  return { bytes, trackedEnv: copy.trackedEnv, plain: copy.plain };
+}
 
 describe("isEnvFile", () => {
   test("matches .env and .env.* at any depth, and anything under a .env directory", () => {
@@ -27,7 +35,7 @@ describe("copying a folder in on create / rebuild", () => {
     run(src, "git", "add", "-A"); run(src, "git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "base");
     put(src, ".env.local", "S=3\n"); // untracked, not ignored
 
-    const { bytes, trackedEnv, plain } = await tarSource(src);
+    const { bytes, trackedEnv, plain } = await archive(src);
     expect(plain).toBe(false);
     expect(trackedEnv.sort()).toEqual([".env", "api/.env.production"]);
     const out = mkdtempSync(join(tmpdir(), "sadbox-out-"));
@@ -44,7 +52,7 @@ describe("copying a folder in on create / rebuild", () => {
     const out = mkdtempSync(join(tmpdir(), "sadbox-out-"));
     const extract = (bytes: Uint8Array) => Bun.spawnSync(["tar", "-xf", "-", "-C", out], { stdin: bytes });
 
-    let tarred = await tarSource(src);
+    let tarred = await archive(src);
     expect(tarred.plain).toBe(true);
     expect(tarred.trackedEnv).toEqual([]);
     extract(tarred.bytes);
@@ -56,7 +64,7 @@ describe("copying a folder in on create / rebuild", () => {
 
     // a repository with nothing committed is copied the same way, without .git
     run(src, "git", "init", "-q");
-    tarred = await tarSource(src);
+    tarred = await archive(src);
     expect(tarred.plain).toBe(true);
     extract(tarred.bytes);
     expect(existsSync(join(out, "app.ts"))).toBe(true);

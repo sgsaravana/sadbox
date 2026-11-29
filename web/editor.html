@@ -27,6 +27,7 @@
   #side-head .title { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .icon-btn { color: var(--dim); border-radius: 4px; padding: 2px 6px; font-size: 13px; line-height: 1.3; }
   .icon-btn:hover { background: var(--bar); color: var(--text); }
+  .icon-btn.on { background: var(--bar); color: var(--text); }
   #tree { flex: 1; overflow: auto; padding: 4px 0 20px; user-select: none; }
   .row { display: flex; align-items: center; height: 24px; padding-right: 6px; cursor: pointer; white-space: nowrap; color: var(--dim); }
   .row:hover { background: #363c46; color: var(--text); }
@@ -212,6 +213,7 @@
         <button class="icon-btn" id="btn-newdir" title="New folder">▣</button>
         <button class="icon-btn" id="btn-commit" title="Commit… — stage files and commit them in the VM">✓</button>
         <button class="icon-btn" id="btn-refresh" title="Refresh the tree">⟳</button>
+        <button class="icon-btn" id="btn-ignored" title="Show ignored files">◌</button>
         <button class="icon-btn" id="side-close" aria-label="Close file tree">✕</button>
       </div>
       <div id="tree"></div>
@@ -474,7 +476,8 @@
         }
       }
       renderTabs(); showBanner();
-      for (const t of tabs) loadBase(t);
+      for (const t of tabs) { t.base = undefined; t.baseKey = undefined; }
+      if (active) loadBase(active);
     }
     async function gitAction(run, okMsg, forced) {
       if (busyGit) return;
@@ -644,7 +647,7 @@
         $("#st-path").textContent = tab.path;
         $("#st-lang").textContent = tab.lang;
         checkDisk(tab);
-        if (tab.base !== undefined) loadBase(tab); // a commit or checkout may have moved it
+        if (tab.base === undefined) loadBase(tab); // first look, or loadGit invalidated it
       } else {
         $("#st-path").textContent = ""; $("#st-lang").textContent = "";
       }
@@ -662,7 +665,6 @@
           tab = { path, hash: f.hash, dirty: false, stale: false };
           makeSession(tab, f.content);
           tabs.push(tab);
-          loadBase(tab);
         }
       }
       activate(tab);
@@ -672,6 +674,7 @@
       if (tab.dirty && !confirm(`Discard unsaved changes to ${base(tab.path)}?`)) return;
       const i = tabs.indexOf(tab);
       tabs.splice(i, 1);
+      clearTimeout(tab.diffTimer);
       tab.session.destroy?.();
       if (tab === active) activate(tabs[Math.min(i, tabs.length - 1)] || null);
       else renderTabs();
@@ -767,7 +770,7 @@
       // what is staged, as lines — null when it cannot be worked with (a
       // conflict, or not text), which leaves the marks but turns staging off
       const index = !lines ? null : !r.inIndex ? (r.inHead ? null : [""]) : r.index == null ? null : split(r.index);
-      const key = JSON.stringify([r.repo, r.inHead, r.content, r.indexOid, index == null]);
+      const key = JSON.stringify([r.repo, r.inHead, r.headOid ?? null, r.content, r.indexOid, index == null]);
       if (tab.baseKey === key) return;
       tab.baseKey = key;
       tab.base = lines ? { lines, fresh: !r.inHead, index, indexOid: r.indexOid, staged: index ? withLines(diffLines(lines, index), index) : [] } : null;
@@ -956,6 +959,10 @@
 
     async function loadKids(node) {
       const r = await api("/files" + qs(node.path));
+      // the same entries in the same order: nothing to rebuild (and the open
+      // folders under them keep what they had loaded)
+      if (node.kids && node.kids.length === r.entries.length &&
+          r.entries.every((e, i) => node.kids[i].name === e.name && node.kids[i].type === e.type)) return;
       const old = new Map((node.kids || []).map((k) => [k.name, k]));
       node.kids = r.entries.map((e) => {
         const prev = old.get(e.name);
@@ -969,11 +976,28 @@
     let git = { repo: false, files: {}, dirs: {}, staged: {}, inside: new Map() }, gitSeen = "";
     const WEIGHT = { new: 1, renamed: 2, deleted: 2, modified: 2, conflict: 3 };
     const GIT_LABEL = { new: "new", modified: "modified", renamed: "renamed", conflict: "conflict", ignored: "ignored" };
+    // Ignored files are not scanned on every poll (a node_modules makes
+    // `git status --ignored` crawl); this is the explicit opt-in (S-01).
+    let showIgnored = localStorage.getItem("sadbox-editor-ignored") === "1";
+    function paintIgnored() {
+      const b = $("#btn-ignored");
+      if (!b) return;
+      b.classList.toggle("on", showIgnored);
+      b.title = showIgnored ? "Hide ignored files" : "Show ignored files";
+    }
+    paintIgnored();
+    $("#btn-ignored").onclick = async () => {
+      showIgnored = !showIgnored;
+      localStorage.setItem("sadbox-editor-ignored", showIgnored ? "1" : "0");
+      paintIgnored();
+      gitSeen = "";
+      if (await loadGit()) refreshTree().catch(() => {});
+    };
 
     /** Fetch the workdir's git status; true if it differs from the last one. */
     async function loadGit() {
       let r;
-      try { r = await api("/files/status"); } catch { return false; }
+      try { r = await api("/files/status" + (showIgnored ? "?ignored=1" : "")); } catch { return false; }
       const seen = JSON.stringify(r);
       if (seen === gitSeen) return false;
       gitSeen = seen;
@@ -989,7 +1013,10 @@
               files: r.files, dirs: r.dirs, staged: r.staged || {}, inside };
       renderTabs(); // tab labels carry the same colours
       if ($("#commit").classList.contains("show")) renderCommit();
-      for (const t of tabs) loadBase(t); // a commit changes what the buffers are measured against
+      // a commit/stage moved what the buffers are measured against; the active
+      // tab is fetched now, the others when they are next shown (S-01)
+      for (const t of tabs) { t.base = undefined; t.baseKey = undefined; }
+      if (active) loadBase(active);
       return true;
     }
 
@@ -1037,11 +1064,30 @@
       return null;
     }
 
-    /** Re-read every folder that is currently open, keeping the expansion state. */
-    async function refreshTree(node = root) {
-      if (node === root) loadGit().then((changed) => { if (changed) renderTree(); });
-      try { await loadKids(node); } catch (e) { if (node === root) { $("#tree").innerHTML = `<div class="tree-msg">${esc(e.message)}</div>`; throw e; } node.open = false; return; }
-      await Promise.all(node.kids.filter((k) => k.type === "dir" && k.open).map((k) => refreshTree(k)));
+    /** The folders a git status can have changed: the parents of added,
+     *  deleted or renamed files, and folders git reports as a whole. A folder
+     *  whose files only changed content does not need re-reading. */
+    function changedFolders() {
+      const dirs = new Set();
+      const addParents = (path) => {
+        let d = parent(path);
+        dirs.add(d); // "" for a top-level file
+        while (d) { d = parent(d); if (d) dirs.add(d); }
+      };
+      for (const [path, st] of Object.entries(git.files)) {
+        if (st === "new" || st === "deleted" || st === "renamed") addParents(path);
+      }
+      for (const path of Object.keys(git.dirs)) { dirs.add(path); addParents(path); }
+      return dirs;
+    }
+
+    /** Re-read the open folders (or only those in `only`), keeping expansion. */
+    async function refreshTree(node = root, only = null) {
+      if (!only || only.has(node.path)) {
+        try { await loadKids(node); }
+        catch (e) { if (node === root) { $("#tree").innerHTML = `<div class="tree-msg">${esc(e.message)}</div>`; throw e; } node.open = false; return; }
+      }
+      await Promise.all((node.kids || []).filter((k) => k.type === "dir" && k.open).map((k) => refreshTree(k, only)));
       if (node === root) renderTree();
     }
 
@@ -1080,6 +1126,7 @@
           if (!next) break;
           node = next; node.open = true;
         }
+        await loadGit();
         await refreshTree();
         if (kind === "file") openFile(path);
       } catch (e) { flash(e.message, "bad"); }
@@ -1100,6 +1147,7 @@
         }
         if (active) $("#st-path").textContent = active.path;
         renderTabs();
+        await loadGit();
         await refreshTree();
       } catch (e) { flash(e.message, "bad"); }
     }
@@ -1111,6 +1159,7 @@
         for (const t of tabs.filter((t) => t.path === path || t.path.startsWith(path + "/"))) {
           t.dirty = false; closeTab(t);
         }
+        await loadGit();
         await refreshTree();
       } catch (e) { flash(e.message, "bad"); }
     }
@@ -1119,12 +1168,19 @@
     // re-read the open folders when the status moves (files came or went).
     setInterval(async () => {
       if (document.visibilityState !== "visible") return;
-      if (await loadGit()) refreshTree().catch(() => {});
-    }, 5000);
+      if (await loadGit()) refreshTree(root, changedFolders()).catch(() => {});
+    }, 12_000);
+    addEventListener("focus", async () => {
+      if (document.visibilityState !== "visible") return;
+      if (await loadGit()) refreshTree(root, changedFolders()).catch(() => {});
+    });
 
     $("#btn-newfile").onclick = () => newEntry("file");
     $("#btn-newdir").onclick = () => newEntry("folder");
-    $("#btn-refresh").onclick = () => { refreshTree().catch(() => {}); fileList = null; };
+    $("#btn-refresh").onclick = () => {
+      fileList = null; fileListAt = 0;
+      loadGit().catch(() => {}).then(() => refreshTree().catch(() => {}));
+    };
 
     // sidebar width
     $("#grip").addEventListener("mousedown", (e) => {
@@ -1135,7 +1191,13 @@
     });
 
     // ---- quick open (⌘P) ----
-    let fileList = null, palItems = [], palSel = 0;
+    let fileList = null, fileListAt = 0, palItems = [], palSel = 0;
+    const INDEX_TTL_MS = 10_000;
+    async function ensureFileList(force = false) {
+      if (!force && fileList && Date.now() - fileListAt < INDEX_TTL_MS) return;
+      fileList = (await api("/files/index")).files;
+      fileListAt = Date.now();
+    }
 
     /** Subsequence match; higher is better. Rewards runs, word starts, and hits in the file name. */
     function score(path, query) {
@@ -1172,7 +1234,7 @@
       $("#pal-input").value = ""; palSel = 0;
       $("#pal-input").focus();
       renderPalette();
-      try { fileList = (await api("/files/index")).files; } // re-indexed each time: the agent adds files
+      try { await ensureFileList(); } // the agent adds files; refreshed at most every 10 s
       catch (e) { fileList = fileList || []; flash(e.message, "bad"); }
       renderPalette();
     }
@@ -1213,7 +1275,7 @@
     // ---- boot ----
     activate(null);
     renderTree();
-    refreshTree().catch(() => {});
+    loadGit().catch(() => {}).then(() => refreshTree().catch(() => {}));
   </script>
 </body>
 </html>

@@ -364,7 +364,12 @@ export function startServer() {
         m = p.match(/^\/api\/projects\/([\w-]+)\/files\/index$/);
         if (m && req.method === "GET") return json(await fileIndex(m[1]));
         m = p.match(/^\/api\/projects\/([\w-]+)\/files\/status$/);
-        if (m && req.method === "GET") return json(await gitStatus(m[1])); // git state per path, for the tree's colours
+        if (m && req.method === "GET") {
+          // git state per path, for the tree's colours; ?ignored=1 asks for
+          // ignored files too (the editor's explicit toggle — they are not
+          // scanned on every poll)
+          return json(await gitStatus(m[1], { ignored: url.searchParams.get("ignored") === "1" }));
+        }
         m = p.match(/^\/api\/projects\/([\w-]+)\/files\/stage$/);
         if (m && req.method === "POST") {           // stage / unstage whole files
           const b = await req.json();

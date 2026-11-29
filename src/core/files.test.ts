@@ -287,9 +287,13 @@ describe("gitStatus", () => {
       "edited.ts": "modified", "staged-edit.ts": "modified",
       "added.ts": "new", "loose.ts": "new",
       "gone.ts": "deleted", "new name.ts": "renamed",
-      "debug.log": "ignored",
     });
-    expect(r.dirs).toEqual({ fresh: "new", node_modules: "ignored" });
+    // ignored files are not scanned unless the caller asks (S-01)
+    expect(r.dirs).toEqual({ fresh: "new" });
+
+    const all = await gitStatus(P, { ignored: true });
+    expect(all.files["debug.log"]).toBe("ignored");
+    expect(all.dirs).toEqual({ fresh: "new", node_modules: "ignored" });
   });
 
   test("a merge conflict is reported as one", async () => {
@@ -316,10 +320,10 @@ describe("headFile", () => {
     put("fresh.ts", "new\n");
 
     expect(await headFile(P, "src/it's a.ts")).toMatchObject({
-      path: "src/it's a.ts", repo: true, inHead: true, content: "one\ntwo\n", inIndex: true, index: "one\nTWO\nthree\n",
+      path: "src/it's a.ts", repo: true, inHead: true, headOid: expect.any(String), content: "one\ntwo\n", inIndex: true, index: "one\nTWO\nthree\n",
     });
     expect(await headFile(P, "fresh.ts")).toEqual({
-      path: "fresh.ts", repo: true, inHead: false, content: null, inIndex: false, indexOid: null, index: null,
+      path: "fresh.ts", repo: true, inHead: false, headOid: null, content: null, inIndex: false, indexOid: null, index: null,
     });
     expect(await headFile(P, "bin.dat")).toMatchObject({ repo: true, inHead: true, content: null, inIndex: true, index: null });
     rmSync(join(WD, "src/it's a.ts")); // deleted in the workdir, still committed

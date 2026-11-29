@@ -703,11 +703,15 @@ over vsock instead.
 ### Source, folder and sync
 
 - **Source modes** at create: **(a) local folder** — a git repository is
-  copied as `git ls-files --exclude-standard` + `.git` → tar over exec stdin
-  (only gitignored paths excluded, full history included; ~2 s for a 100 MB
-  repo), with an optional git remote for push/sync; a plain folder (or a
-  repository with no commit yet) is copied file by file and gets a first commit
-  in the VM, so its workdir is still a repository on a `sadbox/<name>` branch;
+  copied as `git ls-files --exclude-standard` + `.git` → tar streamed over exec
+  stdin (only gitignored paths excluded, full history included; the archive is
+  not held in host memory), with an optional git remote for push/sync; a plain
+  folder (or a repository with no commit yet) is copied file by file — minus
+  build output (`node_modules`, `dist`, `.venv`, `target`, …) and whatever its
+  `.gitignore` names — and gets a first commit in the VM, so its workdir is
+  still a repository on a `sadbox/<name>` branch. A `.sadboxignore` at the
+  top of either kind of folder works like a `.gitignore` (including `!` lines)
+  and is applied to every create, rebuild and push;
   or **(b) git repository** — omit the folder and give a remote URL
   (+ token for private) and the VM **clones** it into the workdir. A cloned
   project starts with no local folder, so it pushes to the remote from inside
@@ -720,9 +724,11 @@ over vsock instead.
   they hold in a vault.
 - **Push to VM** (the other way from Sync back): copies the folder's changed
   files into a running VM as uncommitted changes, the same files a create
-  would copy. Only files whose content differs travel; a file the folder no
-  longer has stays in the VM; uncommitted work in the VM that exists nowhere
-  else is not overwritten unless you say so.
+  would copy (and the same ignore rules). Size and mtime are compared first,
+  so only candidates are hashed and an unchanged push reads no file contents;
+  what travels is streamed into the VM, with progress events for a large copy.
+  A file the folder no longer has stays in the VM; uncommitted work in the VM
+  that exists nowhere else is not overwritten unless you say so.
 - **Sync back** makes the folder's files match the VM's workdir — committed
   or not, minus gitignored files — and commits nothing: not in the VM (the
   agent's branch, index and loose changes stay as they are) and not in your

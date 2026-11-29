@@ -3,7 +3,7 @@
 import { readFile, rename, rm, writeFile } from "fs/promises";
 import { join } from "path";
 import { config } from "../config";
-import type { ByteStream, ExecResult, ImageStore, TerminalHandle, ProjectDriver, ProjectInfo, ProjectStats, ServiceStatus } from "./types";
+import type { ByteStream, ExecInput, ExecResult, ImageStore, TerminalHandle, ProjectDriver, ProjectInfo, ProjectStats, ServiceStatus } from "./types";
 
 const BIN = config.containerBin;
 const volname = (ref: string) => `${ref}-workdir`;
@@ -47,7 +47,7 @@ function failed(what: string, stderr: string): Error {
   return new Error(`${what}: ${msg}`);
 }
 
-async function run(args: string[], stdin?: Blob | Uint8Array, timeoutMs = QUICK_MS): Promise<ExecResult> {
+async function run(args: string[], stdin?: ExecInput, timeoutMs = QUICK_MS): Promise<ExecResult> {
   const proc = Bun.spawn([BIN, ...args], {
     stdin: stdin ?? "ignore",
     stdout: "pipe",
