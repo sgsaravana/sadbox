@@ -1,9 +1,10 @@
 # TODO
 
-What's left after **v0.6.15** (2026-11-29). Everything shipped through that
+What's left after **v0.6.18** (2026-11-29). Everything shipped through that
 release — macOS and Linux/KVM (v0.5.0), Intel Macs, Windows 11/WSL 2 (v0.6.0),
 vaults, the credential proxy, agent logins/history, network controls, named
-routes and self-update — is on `main`. Most useful first.
+routes, self-update, and the whole performance Phase 1–2 pass (Q-01–Q-10,
+S-01–S-06) — is on `main`. Most useful first.
 
 ## Verify before the next release
 
@@ -42,9 +43,10 @@ routes and self-update — is on `main`. Most useful first.
 
 ## Performance pass
 
-The measurements, a file:line index and the ordered task list are in the
-performance plan on `research/performance-deep-dive`. Phase 0 and Phase 1 are
-implemented on `perf/phase-0-1`.
+The measurements, a file:line index and the ordered task list are in
+[`PERFORMANCE-IMPROVEMENT-PLAN.md`](PERFORMANCE-IMPROVEMENT-PLAN.md) and
+[`research/18-performance-deep-dive.md`](research/18-performance-deep-dive.md).
+Phase 0, Phase 1 and Phase 2's copy/push and editor work are on `main`.
 
 - [x] **Phase 0 — measure first.** Dev-only counters behind `SADBOX_PERF=1`,
       reported at `/api/perf`: per endpoint, per driver operation, and the
@@ -78,9 +80,41 @@ implemented on `perf/phase-0-1`.
         immediately; it has to move behind `DOMContentLoaded` first).
   - [ ] Gate the startup DDL with `PRAGMA user_version` and run it in one
         transaction.
-- [ ] **Phase 2 — structural.** Editor cadence/fan-out, streaming copy-in and
-      incremental push, provisioning batching, background loops on demand,
-      frontend render discipline, guest-agent buffering/timeouts.
+- [x] **Phase 2 — copy and push (S-02).** The source archive streams into the
+      guest (no whole-repo buffer); push compares size/mtime first and hashes
+      only candidates, then streams the copy. `.sadboxignore` and plain-folder
+      `.gitignore`/build-output excludes are applied to every create, rebuild
+      and push.
+- [x] **Phase 2 — editor (S-01).** Status poll 5 s → 12 s (and on focus);
+      ignored files are opt-in; `/file/head` is fetched for the active tab
+      only; the tree reloads only folders whose entries changed; quick-open
+      caches its index for 10 s; a forced save skips the pre-write hash.
+- [x] **Phase 2 — provisioning, loops, UI, agent (S-03–S-06), v0.6.18.**
+  - [x] **S-03 batching.** One root + one agent script for workdir/history
+        ownership, links, shell hooks and git identity; one guest script for
+        CA + guest tools + relay + net.env; one apt update and at most two
+        installs for extras and optional apps; concurrent mount replay;
+        cached history sizes; one-ping start readiness on KVM/vz.
+  - [x] **S-04 loops.** Login capture every 5 min (cheap stat first, 3 at a
+        time, also on start); VM toolchain probe asks only for the four
+        in-place tools and merges the rest; the sampler is jittered, capped,
+        skips recent samples and starts 5 s after boot.
+  - [x] **S-05 UI.** Panels only re-assigned when their HTML changed; stale
+        poll guard; activity rebuilds at most every 250 ms, debounced filter,
+        bounded paging/window; rAF and per-canvas chart hover; batched create
+        logs; approval timer only while waiting; terminal scrollback,
+        `ResizeObserver`, `bufferedAmount` cap.
+  - [x] **S-06 agent.** Chunk-list `readFrames`, socket on a timed-out
+        request closed, `waitForAgent` backoff, Go user cache + pump pool,
+        async vz `ps`, host-git timeout, virtiofsd killed on a failed boot.
+- [ ] **Phase 2 leftovers (optional).**
+  - [ ] One virtiofs share for the history store instead of one per spot
+        (blocked by Claude's `O_NOFOLLOW` on `history.jsonl`; would need
+        exact bind mounts inside the guest).
+  - [ ] Ace editor worker + optional `addon-webgl` (needs the Ace worker
+        scripts embedded, about 3 MB).
+  - [ ] Incremental append to the activity table instead of a throttled
+        rebuild.
 - [ ] **Phase 3 — architectural.** Fast guest agent on Apple silicon, a
       persistent guest relay for forwards/routes/links, disk overlays and
       snapshots, push-based telemetry.
@@ -126,8 +160,6 @@ Built and on `main` (host-based routes):
 
 - [ ] **Outbound WebSockets through the proxy.** Upgrade passthrough in
       `src/net/proxy.ts`, subject to the same rules/approvals.
-- [ ] **Non-git local folders.** tar-in copy + tar-out sync-back with
-      `git diff --no-index` preview and backed-up apply (`research/06`).
 - [ ] **Vault KEK in Keychain** (macOS) and a compose secret on Linux. Today
       both the secrets key and the vault KEK are plain files in the data dir.
 - [ ] **Live env-file / proxy-env rotation.** Items still written to the env
