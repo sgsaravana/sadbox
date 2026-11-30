@@ -53,6 +53,13 @@ jobs:
       - name: openssl (the proxy CA and TLS tests use it)
         run: openssl version
 
+      # a test that runs `git merge` needs an identity; the developer's Mac has
+      # one, a fresh runner does not (the tests that commit set their own)
+      - name: git identity for the tests
+        run: |
+          git config --global user.name "sadbox ci"
+          git config --global user.email "ci@sadbox.invalid"
+
       - run: bun install --frozen-lockfile
 
       - name: bun test
