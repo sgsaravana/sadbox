@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Put the formula (packaging/homebrew/sadbox.rb) into a Homebrew tap checkout,
-# commit it, and push. The version, download URLs and shas are already set by
-# scripts/set-formula.sh when this runs in release.yml.
+# commit it, and push. The download URLs and shas are already set by
+# scripts/set-formula.sh when this runs in release.yml; the version is read from
+# the URL (there is no version line in the formula).
 #
 #   ./scripts/publish-tap.sh <tap checkout>
 #
@@ -20,8 +21,11 @@ tap="${1:?usage: publish-tap.sh <tap checkout>}"
 
 cd "$(dirname "$0")/.."
 src=packaging/homebrew/sadbox.rb
-version="$(sed -n 's/^  version "\([^"]*\)"$/\1/p' "$src")"
-[ -n "$version" ] || { echo "$src: no version line" >&2; exit 1; }
+# Homebrew reads the version from the release URL; fall back to an explicit
+# `version "…"` line for a formula from before that change.
+version="$(sed -n 's#.*/releases/download/v\([^/"]*\)/sadbox-darwin-.*#\1#p' "$src" | head -n1)"
+[ -n "$version" ] || version="$(sed -n 's/^  version "\([^"]*\)"$/\1/p' "$src")"
+[ -n "$version" ] || { echo "$src: could not read the version (no release URL or version line)" >&2; exit 1; }
 
 mkdir -p "$tap/Formula"
 cp "$src" "$tap/Formula/sadbox.rb"
