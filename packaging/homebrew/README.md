@@ -42,7 +42,8 @@ Homebrew install (`src/core/update.ts` recognises a `Cellar/sadbox` path).
 ## How a release publishes it
 
 `release.yml`'s `bump-main` job already points this file at the new release
-(`scripts/set-formula.sh`: version, both download URLs, both sha256). A step
+(`scripts/set-formula.sh`: both download URLs and their sha256; the version is
+read from the URL). A step
 after that clones the tap with `TAP_TOKEN` and runs
 [`scripts/publish-tap.sh`](../../scripts/publish-tap.sh), which copies the
 formula to `Formula/sadbox.rb`, commits `sadbox X.Y.Z` and pushes. A tap that
@@ -60,6 +61,11 @@ Pre-releases are never published: the job skips tags with a dash.
 - `depends_on "container"` on Apple silicon and `depends_on "vfkit"` on Intel;
   Docker is still needed for `sadbox setup` on Intel (it builds the guest
   kernel and disk). See the caveats in the formula.
-- Do not edit the `version`, `url` or `sha256` lines by hand: the release
-  workflow rewrites them. `scripts/set-formula.sh` refuses a version or a
-  checksum that does not parse, so a broken release cannot reach the tap.
+- Do not edit the `url` or `sha256` lines by hand: the release workflow
+  rewrites them (and the version comes from the URL). `scripts/set-formula.sh`
+  refuses a version or a checksum that does not parse, so a broken release
+  cannot reach the tap.
+- The formula must stay `brew audit --strict` clean. `url` and `sha256` cannot
+  live inside `on_arm`/`on_intel` blocks; the per-arch pair sits in one
+  `on_macos` block with `if Hardware::CPU.arm?`, and the dependencies go there
+  too.
