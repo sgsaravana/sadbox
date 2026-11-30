@@ -1,0 +1,51 @@
+# The whole unit suite, on a plain Linux runner. The KVM workflow builds real
+# VMs but runs only src/driver/ (and one wsl test); this covers core, api, net
+# and the app's helpers. The test preload stubs the `container` CLI, so no
+# hypervisor is needed.
+name: Unit tests
+
+on:
+  push:
+    paths:
+      - "src/**"
+      - "web/**"
+      - "test/**"
+      - "bunfig.toml"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/unit.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "web/**"
+      - "test/**"
+      - "bunfig.toml"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/unit.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: openssl (the proxy CA and TLS tests use it)
+        run: openssl version
+
+      - run: bun install --frozen-lockfile
+
+      - name: bun test
+        run: bun test
