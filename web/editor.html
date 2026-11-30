@@ -269,13 +269,19 @@
     <div class="bar"><button id="cm-push" hidden></button><span class="grow"></span><button id="cm-cancel">Cancel</button><button id="cm-go">Commit</button></div>
   </div></div>
 
-  <script src="/vendor/ace/ace.js"></script>
-  <script src="/vendor/ace/ext-modelist.js"></script>
-  <script src="/vendor/ace/ext-searchbox.js"></script>
-  <script src="/vendor/ace/theme-one_dark.js"></script>
+  <!-- Ace is ~0.5 MB and only needed once the page is on screen, so these are
+       deferred: the browser parses and paints the empty editor first. Deferred
+       scripts run before DOMContentLoaded, where the editor script below starts. -->
+  <script defer src="/vendor/ace/ace.js"></script>
+  <script defer src="/vendor/ace/ext-modelist.js"></script>
+  <script defer src="/vendor/ace/ext-searchbox.js"></script>
+  <script defer src="/vendor/ace/theme-one_dark.js"></script>
   <script src="/net-asks.js"></script>
   <script src="/vm-warn.js"></script>
   <script>
+    // Deferred, so the page paints before Ace arrives; DOMContentLoaded fires
+    // after every deferred script, so `ace` is available here.
+    addEventListener("DOMContentLoaded", () => {
     const $ = (s) => document.querySelector(s);
     const params = new URLSearchParams(location.search);
     const projectId = params.get("id");
@@ -1276,6 +1282,7 @@
     activate(null);
     renderTree();
     loadGit().catch(() => {}).then(() => refreshTree().catch(() => {}));
+    }); // DOMContentLoaded: Ace is loaded by now
   </script>
 </body>
 </html>
