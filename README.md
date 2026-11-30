@@ -702,8 +702,9 @@ it into `src/config.ts` and `package.json` before building (via
 `scripts/set-version.sh`) and commits the same bump to `main`, so there is no
 version to edit by hand. The same commit updates the README's pin examples and
 "latest release" line (`scripts/set-readme-release.sh`) and points
-`packaging/homebrew/sadbox.rb` at the new release (version, download URLs and
-sha256s, via `scripts/set-formula.sh`), then publishes it to the Homebrew tap
+`packaging/homebrew/sadbox.rb` at the new release (both download URLs and their
+sha256s, via `scripts/set-formula.sh`; the version is read from the URL), then
+publishes it to the Homebrew tap
 when the `TAP_TOKEN` secret is set ([packaging/homebrew/README.md](packaging/homebrew/README.md)).
 
 ## How it works

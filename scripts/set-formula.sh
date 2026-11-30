@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Point the Homebrew formula (packaging/homebrew/sadbox.rb) at a release: its
-# version, the two download URLs, and the checksums of the two macOS binaries.
+# Point the Homebrew formula (packaging/homebrew/sadbox.rb) at a release: both
+# download URLs and the checksums of the two macOS binaries. The version itself
+# is read from the URL, so there is no version line to rewrite.
 #
 #   ./scripts/set-formula.sh 0.3.0 <sha256 of sadbox-darwin-arm64> <sha256 of sadbox-darwin-x64>
 #
@@ -22,16 +23,18 @@ done
 cd "$(dirname "$0")/.."
 FORMULA=packaging/homebrew/sadbox.rb
 
+# Each URL is followed by its own sha256 line; the arch in the file name says
+# which checksum belongs there, so this does not depend on the block layout.
 V="$VERSION" ARM="$ARM_SHA" X64="$X64_SHA" perl -pi -e '
-  s/^(\s*version ")[^"]*(")/$1$ENV{V}$2/;
-  s{(/releases/download/)v[^/]+/}{$1v$ENV{V}/};
-  $block = "ARM" if /^\s*on_arm do/;
-  $block = "X64" if /^\s*on_intel do/;
-  s/^(\s*sha256 ")[^"]*(")/$1$ENV{$block}$2/ if $block;
-  $block = "" if /^\s*end\b/;
+  s{(/releases/download/)v[^/]+/}{$1v$ENV{V}/}g;
+  $next = "ARM" if /sadbox-darwin-arm64"/;
+  $next = "X64" if /sadbox-darwin-x64"/;
+  if ($next && /^\s*sha256 "/) {
+    s/^(\s*sha256 ")[^"]*(")/$1$ENV{$next}$2/;
+    $next = "";
+  }
 ' "$FORMULA"
 
-grep -q "^  version \"$VERSION\"" "$FORMULA" || { echo "$FORMULA: version line not found" >&2; exit 1; }
 [ "$(grep -c "/releases/download/v$VERSION/sadbox-darwin-" "$FORMULA")" = 2 ] || { echo "$FORMULA: expected two download URLs" >&2; exit 1; }
 grep -q "sha256 \"$ARM_SHA\"" "$FORMULA" || { echo "$FORMULA: arm64 sha256 not set" >&2; exit 1; }
 grep -q "sha256 \"$X64_SHA\"" "$FORMULA" || { echo "$FORMULA: x64 sha256 not set" >&2; exit 1; }

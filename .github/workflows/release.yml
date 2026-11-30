@@ -284,7 +284,7 @@ jobs:
           fi
           # The bump step leaves the formula at this release unless main was
           # already ahead of the tag (then there is nothing to publish).
-          if ! grep -q "^  version \"$new\"" packaging/homebrew/sadbox.rb; then
+          if ! grep -q "/releases/download/v$new/sadbox-darwin-arm64" packaging/homebrew/sadbox.rb; then
             echo "the formula is not at $new — leaving the tap alone"
             exit 0
           fi
