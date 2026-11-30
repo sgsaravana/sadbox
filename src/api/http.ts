@@ -1,7 +1,7 @@
 import { join, resolve, dirname } from "path";
 import { homedir } from "os";
 import { existsSync, readFileSync, readdirSync, statSync } from "fs";
-import { config } from "../config";
+import { config, VERSION } from "../config";
 import { staticRoutes, aceFiles } from "../assets";
 import { perfOn, perfSnapshot, perfTime, routeKey } from "../perf";
 import { getDriver } from "../driver";
@@ -512,7 +512,9 @@ export function startServer() {
 
         // the VM backend's own service (Apple's container-apiserver): up or not, and why
         if (p === "/api/system/status" && req.method === "GET") {
-          return json(await getDriver().serviceStatus());
+          // the dashboard shows both versions: sadbox's own (this build) and
+          // the VM backend's
+          return json({ ...(await getDriver().serviceStatus()), sadboxVersion: VERSION });
         }
 
         // dev-only counters (SADBOX_PERF=1): per endpoint and driver op timings,
