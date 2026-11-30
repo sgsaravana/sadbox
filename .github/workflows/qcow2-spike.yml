@@ -1,0 +1,76 @@
+# A-03 experiment: is a qcow2 overlay on the image's raw disk a working
+# replacement for the 2.3 GB per-project copy on ext4? It needs Cloud
+# Hypervisor to understand a qcow2 disk with a raw backing file, the guest to
+# write to it, and the writes to survive a stop/start. Not a gate on anything
+# yet: dispatch it (or push to the spike branch) to get the answer, then decide
+# whether SADBOX_KVM_OVERLAY=qcow2 becomes the default.
+name: qcow2 overlay (KVM)
+
+on:
+  workflow_dispatch:
+  push:
+    # lets the experiment run from its own branch before it lands; remove this
+    # once the answer is in
+    branches: [perf/qcow2-overlay]
+    paths:
+      - ".github/workflows/qcow2-spike.yml"
+      - "src/driver/vm.ts"
+      - "src/driver/kvm/**"
+      - "images/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qcow2-spike
+  cancel-in-progress: false
+
+jobs:
+  overlay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: KVM for this user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: qemu-img (creates the overlay)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-utils
+          qemu-img --version | head -1
+
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: guest/agent/go.mod
+          cache-dependency-path: guest/agent/go.sum
+      - run: bun install --frozen-lockfile
+
+      - name: sadbox setup (kernel, base image, disk)
+        run: SADBOX_DATA="$RUNNER_TEMP/sbx" bun run src/index.ts setup
+
+      - name: A copy, then an overlay, on real VMs
+        env:
+          SADBOX_KVM_IT: ${{ runner.temp }}/sbx
+          SADBOX_KVM_IT_TIMINGS: ${{ runner.temp }}/qcow2-timings.json
+          SADBOX_KVM_OVERLAY_IT: "1"
+        run: bun test src/driver/kvm/overlay.it.test.ts
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### qcow2 overlay on KVM"
+            qemu-img --version | head -1
+            if [ -f "$RUNNER_TEMP/qcow2-timings.json" ]; then
+              echo '```json'
+              cat "$RUNNER_TEMP/qcow2-timings.json"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
