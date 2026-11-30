@@ -2,18 +2,17 @@
 // else. VMs have no network, so there is no address to dial; the calling VM
 // asks its proxy for http://<project>.sadbox.internal:<port>/…, and the proxy —
 // having checked that a link for exactly that (from, to, port) exists — carries
-// the connection over an `exec` bridge onto the target VM's own loopback, the
+// the connection into the target VM's guest relay, onto its own loopback, the
 // same way an inbound port forward does. The host's network and the host's own
 // ports are never involved, and a link is one-way: the target gets no access back.
 import net from "node:net";
 import { db, logEvent } from "../db";
-import { getDriver } from "../driver";
 import type { ByteStream } from "../driver/types";
 import { recordRequest } from "./events";
-import { ensureGuestTools, guestConnectCmd } from "./guest";
+import { ensureGuestTools } from "./guest";
+import { openGuestTunnel } from "./bridge";
 import { VAULT_HOST } from "./vaultfetch";
 
-const driver = getDriver();
 // local copy of core/projects' refFor to avoid an import cycle
 const refFor = (name: string) => `sadbox-${name}`;
 
@@ -170,9 +169,10 @@ export function carryLink(
     socket.on("close", () => { tunnel?.kill(); if (!failed) log(gotStatus ? status : null, "allowed"); });
     socket.on("error", () => {});
     let status: number | null = null;
-    ensureGuestTools(ref).then(() => {
+    ensureGuestTools(ref).then(async () => {
       if (socket.destroyed) return;
-      tunnel = driver.stream(ref, guestConnectCmd(port));
+      tunnel = await openGuestTunnel(ref, port);
+      if (socket.destroyed) { tunnel.kill(); return; }
       tunnel.onData((chunk) => {
         if (!gotStatus && !connect) {
           gotStatus = true;

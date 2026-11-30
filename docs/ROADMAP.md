@@ -1,6 +1,6 @@
 # sadbox — Roadmap
 
-> **Status: v0.6.18 (2026-11-29).** Everything described here as shipped is on
+> **Status: v0.7.2 (2026-11-30).** Everything described here as shipped is on
 > `main`. What is still open — verification runs, the rest of the performance
 > pass and the feature backlog — is tracked with task-level detail in
 > [`TODO.md`](TODO.md).
@@ -20,7 +20,7 @@
 | Secrets / vaults | AES-256-GCM at rest; variables and secrets, per-item project access; **proxy** items exist only as placeholders in the VM and are swapped by the proxy (headers, optionally URL/body; responses redacted); **fetch** items are read on demand (`sadbox-vault`); every reveal/fetch is logged. |
 | Agents | Claude Code login owned and refreshed by sadbox (VMs hold placeholders); omp/opencode API keys captured into the vault; per-project agent history kept across rebuild/destroy, returned to a new project of the same name. |
 | Network | VMs boot with no NIC; all egress goes through the proxy over a published unix socket. Block-by-default with time-boxed approvals; allow/block rules (global or per-project); header rewrites; persistent request log (7 days by default); one-click internet cutoff; rules derived from vault bindings. |
-| Ports and links | Port forwards (sign-in or open), named host routes `<name>.<domain>`, one-way project links `<name>.sadbox.internal:<port>`. |
+| Ports and links | Port forwards (sign-in or open), named host routes `<name>.<domain>`, one-way project links `<name>.sadbox.internal:<port>` — all carried by one guest relay per VM, not a process per connection. |
 | UI / auth / ops | Home overview, live vitals and resource graphs (3m–12h), network panel (Activity/Rules/Header rules), vaults, agents, settings; password sign-in; `sadbox setup`/`doctor`/`service`; `sadbox update` with checksum verification. |
 | Distribution | Release workflow (macOS/Linux arm64+x64, Windows launcher), `install.sh`, Homebrew formula, Caddy LAN guide, self-update. |
 
@@ -49,6 +49,12 @@
   beta.
 - **v0.6.x:** Vite route hosts, forward sign-in passes, plain-folder commit
   timeouts, IPv6-loopback apps, proxy env on start, and stability fixes.
+- **v0.7.0–v0.7.2:** the fast guest agent on Apple silicon (A-01: every exec,
+  stream, PTY and stats call goes through the agent over a published socket
+  instead of the `container` CLI; the CLI stays as the fallback), the MIT
+  licence and third-party notices, release checksum and sidebar fixes.
+- **next release:** the guest relay (A-02) — one process per VM carrying
+  forwards, named routes and links, instead of one per connection.
 
 All of the older phase plans (L0–L7, the vault/credential phases, the Intel
 work) are complete and were removed from this file. Their designs and the
@@ -67,6 +73,9 @@ measured results remain in [`research/`](research/README.md),
 - `vz` driver CI on GitHub's Intel macOS runners; arm64 Linux on real KVM.
 - One driver contract suite for `container`, `kvm` and `vz`.
 - Agent-history round trip in `test/e2e-linux.ts`.
+- The guest relay (A-02) on a real VM: a 100-asset page and an HMR socket
+  through a forward spawn no guest processes after warm-up, and
+  `SADBOX_PERSISTENT_RELAY=0` still works.
 
 ### Performance
 
@@ -79,9 +88,13 @@ bounded database growth). Phase 2 shipped in v0.6.17–v0.6.18: the source archi
 streams into the guest, push compares size/mtime before hashing,
 `.sadboxignore` and plain-folder excludes apply, the editor polls less and
 fetches only what it shows, provisioning batches its guest round trips, idle
-loops are on demand, and the detail/activity/terminal UI does less work. Phase 3
-(fast agent on Apple silicon, persistent guest relay, disk overlays/snapshots,
-push telemetry) remains.
+loops are on demand, and the detail/activity/terminal UI does less work. Of
+Phase 3, A-01 shipped in v0.7.0 (the guest agent carries every macOS guest
+operation) and A-02 is built (one guest relay per VM for forwards, routes and
+links; `SADBOX_PERSISTENT_RELAY=0` restores the per-connection `exec` bridge for
+old images). A-03 (disk overlays/snapshots, image build caching), A-04
+(push-based telemetry — the remaining timer polls) and the conditional A-05
+(proxy data plane on a worker) remain.
 
 ### Feature backlog
 

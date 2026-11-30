@@ -3,6 +3,8 @@
 // Implementations: container.ts (Apple container CLI, macOS) and kvm/
 // (Cloud Hypervisor on KVM, Linux).
 
+import type net from "node:net";
+
 export interface DriverCapabilities {
   snapshot: boolean;
   sharedMount: boolean;
@@ -141,4 +143,11 @@ export interface ProjectDriver {
   execCaptureBytes(ref: string, shellCmd: string, opts?: { timeoutMs?: number }): Promise<{ exitCode: number; stdout: Uint8Array }>;
   /** Interactive PTY attached to a command in the guest (the terminal bridge). */
   terminal(ref: string, cmd: string[], size: { cols: number; rows: number }): TerminalHandle;
+  /** A raw byte connection to a unix socket in the guest (the guest relay's
+   *  carriers, A-02). It comes back paused so nothing is lost before a data
+   *  listener is attached: write the request, then attach and resume(). Null
+   *  when this backend has no way to reach one — the container driver without
+   *  its guest agent (an image from before A-01, or SADBOX_FAST_EXEC=0) —
+   *  and the caller falls back to `stream`. */
+  connect?(ref: string, guestPath: string): Promise<net.Socket | null>;
 }

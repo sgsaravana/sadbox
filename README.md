@@ -1042,7 +1042,8 @@ proxy and invalidated by any rule, binding or access change, so a block or an
 approval still applies to the very next request. Static files are gzipped and
 served with an `ETag` (a repeat load is a `304`). Toolchain versions in a VM
 are refreshed every five minutes and probe only the four tools that can change
-in place; logins are captured on the same cadence.
+in place; logins are captured on the same cadence. Forwards, routes and links
+go through one relay process per VM rather than a fresh process per connection.
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -1053,6 +1054,8 @@ in place; logins are captured on the same cadence.
 | `SADBOX_PROXY_CACHE` | `1` | Set `0` to turn the proxy's rule/credential/DNS caches off |
 | `SADBOX_PERF` | unset | Set `1` for `/api/perf`: per-endpoint and per-driver timings, cache hits/misses |
 | `SADBOX_FAST_EXEC` | `1` | Run guest commands through the agent in macOS `container` VMs; the CLI is the fallback for images without it. Set `0` to force the CLI |
+| `SADBOX_PERSISTENT_RELAY` | `1` | Carry forwards, routes and links through one relay process per VM (over the guest agent) instead of one process per connection. Set `0` to force the old `exec` bridge |
+| `SADBOX_PERSISTENT_RELAY_MAX` | `256` | Most connections the guest relay carries at once per VM (8–4096) |
 
 ### Network proxy and isolation
 
@@ -1148,16 +1151,18 @@ On a project's detail view these are three tabs of one **Access** card:
 - **Port forwards** (inbound): on the detail view, map a port on the supervisor
   host to a port inside the VM (e.g. host `8080` → VM `8000`) and open the app
   the agent is running at `<supervisor-host>:8080`. Since a VM has no network
-  address, each connection is carried into the VM by the supervisor (over
-  `container exec` on a Mac, the guest agent on Linux) and connected to the
-  VM's own loopback — so it reaches whatever listens on that
+  address, each connection is carried into the VM by the supervisor and
+  connected to the VM's own loopback — so it reaches whatever listens on that
   port, bound to `127.0.0.1` or `0.0.0.0` alike, for HTTP, WebSockets or any
-  other TCP. Forwards persist across supervisor restarts and rebuilds and are
-  removed with the project. They listen on all interfaces of the host, so a
-  forward is reachable on the **same domain as the web UI** with just the port
-  changed (`http://sadbox.internal.example.com:8080`), even when the UI itself
-  is on localhost behind a reverse proxy. Set `SADBOX_FORWARD_HOST=localhost`
-  to keep forwards on this machine only. A forward is one of two kinds:
+  other TCP. The connection goes through one long-lived guest relay (over the
+  guest agent, so no process is started per request; a VM from an image without
+  the agent falls back to `container exec`). Forwards persist across supervisor
+  restarts and rebuilds and are removed with the project. They listen on all
+  interfaces of the host, so a forward is reachable on the **same domain as the
+  web UI** with just the port changed (`http://sadbox.internal.example.com:8080`),
+  even when the UI itself is on localhost behind a reverse proxy. Set
+  `SADBOX_FORWARD_HOST=localhost` to keep forwards on this machine only. A
+  forward is one of two kinds:
   - **🔒 sign-in** (the default): HTTP, for a browser signed in to sadbox
     only. Open it from its link on the detail view: the UI hands your browser
     a one-time ticket, which the forward trades for a cookie good for that

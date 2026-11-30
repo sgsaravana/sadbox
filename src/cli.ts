@@ -158,6 +158,7 @@ async function doctor() {
     console.log(`${(await has("openssl")) ? "✓" : "✗"} openssl (egress proxy TLS interception)`);
     console.log(`proxy port:   ${config.proxyPort}`);
     console.log(namedRoutesLine());
+    console.log(guestRelayLine(driver.name));
     return;
   }
   if (driver.name === "vz") {
@@ -170,6 +171,7 @@ async function doctor() {
     console.log(`${(await has("openssl")) ? "✓" : "✗"} openssl (egress proxy TLS interception)`);
     console.log(`proxy port:   ${config.proxyPort}`);
     console.log(namedRoutesLine());
+    console.log(guestRelayLine(driver.name));
     return;
   }
   const bin = await has(BIN);
@@ -189,12 +191,21 @@ async function doctor() {
   console.log(`${ssl ? "✓" : "✗"} openssl (egress proxy TLS interception)`);
   console.log(`proxy port:   ${config.proxyPort}`);
   console.log(namedRoutesLine());
+  console.log(guestRelayLine(driver.name));
 }
 
 function namedRoutesLine(): string {
   return config.routeDomain
     ? `named routes: <name>.${config.routeDomain} → ${config.routesHost}:${config.routesPort}`
     : "named routes: off (set SADBOX_ROUTE_DOMAIN to enable)";
+}
+
+/** A-02: the guest relay carries forwards/routes/links when the driver can
+ *  reach a guest socket, which needs the agent. */
+function guestRelayLine(driverName: string): string {
+  if (!config.persistentRelay) return "guest relay: off (SADBOX_PERSISTENT_RELAY=0)";
+  if (driverName === "container" && !config.fastExec) return "guest relay: off (needs fast exec)";
+  return `guest relay: ${config.guestBridgeSocket} (forwards, routes and links)`;
 }
 
 /** Read a line from the terminal without echoing it (falls back to a plain

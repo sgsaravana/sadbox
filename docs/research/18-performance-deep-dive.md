@@ -518,6 +518,16 @@ start → ~1 ms.
 Also: named routes are bound to `SADBOX_ROUTE_DOMAIN`; when a route is created,
 the VM is told about it (`syncProjectRouteHosts`). That path is fine.
 
+**Implemented (A-02):** `src/net/bridge.ts` + `bridge.js` in `src/net/guest.ts`.
+One root-owned relay per VM; the host reaches it through the agent's `connect`
+and sends the port on the first line. `forwards.ts` (and so `routes.ts`) and
+`links.ts` call `openGuestTunnel`, which uses the relay when the agent is there
+and the old `exec` bridge otherwise. Host backpressure across the tunnel is
+still not modelled (`ByteStream.write` has no return value) — the guest relay
+does honour it on its own side — and links still send `Connection: close`
+because a carrier carries one connection. No idle pool was added: a dial is the
+agent's, not a process, and an idle pool would only hide it.
+
 ### 4.6 Files, editor, sync, history
 
 **Editor operations are exec-per-request** (`core/files.ts`): list dir, read,

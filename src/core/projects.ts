@@ -11,6 +11,7 @@ import { recordResourceSample, resourceSamples, RESOURCE_RANGE_MS } from "./reso
 import { getSettings, validCpus, validMemoryMB } from "./settings";
 import { installGuestProxy, writeGuestNetEnv, openProjectSocket, closeProjectSocket, redialProjectSocket } from "../net/proxy";
 import { forgetGuestTools, startGuestRelay } from "../net/guest";
+import { forgetGuestBridge, warmGuestBridge } from "../net/bridge";
 import { purgeProjectNet } from "../net/rules";
 import { clearProjectApprovals } from "../net/approvals";
 import { clearProjectFeed } from "../net/events";
@@ -416,6 +417,7 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
   // way out is this project's own socket to the egress proxy.
   const isolated = config.network === "none";
   forgetGuestTools(ref); // a new VM under this name has a fresh filesystem
+  forgetGuestBridge(ref); // …and no relay process from the old one
   const memoryMB = p.memory_mb ?? s.defaultMemoryMB; // the project's own, once it has one
   const cpus = p.cpus ?? s.defaultCpus;              // …and its own vCPUs
   db.query("UPDATE projects SET memory_mb = ?, cpus = ? WHERE id = ?").run(memoryMB, cpus, p.id);
@@ -577,6 +579,7 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
     throw new Error(`tmux start failed: ${tmux.stderr}`);
   }
   logEvent(p.id, "terminal.ready", `tmux session ${config.tmuxSession} started`);
+  void warmGuestBridge(ref); // A-02: ready for the first forward, route or link
 }
 
 export async function createProject(opts: {
@@ -1251,6 +1254,7 @@ export async function startProject(id: string): Promise<ProjectRow> {
       await startGuestRelay(ref);
       redialProjectSocket(id); // carriers dialed before the shutdown are dead
     }
+    void warmGuestBridge(ref); // A-02: the guest relay behind forwards/routes/links
     // Rewrite the proxy env for every start: a project created before a
     // supervisor upgrade (one that added PI_PROXY, say) picks the current
     // variables up without a rebuild. An isolated VM cannot work without it,

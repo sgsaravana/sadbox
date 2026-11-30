@@ -10,7 +10,12 @@
 //                than a short wait.
 //   connect.js — bridges its stdin/stdout to a port on the guest's loopback, so
 //                the host can reach an app in the VM over `exec` (port forwards).
-// Both run on the Bun that the base image already ships. They are installed
+//   bridge.js  — the guest relay (A-02): one long-lived process per VM that the
+//                host reaches over the agent's `connect`; the host sends the
+//                port on the first line, the guest dials it and splices bytes.
+//                Replaces a `connect.js` process per forward/route/link
+//                connection; `connect.js` stays for VMs without the agent.
+// All three run on the Bun that the base image already ships. They are installed
 // root-owned, outside the agent's home.
 import { config } from "../config";
 import { getDriver } from "../driver";
@@ -85,6 +90,86 @@ function connect() {
 connect();
 `;
 
+// The guest relay (A-02). One process per VM, root-owned, started by the host
+// (bridgeStartScript). The host reaches it through the agent's `connect` and
+// sends the target port as the first line; everything after that is the app's
+// bytes, spliced both ways. A connection the host never uses is dropped, so a
+// half-open carrier cannot pile up.
+export const guestBridgeProgram = `const net = require("node:net"), fs = require("node:fs"), path = require("node:path");
+const sock = process.argv[2], max = Number(process.argv[3]) || 256;
+const hosts = ["127.0.0.1", "::1"];
+let open = 0;
+
+// The app may be on either loopback family (as connect.js allows), so try IPv4
+// and then IPv6. allowHalfOpen: a host that sends its request and then a FIN
+// (some HTTP clients do) must still get the app's answer back.
+function dial(port, ok) {
+  let next = 0;
+  const attempt = () => {
+    const u = net.connect({ port, host: hosts[next], allowHalfOpen: true });
+    u.once("connect", () => { u.removeAllListeners("error"); ok(u); });
+    u.once("error", () => { if (++next < hosts.length) attempt(); else ok(null); });
+  };
+  attempt();
+}
+
+function serve(c) {
+  if (open >= max) { c.destroy(); return; }   // one burst must not starve the rest
+  open++;
+  let up = null, done = false, timer = null, ended = false, head = "", mode = "head";
+  const pending = [];
+  const finish = () => {
+    if (done) return;
+    done = true; open--;
+    if (timer) clearTimeout(timer);
+    try { c.end(); } catch (e) {}
+    if (up) try { up.end(); } catch (e) {}
+  };
+  // Bytes that arrive before the app is connected are held, not dropped. (No
+  // pause()+resume() for this: under Bun a socket paused here never reports
+  // the host's EOF after resuming.)
+  c.on("data", (d) => {
+    if (mode === "head") {
+      head += d.toString("latin1");
+      const nl = head.indexOf("\\n");
+      if (nl < 0) { if (head.length > 32) finish(); return; }
+      mode = "pending";
+      const digits = head.slice(0, nl).trim();
+      const port = Number(digits);
+      if (!/^[0-9]{1,5}$/.test(digits) || port < 1 || port > 65535) return finish();
+      const rest = Buffer.from(head.slice(nl + 1), "latin1");
+      if (rest.length) pending.push(rest);
+      dial(port, (u) => {
+        if (timer) { clearTimeout(timer); timer = null; }
+        if (!u) return finish();                // nothing on that port in the VM
+        up = u; mode = "spliced";
+        u.on("error", finish); u.on("close", finish);
+        u.on("drain", () => c.resume());
+        c.on("drain", () => u.resume());
+        u.on("data", (b) => { if (!c.write(b)) u.pause(); });
+        u.on("end", () => { try { c.end(); } catch (e) {} });
+        for (const b of pending) if (b.length) u.write(b);
+        pending.length = 0;
+        if (ended) u.end();
+      });
+      return;
+    }
+    if (mode === "pending") { pending.push(Buffer.from(d)); return; }
+    if (!up.write(d)) c.pause();
+  });
+  c.on("end", () => { ended = true; if (up) up.end(); });
+  c.on("error", finish);
+  c.on("close", finish);
+  timer = setTimeout(finish, 20000);           // a carrier the host never sent a port on
+}
+
+fs.mkdirSync(path.dirname(sock), { recursive: true });
+try { fs.unlinkSync(sock); } catch (e) {}
+const server = net.createServer({ allowHalfOpen: true }, serve);
+server.on("error", (e) => { console.error("sadbox relay: " + e.message); process.exit(1); });
+server.listen(sock, () => { try { fs.chmodSync(sock, 0o600); } catch (e) {} });
+`;
+
 // `sadbox-vault`: the vault from inside the VM (docs/research/12, V5). It asks
 // the proxy for http://vault.sadbox.internal, which the proxy answers itself.
 // Errors go to stderr with a non-zero exit, so `$(sadbox-vault get X)` never
@@ -139,6 +224,7 @@ curl -sf --max-time 15 --proxy "$proxy" "http://vault.sadbox.internal/git/creden
 
 const relayPath = `${config.guestToolsDir}/relay.js`;
 const connectPath = `${config.guestToolsDir}/connect.js`;
+const bridgePath = `${config.guestToolsDir}/bridge.js`;
 
 const installed = new Set<string>(); // refs written to since this supervisor started
 
@@ -150,9 +236,10 @@ export function guestToolsScript(): string {
     `mkdir -p ${config.guestToolsDir} && ` +
     `cat > ${relayPath} <<'SADBOX_EOF'\n${RELAY_JS}SADBOX_EOF\n` +
     `cat > ${connectPath} <<'SADBOX_EOF'\n${CONNECT_JS}SADBOX_EOF\n` +
+    `cat > ${bridgePath} <<'SADBOX_EOF'\n${guestBridgeProgram}SADBOX_EOF\n` +
     `cat > /usr/local/bin/sadbox-vault <<'SADBOX_EOF'\n${VAULT_SH}SADBOX_EOF\n` +
     `cat > /usr/local/bin/git-credential-sadbox <<'SADBOX_EOF'\n${GIT_CREDENTIAL_SH}SADBOX_EOF\n` +
-    `chmod 755 ${config.guestToolsDir} /usr/local/bin/sadbox-vault /usr/local/bin/git-credential-sadbox && chmod 644 ${relayPath} ${connectPath} && ` +
+    `chmod 755 ${config.guestToolsDir} /usr/local/bin/sadbox-vault /usr/local/bin/git-credential-sadbox && chmod 644 ${relayPath} ${connectPath} ${bridgePath} && ` +
     `git config --system credential.helper sadbox`
   );
 }
@@ -195,3 +282,36 @@ export async function startGuestRelay(ref: string): Promise<void> {
 
 /** Shell command that bridges stdin/stdout to a port on the guest's loopback. */
 export const guestConnectCmd = (port: number) => `exec ${config.guestBun} ${connectPath} ${Math.trunc(port)}`;
+
+// ---- the guest relay (A-02) ----
+/** Where the relay listens in the VM (a unix socket only the agent can reach). */
+export const guestBridgePath = () => config.guestBridgeSocket;
+
+/** Start the guest relay if it is not running (bash; the caller picks the
+ *  shell). The pidfile makes a second start a no-op instead of stealing the
+ *  socket from the first — a relay the host is already dialling. */
+export function bridgeStartScript(): string {
+  const sock = config.guestBridgeSocket, pid = `${sock}.pid`;
+  return (
+    `mkdir -p $(dirname ${sock}) && ` +
+    `p=$(cat ${pid} 2>/dev/null); ` +
+    `if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then ` +
+    // running and listening: nothing to do (do not steal its socket)
+    `  if [ -S ${sock} ]; then exit 0; fi; ` +
+    // alive but not listening: a half-started relay, replace it
+    `  kill "$p" 2>/dev/null; sleep 0.2; ` +
+    `fi; ` +
+    `rm -f ${sock} ${pid}; ` +
+    // the child records its own pid, so the pidfile is the Bun process the
+    // host will be talking to (setsid's pid is not necessarily that one)
+    `setsid sh -c 'echo $$ > ${pid}; exec ${config.guestBun} ${bridgePath} ${sock} ${config.guestBridgeMax}' </dev/null >/dev/null 2>&1 & ` +
+    `for i in $(seq 50); do [ -S ${sock} ] && exit 0; sleep 0.1; done; ` +
+    `echo "the guest relay did not start listening" >&2; exit 1`
+  );
+}
+
+export async function startGuestBridge(ref: string): Promise<void> {
+  await ensureGuestTools(ref);
+  const r = await driver.exec(ref, ["bash", "-c", bridgeStartScript()], { user: "root" });
+  if (r.exitCode !== 0) throw new Error(`could not start the guest relay in the VM: ${r.stderr.trim() || `exit ${r.exitCode}`}`);
+}

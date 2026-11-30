@@ -444,6 +444,9 @@ stopping a VM no longer freezes the API for ~100 ms.
 
 ### A-01 — Fast guest agent on Apple silicon
 
+**Status: shipped in v0.7.0** (the CLI path remains the per-call fallback; the
+rollback is `SADBOX_FAST_EXEC=0`).
+
 **Goal**: remove the ~90 ms CLI tax on the most common platform.
 
 1. Design: keep `container` for create/start/stop/destroy/images; run
@@ -465,6 +468,13 @@ stopping a VM no longer freezes the API for ~100 ms.
 create is no slower; a kill switch reverts to the CLI.
 
 ### A-02 — Persistent guest relay for forwards/routes/links
+
+**Status: built** (next release; `SADBOX_PERSISTENT_RELAY=0` keeps the old
+bridge, and a VM whose image has no agent uses it automatically). The
+implementation is `src/net/bridge.ts` (host side) and `bridge.js` in
+`src/net/guest.ts` (guest side), reached through the agent's `connect` op.
+No idle carrier pool: one carrier is one connection, so a pool would only hide
+a sub-millisecond dial.
 
 **Goal**: no process per connection.
 
@@ -585,8 +595,9 @@ small and independently reversible. Re-measure before starting Phase 2.
 - DB changes: index creation and retention are additive; gate with
   `user_version`; no destructive migration without a backup/`VACUUM` note.
 - Document the new flags in `sadbox help` and the README env list.
-- Keep the old CLI exec path until A-01 has run for a release; keep the old
-  bridge path until A-02 has run for a release.
+- Keep the old CLI exec path until A-01 has run for a release (done: v0.7.0
+  shipped it and the CLI is still the fallback), and the old exec bridge until
+  A-02 has run for a release (`SADBOX_PERSISTENT_RELAY=0`).
 
 Suggested flag defaults:
 
@@ -598,7 +609,8 @@ Suggested flag defaults:
 | `SADBOX_EVENTS_DAYS` | `30` | `events` retention |
 | `SADBOX_PROXY_CACHE` | `1` | rule/credential/DNS caches (kill switch) |
 | `SADBOX_FAST_EXEC` | `1` | agent exec on macOS (`0` forces the CLI) |
-| `SADBOX_PERSISTENT_RELAY` | `0` → `1` | forwards/routes/links relay |
+| `SADBOX_PERSISTENT_RELAY` | `1` | forwards/routes/links relay (`0` forces the old exec bridge) |
+| `SADBOX_PERSISTENT_RELAY_MAX` | `256` | concurrent carriers per VM |
 
 Rough effort for one person: Phase 1 **2–4 days**, Phase 2 **1–2 weeks**,
 Phase 3 **2–4 weeks** (A-01 and A-02 are the bulk). Phase 1 alone should deliver
