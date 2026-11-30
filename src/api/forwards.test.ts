@@ -70,6 +70,15 @@ describe("/forwards/:id/open", () => {
     expect((await fetch(`http://127.0.0.1:${f.host_port}/page`)).status).toBe(401);
   });
 
+  test("behind a TLS proxy the forward opens over https, on the UI's host", async () => {
+    const f = await add("open");
+    const r = await fetch(`${base}/forwards/${f.id}/open`, {
+      headers: { cookie, "x-forwarded-proto": "https", "x-forwarded-host": "sadbox.internal.example.com" },
+      redirect: "manual",
+    });
+    expect(r.headers.get("location")).toBe(`https://sadbox.internal.example.com:${f.host_port}/`);
+  });
+
   test("an open forward is just its address", async () => {
     const f = await add("open");
     const r = await fetch(`${base}/forwards/${f.id}/open`, { headers: { cookie }, redirect: "manual" });
