@@ -1,6 +1,6 @@
 # sadbox — Roadmap
 
-> **Status: v0.7.2 (2026-11-30).** Everything described here as shipped is on
+> **Status: v0.7.3 (2026-11-30).** Everything described here as shipped is on
 > `main`. What is still open — verification runs, the rest of the performance
 > pass and the feature backlog — is tracked with task-level detail in
 > [`TODO.md`](TODO.md).
@@ -91,13 +91,18 @@ fetches only what it shows, provisioning batches its guest round trips, idle
 loops are on demand, and the detail/activity/terminal UI does less work. The
 Phase 1 leftovers followed: Ace is deferred on the editor page (the page paints
 before the editor arrives), and the schema is applied once per database inside
-one transaction, gated by `PRAGMA user_version`. Of
+one transaction, gated by `PRAGMA user_version`. A-04 replaced the detail
+view's 1.5 s and 4 s polls with one SSE stream per open project (state changes
+pushed as they happen, a 30 s fallback only when the stream is down), and the
+cheap half of A-03 landed: image labels and disk metadata are cached, the image
+recipes use BuildKit cache mounts, and `/api/perf` measures the disk clone. Of
 Phase 3, A-01 shipped in v0.7.0 (the guest agent carries every macOS guest
-operation) and A-02 is built (one guest relay per VM for forwards, routes and
-links; `SADBOX_PERSISTENT_RELAY=0` restores the per-connection `exec` bridge for
-old images). A-03 (disk overlays/snapshots, image build caching), A-04
-(push-based telemetry — the remaining timer polls) and the conditional A-05
-(proxy data plane on a worker) remain.
+operation) and A-02 shipped in v0.7.3 (one guest relay per VM for forwards,
+routes and links; `SADBOX_PERSISTENT_RELAY=0` restores the per-connection `exec`
+bridge for old images). The rest of A-03 (a qcow2 overlay on ext4, CH snapshots) remains —
+it needs a real KVM host to prove — and the conditional A-05 (proxy data plane
+on a worker) stays closed until `/api/perf`'s `self.cpuPercentOfOneCore` shows
+the loop is hot.
 
 ### Feature backlog
 

@@ -286,6 +286,11 @@ Fix: a per-ref sampling floor (~3–5 s), a cached `inspect` (2–5 s TTL), fold
 CPU from `/proc/stat` in the guest instead of `container stats` (one 90 ms exec
 instead of a 1–2 s CLI call, and more accurate).
 
+**Now (Q-03, A-04):** the stats floor, the cached inspect and the `df` reuse
+shipped in v0.6.16, and the detail page no longer polls `/resources` at all —
+one SSE stream per project pushes a sample every `SADBOX_STATS_MIN_MS` while the
+page is open, shared by every tab, and the page makes no request of its own.
+
 #### 4.2.3 `/details` every 4 s: a whole-workdir scan
 
 `GUEST_PROBE` (`projects.ts:628-641`) includes:

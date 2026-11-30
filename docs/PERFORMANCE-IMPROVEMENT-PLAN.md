@@ -503,6 +503,11 @@ zero guest processes after warm-up; throughput ≥ the old path; auth unchanged.
 
 ### A-03 — Disk and image costs
 
+**Status: partly shipped.** The caches (4), the BuildKit cache mounts (3) and a
+`/api/perf` measurement of the clone are in; the qcow2 overlay and snapshots (1,
+2) are not, because they need a real KVM host to prove and the vz driver boots
+raw disks only.
+
 1. Detect reflink support; if unavailable, use a qcow2 overlay (Cloud
    Hypervisor) or a shared read-only base + overlay instead of a full copy.
 2. On Linux, evaluate CH snapshot/restore for near-instant stop/start.
@@ -516,6 +521,11 @@ base-image rebuild reuses cached download layers.
 
 ### A-04 — Push-based telemetry
 
+**Status: shipped.** `/api/projects/:id/live` pushes a resources sample on
+connect and every `SADBOX_STATS_MIN_MS` while a page listens, and state changes
+the moment the core publishes them. The detail view makes no periodic requests
+while connected; a dropped stream falls back to a 30 s poll.
+
 1. Add an SSE (or WS) channel per project that pushes state + resources when
    they change (the network panel already proves the pattern).
 2. Keep a low-frequency fallback poll (30 s) for clients that lose the stream.
@@ -526,6 +536,12 @@ base-image rebuild reuses cached download layers.
 requests; state changes appear within ~200 ms.
 
 ### A-05 — Proxy data plane on a worker (conditional)
+
+**Status: not started, and conditional.** Nothing measured so far shows the
+loop hot. `/api/perf` now reports `self.cpuPercentOfOneCore` over the last
+sample window (and `self.rssBytes`); with `SADBOX_PERF=1`, read it while the VMs
+are at their busiest. Over ~60 % of a core is the trigger; do the work only
+then.
 
 Only if Phase 0/2 measurements show the single loop >60 % of a core at the
 expected peak.
