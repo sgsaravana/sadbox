@@ -42,6 +42,14 @@ jobs:
         with:
           bun-version: latest
 
+      # the agent and the driver stand-in tests build guest/agent, whose go.mod
+      # asks for a newer Go than the runner image ships; without this they fail
+      # instead of skipping
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: guest/agent/go.mod
+          cache-dependency-path: guest/agent/go.sum
+
       - name: openssl (the proxy CA and TLS tests use it)
         run: openssl version
 
