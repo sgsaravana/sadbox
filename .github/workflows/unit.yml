@@ -63,4 +63,7 @@ jobs:
       - run: bun install --frozen-lockfile
 
       - name: bun test
-        run: bun test
+        # a loaded runner is several times slower than a developer's Mac; the
+        # default 5 s per test turned ordinary integration-ish tests into
+        # timeouts there (bunfig has no timeout setting, so it is a flag)
+        run: bun test --timeout 15000

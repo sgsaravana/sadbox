@@ -5,6 +5,7 @@
 // plugin, `docker build` quietly falls back to the legacy builder and rejects
 // those as `unknown flag: --progress`, so a machine without buildx gets told
 // how to install it instead.
+import { existsSync } from "node:fs";
 import type { ExecResult } from "./types";
 
 export const dockerBin = () => process.env.SADBOX_DOCKER_BIN || "docker";
@@ -17,6 +18,17 @@ export interface DockerStatus {
 
 /** Whether docker's BuildKit (the buildx plugin) is there to build with. */
 export async function dockerStatus(): Promise<DockerStatus> {
+  // Ask the filesystem first: on Linux, spawning a path that does not exist
+  // gives a process that exits 127 rather than throwing, so the catch below
+  // would report "no BuildKit" for a docker that is not installed at all.
+  const bin = dockerBin();
+  if (!(bin.includes("/") ? existsSync(bin) : Bun.which(bin))) {
+    return {
+      ok: false,
+      error: `docker was not found (${bin})`,
+      fix: "install Docker — https://docs.docker.com/engine/install/",
+    };
+  }
   let r: ExecResult;
   try {
     const proc = Bun.spawn([dockerBin(), "buildx", "version"], { stdout: "pipe", stderr: "pipe" });
