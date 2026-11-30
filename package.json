@@ -3,6 +3,7 @@
   "version": "0.7.1",
   "private": true,
   "description": "Supervisor for microVM AI-agent sandboxes",
+  "license": "MIT",
   "bin": {
     "sadbox": "./src/index.ts"
   },
