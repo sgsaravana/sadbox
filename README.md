@@ -6,7 +6,8 @@ on Linux hosts with KVM, and on Windows 11 x64 through WSL 2 (see
 isolated Linux microVMs — each one a **project** — with a copy of a source
 folder and Claude Code + toolchain baked in; watch and steer the agent through
 a browser terminal attached to tmux inside the VM; give it vault variables and
-secrets it can use but never read; keep agents' logins and history across VMs;
+secrets it can use but never read (proxy items — see [Vaults](#vaults)); keep
+agents' logins and history across VMs;
 copy the agent's work back into your folder on demand, as uncommitted changes
 for you to review, without the agent ever touching your original folder.
 
@@ -15,6 +16,11 @@ Apple's Virtualization.framework through the open-source
 [`container`](https://github.com/apple/container) CLI on an Apple silicon Mac,
 through [`vfkit`](https://github.com/crc-org/vfkit) on an Intel Mac, and
 [Cloud Hypervisor](https://www.cloudhypervisor.org) on KVM on Linux.
+
+> **Use at your own risk.** sadbox is MIT-licensed and is only a tool that runs
+> VMs. You are solely responsible for the AI agents you run in it and for using
+> it securely. Read the [disclaimer and liability](#disclaimer-and-liability)
+> before you rely on it.
 
 ## Index
 
@@ -60,6 +66,7 @@ through [`vfkit`](https://github.com/crc-org/vfkit) on an Intel Mac, and
   - [The container image](#the-container-image)
   - [Serving to the LAN behind Caddy (Mac mini home server)](#serving-to-the-lan-behind-caddy-mac-mini-home-server)
 - [Known limitations (v0)](#known-limitations-v0)
+- [Disclaimer and liability](#disclaimer-and-liability)
 
 ## Status
 
@@ -91,9 +98,9 @@ KVM, and on **Windows 11 x64 through WSL 2** (beta; see
 <!-- LATEST_RELEASE:END -->
 
 Every release ships prebuilt binaries for macOS/Linux (arm64/x64), the Windows
-launcher (`sadbox-windows-x64.exe`) and `SHA256SUMS`, built by
-[`release.yml`](.github/workflows/release.yml). Cut one
-either way:
+launcher (`sadbox-windows-x64.exe`), the licence and third-party notices
+(`LICENSE`, `THIRD_PARTY_NOTICES.md`) and `SHA256SUMS`, built by
+[`release.yml`](.github/workflows/release.yml). Cut one either way:
 
 - **push a tag** — `git tag vX.Y.Z && git push origin vX.Y.Z`; or
 - **publish a release in the GitHub UI** — the tag can be created there, and the
@@ -658,6 +665,7 @@ sadbox setup     check deps, start the VM backend, build the base image
 sadbox doctor    report environment health
 sadbox service   install | uninstall | status — run at boot (Linux/WSL 2: a systemd user unit)
 sadbox passwd    set the sign-in password
+sadbox license   print the MIT licence and the liability disclaimer
 sadbox version
 ```
 
@@ -670,9 +678,9 @@ bun run compile          # dist/sadbox for this platform
 bun run compile:all      # darwin+linux × arm64+x64, plus the Windows launcher
 ```
 Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`, which
-cross-compiles all five artifacts and attaches them (plus `SHA256SUMS`) to a
-GitHub Release. The tag is the version: the workflow stamps it into
-`src/config.ts` and `package.json` before building (via
+cross-compiles all five artifacts and attaches them (plus `LICENSE`,
+`THIRD_PARTY_NOTICES.md` and `SHA256SUMS`) to a GitHub Release. The tag is the version: the workflow stamps
+it into `src/config.ts` and `package.json` before building (via
 `scripts/set-version.sh`) and commits the same bump to `main`, so there is no
 version to edit by hand. The same commit updates the README's pin examples and
 "latest release" line (`scripts/set-readme-release.sh`) and points
@@ -1084,11 +1092,12 @@ in place; logins are captured on the same cadence.
   **Isolated, not advisory:** a VM has **no network interface at all** — only
   its own loopback. It cannot reach the internet, this machine, your LAN or
   another VM, whatever runs in it and as whichever user (root included); there
-  is nothing to route around. Its single way out is a private socket to the
-  proxy: a small relay on the VM's loopback (what `HTTP(S)_PROXY` points at)
-  hands each connection to one the supervisor has dialed in, so the proxy
-  always knows exactly which project is asking. The proxy then decides
-  everything:
+  is nothing to route around. This is the design, not a guarantee — see
+  [Known limitations](#known-limitations-v0) for where it does not hold. Its
+  single way out is a private socket to the proxy: a small relay on the VM's
+  loopback (what `HTTP(S)_PROXY` points at) hands each connection to one the
+  supervisor has dialed in, so the proxy always knows exactly which project is
+  asking. The proxy then decides everything:
   - **the internet** — by your rules and approvals, as above;
   - **this machine** (loopback or any of its addresses) — only with an allow
     rule that names exactly that host; `*` and `*.suffix` do not count, and
@@ -1637,3 +1646,55 @@ Notes:
 - Agent history is matched by exact project name: renaming means starting
   fresh (the old name's history stays until deleted). Two agents writing the
   same history at once is not possible, since a name is one live project.
+
+## Disclaimer and liability
+
+sadbox is a tool that runs virtual machines. It does not write, review, supervise
+or take responsibility for the AI agents, models, prompts, code, commands or
+content that you — or those agents — put into a VM.
+
+**No warranty.** sadbox is provided "as is" and "as available", without warranty
+of any kind, express or implied, including merchantability, fitness for a
+particular purpose, title and non-infringement. Nothing guarantees that it is
+error-free, secure, uninterrupted or fit for any particular use.
+
+**You are responsible for what runs in it.** You are solely responsible for:
+
+- the AI agents, models and providers you connect, and their outputs, actions,
+  tool calls, cost and mistakes;
+- everything run inside a VM — commands, code, packages, scripts, builds — and
+  any effect it has inside or outside the VM;
+- how you configure and operate sadbox: the sign-in password, `SADBOX_AUTH`,
+  `SADBOX_HOST`, any reverse proxy, port forwards, named routes, network rules,
+  approvals, vault items and their bindings, agent logins, and the host it runs
+  on;
+- the credentials, tokens, source code, data and personal information you give
+  it, and keeping their scope and access least-privilege;
+- backing up your folders, repositories, `~/.sadbox` state and anything else you
+  care about.
+
+**Using it securely is your responsibility.** A sandbox limits some risk; it does
+not remove it. Treat a VM, its agent and anything it produces as untrusted. Do
+not expose sadbox to a network without the precautions in
+[Deploying](#deploying), and do not treat approval prompts, vault placeholders or
+network isolation as a substitute for your own review.
+
+**No liability.** To the maximum extent permitted by law, the authors and
+contributors of sadbox are not liable for any direct, indirect, incidental,
+special, consequential or punitive damages, or for any loss of data, profits,
+revenue, business, goodwill or use, or for any security incident, breach, cost or
+claim arising from or related to sadbox or its use — whether in contract, tort
+(including negligence) or otherwise — even if advised of the possibility.
+
+**Third parties.** sadbox is not affiliated with, and does not control, the AI
+providers, agent tools, hypervisors or other software it downloads, runs or talks
+to. Their terms, availability, pricing and behaviour are theirs, and your use of
+them is between you and them.
+
+**Licence.** sadbox is released under the [MIT licence](LICENSE), which already
+disclaims warranty and liability. This notice is in addition to it, not a
+replacement for it. The components sadbox downloads, builds or runs keep their
+own licences — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+**Not legal advice.** This notice does not replace the licence terms of sadbox or
+of third-party software, or your own legal and security review.

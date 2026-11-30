@@ -146,7 +146,8 @@ jobs:
       - name: Checksums
         id: sums
         run: |
-          cd dist && shasum -a 256 sadbox-* > SHA256SUMS
+          cp LICENSE THIRD_PARTY_NOTICES.md dist/
+          (cd dist && shasum -a 256 sadbox-* LICENSE THIRD_PARTY_NOTICES.md > SHA256SUMS)
           # the two macOS ones go into the Homebrew formula
           for target in darwin-arm64 darwin-x64; do
             echo "$target=$(awk -v f="sadbox-$target" '$2 == f { print $1 }' SHA256SUMS)" >> "$GITHUB_OUTPUT"
@@ -160,6 +161,8 @@ jobs:
             dist/sadbox-darwin-arm64 dist/sadbox-darwin-x64 \
             dist/sadbox-linux-arm64 dist/sadbox-linux-x64 \
             dist/sadbox-windows-x64.exe \
+            dist/LICENSE \
+            dist/THIRD_PARTY_NOTICES.md \
             dist/SHA256SUMS --clobber
       - name: Create the release
         if: needs.check.outputs.exists != 'true'
@@ -172,6 +175,8 @@ jobs:
             dist/sadbox-linux-arm64
             dist/sadbox-linux-x64
             dist/sadbox-windows-x64.exe
+            dist/LICENSE
+            dist/THIRD_PARTY_NOTICES.md
             dist/SHA256SUMS
           body_path: ${{ runner.temp }}/notes.md
           # Downloadable by tag, but never GitHub's "latest" — so install.sh

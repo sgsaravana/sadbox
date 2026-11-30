@@ -12,6 +12,7 @@ FROM oven/bun:1 AS build
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
+COPY LICENSE ./
 COPY src ./src
 COPY web ./web
 COPY images ./images
@@ -39,6 +40,7 @@ RUN set -eu; \
     curl -fsSL -o /opt/sadbox/kernel "https://github.com/cloud-hypervisor/linux/releases/download/${KERNEL_TAG}/${kernel}"; \
     chmod 0755 /opt/sadbox/cloud-hypervisor
 COPY --from=build /sadbox /usr/local/bin/sadbox
+COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/sadbox/
 
 ENV SADBOX_DATA=/data \
     SADBOX_PORT=7070 \

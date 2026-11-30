@@ -25,6 +25,7 @@ import { startForwards } from "./net/forwards";
 import { startRoutes } from "./net/routes";
 import { MIN_PASSWORD, authEnabled, ensurePassword, initialPasswordFile, setPassword } from "./core/auth";
 import { isDrvFsPath, isWsl, wslDoctorLines, wslInfo, wslSetupNote } from "./core/wsl";
+import { LICENSE, LICENSE_FOOTER } from "./core/license";
 
 const BIN = config.containerBin;
 
@@ -229,6 +230,7 @@ Usage: sadbox <command>
   doctor     Report environment health
   service    install | uninstall | status — run the supervisor at boot (Linux/WSL 2, systemd)
   passwd     Set the sign-in password (signs every browser out)
+  license    Print the MIT licence and the liability disclaimer
   version    Print version
   help       Show this help
 
@@ -255,6 +257,8 @@ export async function main(argv: string[]) {
       if (authEnabled()) {
         const generated = await ensurePassword();
         if (generated) {
+          console.log("sadbox is MIT-licensed and provided as is: you are responsible for the agents you run and for using it securely.");
+          console.log("  see 'sadbox license' for the licence and the disclaimer");
           console.log(`sadbox sign-in password (generated): ${generated}`);
           console.log(`  also saved in ${initialPasswordFile()} — change it with 'sadbox passwd'`);
         }
@@ -298,6 +302,7 @@ export async function main(argv: string[]) {
       break;
     }
     case "passwd": await passwd(); break;
+    case "license": case "--license": console.log(`${LICENSE}\n\n${LICENSE_FOOTER}\n`); break;
     case "version": case "--version": case "-v": console.log(VERSION); break;
     case "help": case "--help": case "-h": console.log(HELP); break;
     default:

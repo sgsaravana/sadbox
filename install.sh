@@ -26,6 +26,9 @@ curl -fSL "$url" -o "$BIN_DIR/sadbox"
 chmod +x "$BIN_DIR/sadbox"
 echo "✓ installed sadbox to $BIN_DIR/sadbox"
 echo "· update later with: sadbox update"
+echo "· MIT-licensed, provided as is: you are responsible for the agents you run"
+echo "  and for using it securely — licence: sadbox license · disclaimer:"
+echo "  https://github.com/${REPO}#disclaimer-and-liability"
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) : ;;
