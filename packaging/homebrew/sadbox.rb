@@ -1,9 +1,10 @@
-# Homebrew formula for sadbox. Publish in a tap repo (e.g. sgsaravana/homebrew-tap)
-# as Formula/sadbox.rb, then: brew install sgsaravana/tap/sadbox
+# Homebrew formula for sadbox. Published to sgsaravana/homebrew-tap as
+# Formula/sadbox.rb by the release workflow (scripts/publish-tap.sh), so:
+#   brew install sgsaravana/tap/sadbox
 #
 # `version`, both `url`s, and both `sha256`s are rewritten on each release by
-# .github/workflows/release.yml (scripts/set-formula.sh) — copy this file to the
-# tap after a release; do not edit those lines by hand.
+# .github/workflows/release.yml (scripts/set-formula.sh) — do not edit those
+# lines by hand. See packaging/homebrew/README.md.
 class Sadbox < Formula
   desc "Supervisor for microVM AI-agent sandboxes"
   homepage "https://github.com/sgsaravana/sadbox"

@@ -30,9 +30,10 @@ through [`vfkit`](https://github.com/crc-org/vfkit) on an Intel Mac, and
 - [Requirements](#requirements)
 - [Install](#install)
   - [Windows 11 (WSL 2, beta)](#windows-11-wsl-2-beta)
-  - [Option 1 — install script (prebuilt binary)](#option-1--install-script-prebuilt-binary)
-  - [Option 2 — download the binary yourself](#option-2--download-the-binary-yourself)
-  - [Option 3 — from source](#option-3--from-source)
+  - [Option 1 — Homebrew (macOS)](#option-1--homebrew-macos)
+  - [Option 2 — install script (prebuilt binary)](#option-2--install-script-prebuilt-binary)
+  - [Option 3 — download the binary yourself](#option-3--download-the-binary-yourself)
+  - [Option 4 — from source](#option-4--from-source)
   - [Installing a beta (pre-release)](#installing-a-beta-pre-release)
     - [Intel Mac (macOS 15+) — beta](#intel-mac-macos-15--beta)
     - [Apple silicon and Linux — beta](#apple-silicon-and-linux--beta)
@@ -234,7 +235,23 @@ auto-start and troubleshooting: [`docs/windows-wsl2.md`](docs/windows-wsl2.md).
 Releasing and testing a pre-release (tag, assets, acceptance checklist, what to
 capture): [`docs/windows-wsl2-beta.md`](docs/windows-wsl2-beta.md).
 
-### Option 1 — install script (prebuilt binary)
+### Option 1 — Homebrew (macOS)
+
+```sh
+brew install sgsaravana/tap/sadbox
+sadbox setup
+brew services start sadbox      # optional: run `sadbox serve` at login
+```
+
+The formula installs the release binary and pulls the driver's own tools
+(`container` on Apple silicon, `vfkit` on Intel; Docker is still needed for
+`sadbox setup` on Intel). `sadbox update` keeps a tap install current with
+`brew upgrade sadbox`. How the tap is maintained:
+[`packaging/homebrew/README.md`](packaging/homebrew/README.md). If the tap is
+not published yet, use the install script below; the tap is populated from this
+repository on each release.
+
+### Option 2 — install script (prebuilt binary)
 
 On an Apple silicon Mac (macOS 26+):
 
@@ -272,7 +289,7 @@ For a pre-release, see
 [Installing a beta (pre-release)](#installing-a-beta-pre-release) — the plain
 command above always installs the last stable release.
 
-### Option 2 — download the binary yourself
+### Option 3 — download the binary yourself
 
 Grab `sadbox-darwin-arm64` (Apple silicon) or `sadbox-darwin-x64` (Intel) from
 the [releases page](https://github.com/sgsaravana/sadbox/releases/latest), check
@@ -296,7 +313,7 @@ install `vfkit` and Docker, as in [Requirements](#requirements).
 On Linux, take `sadbox-linux-x64` (or `-arm64`) the same way, with
 `sha256sum` to check it and no `xattr` step.
 
-### Option 3 — from source
+### Option 4 — from source
 
 For development, or to run changes that are not in a release yet:
 
@@ -313,8 +330,9 @@ Docker must be running for `bun run setup`. `bun run compile` builds the same
 single-file binary into `dist/sadbox`; the web UI and base-image recipe are
 embedded, so it runs without the checkout.
 
-A Homebrew formula is kept in `packaging/homebrew/sadbox.rb`, but it is not
-published to a tap yet, so `brew install` of sadbox itself is not available.
+The Homebrew formula is `packaging/homebrew/sadbox.rb`. A release updates it
+(`scripts/set-formula.sh`) and publishes it to the tap (`scripts/publish-tap.sh`,
+run by the release workflow when `TAP_TOKEN` is set).
 
 ### Installing a beta (pre-release)
 
@@ -497,7 +515,7 @@ Or update by hand:
      `curl -fsSL https://raw.githubusercontent.com/sgsaravana/sadbox/main/install.sh | sh`
      (add `SADBOX_VERSION=vX.Y.Z` before `sh` for a given release);
    - downloaded binary: replace it with the new one, as in
-     [Option 2](#option-2--download-the-binary-yourself);
+     [Option 3](#option-3--download-the-binary-yourself);
    - from source: `git pull && bun install`.
 3. **Start it again** — `sadbox serve` (or load the launchd job, or
    `systemctl --user start sadbox`) — and check `sadbox version`. Run
@@ -685,8 +703,8 @@ it into `src/config.ts` and `package.json` before building (via
 version to edit by hand. The same commit updates the README's pin examples and
 "latest release" line (`scripts/set-readme-release.sh`) and points
 `packaging/homebrew/sadbox.rb` at the new release (version, download URLs and
-sha256s, via `scripts/set-formula.sh`); if you publish a tap, copy that file
-into it.
+sha256s, via `scripts/set-formula.sh`), then publishes it to the Homebrew tap
+when the `TAP_TOKEN` secret is set ([packaging/homebrew/README.md](packaging/homebrew/README.md)).
 
 ## How it works
 
@@ -1449,8 +1467,8 @@ port forwards go down.
 - This runs at login. To run before anyone logs in, install the same file as a
   LaunchDaemon in `/Library/LaunchDaemons` (owned by root, with a `UserName`
   key); it is not needed for a normal desktop Mac.
-- Once the Homebrew formula is published, `brew services` writes this job for
-  you (see [Option 3](#option-3--from-source)).
+- With the Homebrew formula, `brew services` writes this job for you (see
+  [Option 1](#option-1--homebrew-macos)).
 
 ### The container image
 
