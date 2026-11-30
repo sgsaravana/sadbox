@@ -8,6 +8,7 @@ import { LONG_TASK_MS, type ProjectInfo, type ProjectStats } from "../driver/typ
 import { injectVault, setProjectItems, purgeProjectVault } from "./vault";
 import { repeatableGuestExec } from "./guestops";
 import { recordResourceSample, resourceSamples, RESOURCE_RANGE_MS } from "./resources";
+import { publishState } from "./live";
 import { getSettings, validCpus, validMemoryMB } from "./settings";
 import { installGuestProxy, writeGuestNetEnv, openProjectSocket, closeProjectSocket, redialProjectSocket } from "../net/proxy";
 import { forgetGuestTools, startGuestRelay } from "../net/guest";
@@ -685,11 +686,13 @@ export async function createProject(opts: {
     }
     await provisionVM(getProject(id)!, { assignSecretIds: secretIds });
     db.query("UPDATE projects SET state = 'running' WHERE id = ?").run(id);
+    publishState(id, "running");
     forgetVm(refFor(name));
     logEvent(id, "create.done");
   } catch (e) {
     const message = redactLog(String(e));
     db.query("UPDATE projects SET state = 'error', error = ? WHERE id = ?").run(message, id);
+    publishState(id, "error", message);
     logEvent(id, "create.error", message);
     logLine(id, "create.error", message);
     throw new Error(message);
@@ -1115,6 +1118,7 @@ export async function destroyProject(id: string): Promise<void> {
     forgetVm(refFor(p.name));
     logEvent(id, "destroy.cleanup", "vault access, rules, forwards, routes and links removed");
     db.query("UPDATE projects SET state = 'destroyed' WHERE id = ?").run(id);
+    publishState(id, "destroyed");
     logEvent(id, "destroy");
   } catch (e) {
     logEvent(id, "destroy.error", String(e));
@@ -1152,6 +1156,7 @@ export async function rebuildProject(id: string): Promise<ProjectRow> {
     (empty ? "empty workdir" : cloneMode ? `re-clone ${p.git_remote}` : `re-copy ${p.source_path}`) +
     (image !== p.image ? ` · image ${p.image} → ${image}` : "")));
   db.query("UPDATE projects SET state = 'creating', error = NULL, image = ? WHERE id = ?").run(image, id);
+  publishState(id, "creating");
   try {
     await driver.destroy(refFor(p.name)); // tear down the old VM; keep row + secrets + rules
     forgetVm(refFor(p.name));
@@ -1159,10 +1164,12 @@ export async function rebuildProject(id: string): Promise<ProjectRow> {
     clearProjectFeed(id);
     await provisionVM(getProject(id)!); // fresh row (current image) → secrets re-injected inside
     db.query("UPDATE projects SET state = 'running' WHERE id = ?").run(id);
+    publishState(id, "running");
     logEvent(id, "rebuild.done");
   } catch (e) {
     const message = redactLog(String(e));
     db.query("UPDATE projects SET state = 'error', error = ? WHERE id = ?").run(message, id);
+    publishState(id, "error", message);
     logEvent(id, "rebuild.error", message);
     logLine(id, "rebuild.error", message);
     throw new Error(message);
@@ -1194,6 +1201,7 @@ function settle(p: ProjectRow, info: ProjectInfo | null | undefined): string {
     return "starting";
   }
   db.query("UPDATE projects SET state = ? WHERE id = ?").run(info.state, p.id);
+  publishState(p.id, info.state);
   if (info.state !== "running") forgetVm(info.ref);
   return info.state;
 }
@@ -1205,12 +1213,15 @@ export async function stopProject(id: string): Promise<ProjectRow> {
   const ref = refFor(p.name);
   changing.add(id);
   db.query("UPDATE projects SET state = 'stopping' WHERE id = ?").run(id);
+  publishState(id, "stopping");
   try {
     await driver.stop(ref);
     db.query("UPDATE projects SET state = 'stopped' WHERE id = ?").run(id);
+    publishState(id, "stopped");
     logEvent(id, "vm.stop");
   } catch (e) {
     db.query("UPDATE projects SET state = ? WHERE id = ?").run(p.state, id);
+    publishState(id, p.state);
     logEvent(id, "vm.stop.error", String(e));
     throw e;
   } finally {
@@ -1234,6 +1245,7 @@ export async function startProject(id: string): Promise<ProjectRow> {
   }
   changing.add(id);
   db.query("UPDATE projects SET state = 'starting', error = NULL WHERE id = ?").run(id);
+  publishState(id, "starting");
   try {
     if (before.state !== "running") await driver.start(ref);
     // The KVM/vz boot waits for the agent's announcement, so one ping proves
@@ -1277,10 +1289,13 @@ export async function startProject(id: string): Promise<ProjectRow> {
       `tmux new-session -d -s ${config.tmuxSession} -c ${config.guestWorkdir}`]);
     if (tmux.exitCode !== 0) throw new Error(`tmux start failed: ${tmux.stderr}`);
     db.query("UPDATE projects SET state = 'running' WHERE id = ?").run(id);
+    publishState(id, "running");
     logEvent(id, "vm.start");
   } catch (e) {
     const now = await driver.inspect(ref).catch(() => null);
-    db.query("UPDATE projects SET state = ? WHERE id = ?").run(now?.state === "running" ? "running" : "stopped", id);
+    const back = now?.state === "running" ? "running" : "stopped";
+    db.query("UPDATE projects SET state = ? WHERE id = ?").run(back, id);
+    publishState(id, back, String(e));
     logEvent(id, "vm.start.error", String(e));
     throw e;
   } finally {
