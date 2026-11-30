@@ -160,10 +160,16 @@ Phase 0, Phase 1 and Phase 2's copy/push and editor work are on `main`.
   - [x] `/api/perf` reports `disk.clone` (ms) and whether a clone was a reflink
         or a full copy (`disk.clone.reflink` / `.copy`).
   - [ ] **qcow2 overlay on ext4.** Each project still gets a full copy of the
-        disk (about 7 s on ext4). Try a qcow2 overlay on the shared image
-        (Cloud Hypervisor `image_type=qcow2`) — it needs backing-file support
-        and a real KVM host to prove; the vz driver boots raw only, so it stays
-        copy-based. CH snapshot/restore then builds on the same experiment.
+        disk (about 7 s on ext4). The driver now has the overlay path behind
+        `SADBOX_KVM_OVERLAY=qcow2` (`overlayDisk()` in `driver/vm.ts`; a VM
+        remembers its choice in `vm.json`), and the `qcow2-spike` workflow
+        proves it on a real KVM runner: a copy boots, an overlay on the image's
+        raw disk boots, the guest writes to it, the writes survive stop/start,
+        and the image disk is untouched. **It needs qemu-img (`qemu-utils`).**
+        If the run is green, flip the default for KVM (the vz driver boots raw
+        only, so it stays copy-based) and add `qemu-img` to the Linux
+        requirements/doctor. CH snapshot/restore then builds on the same
+        experiment.
 - [x] **Phase 3 — A-04, push telemetry.** One SSE stream per open project
       (`/api/projects/:id/live`): a resources sample on connect and every
       `SADBOX_STATS_MIN_MS` while someone listens, plus state changes the moment
