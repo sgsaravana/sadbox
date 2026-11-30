@@ -81,6 +81,15 @@ process.env.SADBOX_DRIVER = "container"; // the stub above, on Linux too (the KV
 process.env.SADBOX_CONTAINER_BIN = bin;
 process.env.SADBOX_CONTAINER_DATA = containerData;
 process.env.SADBOX_FORWARD_HOST = "127.0.0.1";
+// The guest tools install runs `git config --system credential.helper sadbox`.
+// On a normal Linux runner /etc/gitconfig is not writable, so point git's system
+// and global config at files in this scratch dir instead of the host's.
+const gitSystem = join(dir, "gitconfig-system");
+const gitGlobal = join(dir, "gitconfig-global");
+writeFileSync(gitSystem, "");
+writeFileSync(gitGlobal, "");
+process.env.GIT_CONFIG_SYSTEM = gitSystem;
+process.env.GIT_CONFIG_GLOBAL = gitGlobal;
 // the driver tests exercise the CLI path against the stub; the agent path has
 // its own tests (src/driver/container.agent.test.ts) and turns it on itself
 process.env.SADBOX_FAST_EXEC = "0";
