@@ -148,9 +148,17 @@ jobs:
         run: |
           cp LICENSE THIRD_PARTY_NOTICES.md dist/
           (cd dist && shasum -a 256 sadbox-* LICENSE THIRD_PARTY_NOTICES.md > SHA256SUMS)
-          # the two macOS ones go into the Homebrew formula
+          # the two macOS ones go into the Homebrew formula. SHA256SUMS is in
+          # dist/ (written by the subshell above): read it there, and fail if a
+          # checksum is missing — a silent empty value here is what left main on
+          # 0.7.1 while 0.7.2 was published.
           for target in darwin-arm64 darwin-x64; do
-            echo "$target=$(awk -v f="sadbox-$target" '$2 == f { print $1 }' SHA256SUMS)" >> "$GITHUB_OUTPUT"
+            sha=$(awk -v f="sadbox-$target" '$2 == f { print $1 }' dist/SHA256SUMS)
+            if [ -z "$sha" ]; then
+              echo "dist/SHA256SUMS has no entry for sadbox-$target" >&2
+              exit 1
+            fi
+            echo "$target=$sha" >> "$GITHUB_OUTPUT"
           done
       - name: Attach the binaries to the release created in the UI
         if: needs.check.outputs.exists == 'true'
@@ -189,7 +197,11 @@ jobs:
   # main already says.
   bump-main:
     needs: build
-    if: ${{ !contains(inputs.tag || github.event.release.tag_name || github.ref_name, '-') }}
+    # Also when the build was skipped: a release published in the UI for a tag
+    # whose assets already exist (a tag pushed a moment earlier) still has to
+    # record the version here. The checksums then come from the release's own
+    # SHA256SUMS, below.
+    if: ${{ !cancelled() && needs.build.result != 'failure' && !contains(inputs.tag || github.event.release.tag_name || github.ref_name, '-') }}
     runs-on: ubuntu-latest
     # The README updater also writes to main for a UI release; one at a time.
     concurrency:
@@ -212,15 +224,32 @@ jobs:
             echo "main is already at $current, newer than $new — leaving it."
             exit 0
           fi
+          # A build that did not run here (build skipped because the release
+          # already has its assets) has no checksums to hand on, so take the
+          # two macOS ones from the release itself.
+          if [ -z "${ARM64_SHA:-}" ] || [ -z "${X64_SHA:-}" ]; then
+            sums="$RUNNER_TEMP/release-sums"
+            mkdir -p "$sums"
+            gh release download "$TAG" --pattern SHA256SUMS --dir "$sums" --clobber
+            ARM64_SHA="$(awk '$2 == "sadbox-darwin-arm64" { print $1 }' "$sums/SHA256SUMS")"
+            X64_SHA="$(awk '$2 == "sadbox-darwin-x64" { print $1 }' "$sums/SHA256SUMS")"
+          fi
+          if [ -z "$ARM64_SHA" ] || [ -z "$X64_SHA" ]; then
+            echo "$TAG: no macOS checksums — the release has no SHA256SUMS with sadbox-darwin-arm64/-x64" >&2
+            exit 1
+          fi
           ./scripts/set-version.sh "$new"
           ./scripts/set-formula.sh "$new" "$ARM64_SHA" "$X64_SHA"
           # A tag-push release is created with GITHUB_TOKEN, whose `release`
           # event update-readme-release.yml never sees, so write the README's
-          # latest-release line here too. Same script, same line either way.
-          release_name="$(gh release view "$TAG" --json name --jq '.name // ""' 2>/dev/null || true)"
-          published="$(gh release view "$TAG" --json publishedAt --jq '.publishedAt // ""' 2>/dev/null | cut -c1-10 || true)"
-          ./scripts/set-readme-release.sh "$TAG" \
-            "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" "$release_name" "$published"
+          # latest-release line here too. For one published in the UI that
+          # workflow writes it, and two writers on main only race.
+          if [ "${GITHUB_EVENT_NAME}" != "release" ]; then
+            release_name="$(gh release view "$TAG" --json name --jq '.name // ""' 2>/dev/null || true)"
+            published="$(gh release view "$TAG" --json publishedAt --jq '.publishedAt // ""' 2>/dev/null | cut -c1-10 || true)"
+            ./scripts/set-readme-release.sh "$TAG" \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" "$release_name" "$published"
+          fi
           if git diff --quiet -- src/config.ts package.json README.md packaging/homebrew/sadbox.rb; then
             echo "main already says $new — nothing to do."
             exit 0
@@ -230,7 +259,7 @@ jobs:
           git add src/config.ts package.json README.md packaging/homebrew/sadbox.rb
           git commit -m "chore: version $new [skip ci]"
           # the README workflow may push to main at the same moment
-          for attempt in 1 2 3; do
+          for _ in 1 2 3; do
             if git push origin HEAD:main; then exit 0; fi
             git pull --rebase origin main
           done
