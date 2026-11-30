@@ -39,12 +39,6 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - name: qemu-img (creates the overlay)
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q qemu-utils
-          qemu-img --version | head -1
-
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-go@v6
         with:
@@ -52,8 +46,24 @@ jobs:
           cache-dependency-path: guest/agent/go.sum
       - run: bun install --frozen-lockfile
 
+      - name: virtiofsd (as kvm.yml; not needed by the test, but setup prints it)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q virtiofsd || echo "::warning::virtiofsd not installed"
+          for p in virtiofsd /usr/libexec/virtiofsd; do command -v $p && $p --version || true; done
+
+      - name: Docker (setup builds the images with it)
+        run: |
+          docker version --format '{{.Server.Version}}'
+          docker buildx version
+
       - name: sadbox setup (kernel, base image, disk)
         run: SADBOX_DATA="$RUNNER_TEMP/sbx" bun run src/index.ts setup
+
+      - name: qemu-img (creates the overlay)
+        run: |
+          sudo apt-get install -y -q qemu-utils
+          qemu-img --version | head -1
 
       - name: A copy, then an overlay, on real VMs
         env:
