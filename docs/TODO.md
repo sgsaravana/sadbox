@@ -81,11 +81,15 @@ Phase 0, Phase 1 and Phase 2's copy/push and editor work are on `main`.
   - [x] Proxy TLS: persisted leaf certs reused, pre-mint for known hosts,
         capped cert/listener caches, ctx keyed by socket, upstream
         keep-alive with one retry.
-- [ ] **Phase 1 leftovers.**
-  - [ ] Defer Ace on the editor page (the inline script needs it
-        immediately; it has to move behind `DOMContentLoaded` first).
-  - [ ] Gate the startup DDL with `PRAGMA user_version` and run it in one
-        transaction.
+- [x] **Phase 1 leftovers.** Ace is deferred on the editor page: the four
+      `/vendor/ace/*` scripts load with `defer` and the editor script runs on
+      `DOMContentLoaded` (deferred scripts run first), so the page paints before
+      ~500 KB of editor arrives. The startup DDL is `createSchema()` in
+      `src/db.ts`, applied once in one transaction and recorded in
+      `PRAGMA user_version` (`SCHEMA_VERSION`); later starts pay one PRAGMA read.
+      Old databases (including the workers-era rename and FK repair, which need
+      `foreign_keys=OFF` and so stay outside the transaction) are brought
+      forward on first open.
 - [x] **Phase 2 — copy and push (S-02).** The source archive streams into the
       guest (no whole-repo buffer); push compares size/mtime first and hashes
       only candidates, then streams the copy. `.sadboxignore` and plain-folder
@@ -183,9 +187,13 @@ Built and on `main` (host-based routes):
 - [x] Homebrew, docker and source checkouts are recognised and get their own
       update instructions instead of having the binary replaced.
 - [x] Windows launcher passes `update` through to the supervisor inside WSL.
-- [ ] Publish the Homebrew tap (formula is in `packaging/homebrew/`) so
-      `brew upgrade sadbox` is a real path; today `sadbox update` falls back to
-      `brew upgrade sadbox` with a tap hint if it fails.
+- [ ] **Homebrew tap: the one-time setup.** The release workflow now publishes
+      `packaging/homebrew/sadbox.rb` to `sgsaravana/homebrew-tap` with
+      `scripts/publish-tap.sh` (after `set-formula.sh`), so a release needs no
+      hand copy. What is left is outside this repo: create that tap repository
+      and add a `TAP_TOKEN` secret with contents: write — steps in
+      [`packaging/homebrew/README.md`](../packaging/homebrew/README.md). Until
+      then only the install script and a manual copy work.
 
 ## Feature backlog
 

@@ -225,7 +225,9 @@ navigation/tab, uncompressed and uncached (research §4.7).
 2. Enable gzip/brotli for text responses (pre-compress at build or use Bun's
    response compression where available; verify the exact Bun API before
    relying on it).
-3. Add `defer` to the Ace scripts (or import them on editor open).
+3. ~~Add `defer` to the Ace scripts (or import them on editor open).~~ Done:
+   the four Ace scripts carry `defer` and the editor script runs on
+   `DOMContentLoaded`, so the page paints before the editor arrives.
 4. Cache `Bun.file()` handles (or the bytes) instead of constructing a new
    response object per request; keep `Bun.file` streaming.
 5. Verify 304s on reload and that a new build busts the cache.
@@ -253,8 +255,10 @@ unindexed `events` (research §4.7).
    helpers) in transactions.
 6. Drop the redundant `resource_samples` index; add an index on `ts` for the
    hourly prune (or prune per project with the PK).
-7. Gate migrations with `PRAGMA user_version` and run DDL + `migrateToVault` in
-   one transaction so startup stops doing dozens of autocommits.
+7. ~~Gate migrations with `PRAGMA user_version` and run DDL + `migrateToVault`
+   in one transaction so startup stops doing dozens of autocommits.~~ Done:
+   `createSchema()` is applied once per database in one transaction and recorded
+   in `PRAGMA user_version`; the idempotent data migrations still run each start.
 
 **Files**: `src/db.ts`, `src/core/projects.ts`, `src/core/settings.ts`,
 `src/core/logins.ts`, `src/core/resources.ts`, tests.
