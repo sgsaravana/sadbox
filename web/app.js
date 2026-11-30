@@ -120,6 +120,11 @@ function startDetailPolling(id) {
 function route() {
   if (location.hash === "#secrets") { location.replace("#vaults"); return; } // the page's old name
   setNav(false);
+  // A view change starts at the top. Without this, clicking a project in the
+  // sidebar while scrolled down a long page (Home, Help, or another project)
+  // kept the old scroll offset, so the detail heading and actions were above
+  // the viewport — it looked as if the page had not opened until a reload.
+  window.scrollTo(0, 0);
   const hash = location.hash.slice(1);
   const [head, arg] = hash.split("/");
   stopDetailPolling();
@@ -279,16 +284,18 @@ async function refreshServiceStatus() {
   }
   el.hidden = false;
   el.classList.toggle("down", !s.running);
+  const sadbox = s.sadboxVersion ? `sadbox v${escapeHtml(s.sadboxVersion)}` : "";
   if (s.running) {
-    const vms = s.containersTotal != null ? ` · ${s.containersRunning ?? 0} of ${s.containersTotal} VMs running` : "";
+    const vms = s.containersTotal != null ? `${s.containersRunning ?? 0} of ${s.containersTotal} VMs running` : "";
+    const meta = [sadbox, s.version ? `container v${escapeHtml(s.version)}` : "", vms].filter(Boolean).join(" · ");
     el.innerHTML = `<span class="dot running"></span><b>Container service running</b>
-      <span class="svc-meta">${s.version ? `v${escapeHtml(s.version)}` : ""}${vms}</span>`;
+      <span class="svc-meta">${meta}</span>`;
     return;
   }
   el.innerHTML = `<h3><span class="dot down"></span>Container service is not running</h3>
     <p>${escapeHtml(s.error || "unknown error")}</p>
     ${s.fix ? `<p>Start it from a terminal on this machine: <code>${escapeHtml(s.fix)}</code></p>` : ""}
-    <p class="svc-meta">Until it is back, projects cannot be started, stopped, rebuilt or destroyed.</p>`;
+    <p class="svc-meta">${sadbox ? `${sadbox} · ` : ""}Until it is back, projects cannot be started, stopped, rebuilt or destroyed.</p>`;
 }
 
 // ---- nested project list in the sidebar ----
@@ -1642,10 +1649,16 @@ function skeletonNet() {
 function showDetailSkeleton() {
   clearDetailStale();
   $("#detail-name").innerHTML = `<span class="sk sk-line" style="width:90px;display:inline-block"></span>`;
-  $("#detail-actions").innerHTML = Array.from({ length: 4 }, () =>
-    `<span class="sk sk-btn"></span>`).join("");
+  // #detail-actions survives a view change, so go through setHtml: its
+  // "same HTML, skip" cache must match what is on screen. A direct innerHTML
+  // write would leave the cache holding the previous project's buttons, and
+  // returning to that project would then skip the paint and leave the skeleton
+  // in place until a page reload.
+  setHtml($("#detail-actions"), Array.from({ length: 4 }, () =>
+    `<span class="sk sk-btn"></span>`).join(""));
   // #detail-stats is refreshed on a timer; #detail-net is a persistent panel fed
   // live by SSE — keep them separate so the poll never wipes the network view.
+  // Replacing the body also replaces those panels, so their caches go with them.
   $("#detail-body").innerHTML =
     `<div id="detail-stats">
        <div class="loading-bar"><span class="spinner"></span> Loading VM details…</div>
@@ -2106,7 +2119,9 @@ async function openDetail(id) {
   openConnections(id);
   openNet(id);
   await renderDetail(id);
-  startDetailPolling(id);
+  // The page may have moved on while the (slow) details request was out — do
+  // not start (or steal) polling for a project that is no longer shown.
+  if (location.hash === `#project/${id}`) startDetailPolling(id);
 }
 
 // Loading a project's details takes a few seconds (live VM stats), so a change
