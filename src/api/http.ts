@@ -22,6 +22,7 @@ import { createRule, deleteRule, isVaultRule, listRules, moveRule, createHeaderR
 import { isCutOff, setCutoff } from "../net/cutoff";
 import { resolveApproval, listPending, pendingCounts } from "../net/approvals";
 import { hostSummary, recentRequests, requestsBefore, subscribe } from "../net/events";
+import { liveSubscribers, publishLive, subscribeLive } from "../core/live";
 import { caCertPem } from "../net/ca";
 import { AUTH_PATH, createForward, deleteForward, getForward, listForwards, noteUiOrigin, setForwardAccess } from "../net/forwards";
 import { createNamedRoute, deleteNamedRoute, getNamedRoute, listNamedRoutes, routeDomain, routeHost, setNamedRouteAccess } from "../net/routes";
@@ -88,6 +89,84 @@ function netStream(projectId: string): Response {
       hb = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch {} }, 25_000);
     },
     cancel() { unsub(); if (hb) clearInterval(hb); },
+  });
+  return new Response(stream, {
+    headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
+  });
+}
+
+/** A-04: one sampler per project, shared by every open page (tabs), so three
+ *  tabs cost one guest probe, not three. Started by the first subscriber and
+ *  stopped by the last; state changes still go out the moment the core says so
+ *  (publishState), not only on the next sample. */
+type LiveSampler = { timer: ReturnType<typeof setTimeout> | null; busy: boolean; lastState: string | null };
+const liveSamplers = new Map<string, LiveSampler>();
+
+function sampleLive(projectId: string): void {
+  const s = liveSamplers.get(projectId);
+  if (!s) return;
+  s.timer = null;
+  if (s.busy) return;
+  s.busy = true;
+  void projectResources(projectId).then((r) => {
+    publishLive(projectId, { type: "resources", ...r });
+    // the first sample is not a change; a later one tells open pages to
+    // re-fetch details (a VM that stopped outside this tab, say)
+    if (s.lastState === null) s.lastState = r.state;
+    else if (r.state !== s.lastState) {
+      s.lastState = r.state;
+      publishLive(projectId, { type: "state", state: r.state, error: null });
+    }
+  }).catch(() => {
+    if (!getProject(projectId)) {
+      publishLive(projectId, { type: "state", state: "destroyed", error: null });
+      stopLiveSampler(projectId);
+    }
+  }).finally(() => {
+    s.busy = false;
+    if (liveSamplers.has(projectId) && !s.timer) {
+      s.timer = setTimeout(() => sampleLive(projectId), Math.max(1_000, config.statsMinMs));
+    }
+  });
+}
+
+function startLiveSampler(projectId: string): void {
+  if (liveSamplers.has(projectId)) return;
+  liveSamplers.set(projectId, { timer: null, busy: false, lastState: null });
+  sampleLive(projectId);
+}
+
+function stopLiveSampler(projectId: string): void {
+  const s = liveSamplers.get(projectId);
+  if (!s) return;
+  if (s.timer) clearTimeout(s.timer);
+  liveSamplers.delete(projectId);
+}
+
+/** Server-sent events for one project's detail view (A-04): the resources
+ *  sample and any state change as it happens, so the page makes no periodic
+ *  requests of its own. A page that loses the stream falls back to a 30 s poll
+ *  in web/app.js. */
+function liveStream(projectId: string): Response {
+  const enc = new TextEncoder();
+  let unsub = () => {};
+  let hb: ReturnType<typeof setInterval> | null = null;
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (obj: unknown) => {
+        try { controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`)); } catch {}
+      };
+      unsub = subscribeLive(projectId, send);
+      startLiveSampler(projectId);
+      hb = setInterval(() => {
+        try { controller.enqueue(enc.encode(": ping\n\n")); } catch {}
+      }, 25_000);
+    },
+    cancel() {
+      unsub();
+      if (hb) clearInterval(hb);
+      if (liveSubscribers(projectId) === 0) stopLiveSampler(projectId);
+    },
   });
   return new Response(stream, {
     headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
@@ -226,6 +305,12 @@ export function startServer() {
         // the detail view's live usage graph: CPU, memory and disk only
         m = p.match(/^\/api\/projects\/([\w-]+)\/resources$/);
         if (m && req.method === "GET") return json(await projectResources(m[1]));
+        // A-04: one live stream for the detail view (state + resources)
+        m = p.match(/^\/api\/projects\/([\w-]+)\/live$/);
+        if (m && req.method === "GET") {
+          if (!getProject(m[1])) return json({ error: "project not found" }, 404);
+          return liveStream(m[1]);
+        }
         m = p.match(/^\/api\/projects\/([\w-]+)\/resources\/history$/);
         if (m && req.method === "GET") {
           return json(projectResourceHistory(m[1], String(url.searchParams.get("range") || "3m")));

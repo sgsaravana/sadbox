@@ -1,11 +1,12 @@
 # TODO
 
-What's left after **v0.7.2** (2026-11-30). Everything shipped through that
+What's left after **v0.7.3** (2026-11-30). Everything shipped through that
 release — macOS and Linux/KVM (v0.5.0), Intel Macs, Windows 11/WSL 2 (v0.6.0),
 vaults, the credential proxy, agent logins/history, network controls, named
 routes, self-update, the whole performance Phase 1–2 pass (Q-01–Q-10,
-S-01–S-06) and A-01 (the fast guest agent) — is on `main`; A-02 (the guest
-relay) lands in the next release. Most useful first.
+S-01–S-06), A-01 (the fast guest agent), A-02 (the guest relay), the Phase 1
+leftovers and the Homebrew tap — is on `main`. A-04 (push telemetry) and the
+cheap half of A-03 (image/disk caching) land next. Most useful first.
 
 ## Verify before the next release
 
@@ -150,9 +151,34 @@ Phase 0, Phase 1 and Phase 2's copy/push and editor work are on `main`.
   - [ ] A relay left running from a previous supervisor version is reused
         as-is (the protocol is unchanged by design). If the header ever
         changes, restart the relay at start or version the handshake.
-- [ ] **Phase 3 — A-03/A-04/A-05.** Disk overlays/snapshots and image build
-      caching; push-based telemetry (SSE per project, retire the remaining
-      timers); and a proxy data plane on a worker, only if measured.
+- [ ] **Phase 3 — A-03, disk and image costs (partly done).**
+  - [x] `recipeHash()` is computed once per process; the `container` driver
+        remembers `image inspect`'s label for 60 s and drops it on a build;
+        `diskMeta` is cached by `meta.json`'s mtime (`driver/diskimages.ts`).
+  - [x] The base and disk recipes use BuildKit cache mounts for apt and the Go
+        module cache, so a rebuild after adding a tool reuses the downloads.
+  - [x] `/api/perf` reports `disk.clone` (ms) and whether a clone was a reflink
+        or a full copy (`disk.clone.reflink` / `.copy`).
+  - [ ] **qcow2 overlay on ext4.** Each project still gets a full copy of the
+        disk (about 7 s on ext4). Try a qcow2 overlay on the shared image
+        (Cloud Hypervisor `image_type=qcow2`) — it needs backing-file support
+        and a real KVM host to prove; the vz driver boots raw only, so it stays
+        copy-based. CH snapshot/restore then builds on the same experiment.
+- [x] **Phase 3 — A-04, push telemetry.** One SSE stream per open project
+      (`/api/projects/:id/live`): a resources sample on connect and every
+      `SADBOX_STATS_MIN_MS` while someone listens, plus state changes the moment
+      they happen (`publishState` from the core state updates). With the stream
+      connected the detail view makes no periodic state/resources requests —
+      the 1.5 s
+      resources timer and the 4 s details timer are off — falls back to a 30 s
+      poll if the stream cannot open, and closes the stream while the tab is
+      hidden. `/resources` and `/details` remain for explicit loads.
+- [ ] **Phase 3 — A-05, proxy data plane on a worker (conditional).** Not
+      built: nothing shows the single loop is hot at the expected peak.
+      `/api/perf` now reports `self.cpuPercentOfOneCore` and `self.rssBytes`;
+      with `SADBOX_PERF=1`, watch it while the VMs are busiest. Over ~60 % of a
+      core is the plan's trigger; only then is a Worker (its own read-only
+      SQLite connection, message-passed approvals and logging) worth it.
 
 ## Named routes
 
@@ -187,13 +213,11 @@ Built and on `main` (host-based routes):
 - [x] Homebrew, docker and source checkouts are recognised and get their own
       update instructions instead of having the binary replaced.
 - [x] Windows launcher passes `update` through to the supervisor inside WSL.
-- [ ] **Homebrew tap: the one-time setup.** The release workflow now publishes
+- [x] **Homebrew tap (v0.7.3).** The release workflow publishes
       `packaging/homebrew/sadbox.rb` to `sgsaravana/homebrew-tap` with
-      `scripts/publish-tap.sh` (after `set-formula.sh`), so a release needs no
-      hand copy. What is left is outside this repo: create that tap repository
-      and add a `TAP_TOKEN` secret with contents: write — steps in
-      [`packaging/homebrew/README.md`](../packaging/homebrew/README.md). Until
-      then only the install script and a manual copy work.
+      `scripts/publish-tap.sh` after `set-formula.sh`; the tap is live and
+      `brew install sgsaravana/tap/sadbox` works. `TAP_TOKEN` must be rotated
+      before it expires (the release log says when it is unset).
 
 ## Feature backlog
 

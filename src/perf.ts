@@ -67,12 +67,38 @@ function quantile(sorted: number[], q: number): number {
   return sorted[i]!;
 }
 
+// ---- the supervisor's own CPU (A-05) ----
+// Moving the proxy's data plane into a Worker is only worth it if the single
+// event loop is hot at the expected peak. This reports the supervisor's CPU
+// over the last sample window as a percentage of one core; the plan's trigger
+// is ~60 %. With SADBOX_PERF=1, read it while the VMs are at their busiest.
+let cpuLast = process.cpuUsage();
+let cpuAt = Date.now();
+let cpuPercent = 0;
+let cpuTimer: ReturnType<typeof setInterval> | null = null;
+
+function sampleCpu(now = Date.now()): void {
+  const u = process.cpuUsage();
+  const dt = now - cpuAt;
+  const usedUs = (u.user - cpuLast.user) + (u.system - cpuLast.system);
+  if (dt > 0) cpuPercent = Math.round((usedUs / 1000 / dt) * 1000) / 10;
+  cpuLast = u;
+  cpuAt = now;
+}
+
 export interface PerfRow {
   key: string; count: number; totalMs: number; avgMs: number; p50Ms: number; p95Ms: number; maxMs: number;
 }
 
 /** Everything recorded, longest total time first. */
-export function perfSnapshot(): { enabled: boolean; uptimeSec: number; ops: PerfRow[]; counters: Record<string, number> } {
+export function perfSnapshot(): {
+  enabled: boolean; uptimeSec: number; ops: PerfRow[]; counters: Record<string, number>;
+  self: { cpuPercentOfOneCore: number; rssBytes: number };
+} {
+  if (!cpuTimer && config.perf) {
+    cpuTimer = setInterval(() => sampleCpu(), 5_000);
+    cpuTimer.unref?.();
+  }
   const ops: PerfRow[] = [...dists.entries()].map(([key, d]) => {
     const sorted = [...d.samples].sort((a, b) => a - b);
     return {
@@ -86,6 +112,7 @@ export function perfSnapshot(): { enabled: boolean; uptimeSec: number; ops: Perf
     uptimeSec: Math.round(process.uptime()),
     ops,
     counters: Object.fromEntries([...counters.entries()].sort(([a], [b]) => a.localeCompare(b))),
+    self: { cpuPercentOfOneCore: cpuPercent, rssBytes: process.memoryUsage().rss },
   };
 }
 

@@ -89,8 +89,9 @@ addEventListener("keydown", (e) => { if (e.key === "Escape") setNav(false); });
 // A tab that comes back (or a machine that slept) refreshes at once instead of
 // waiting for the next poll, and re-fetches the nav after the network returns.
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) return;
   const m = location.hash.match(/^#project\/([\w-]+)$/);
+  if (document.hidden) { closeLive(); return; } // stop sampling an unseen VM
+  if (m) startLive(m[1]);
   if (m && lastDetail?.id === m[1]) renderDetail(m[1]).catch(() => {});
   refreshNavTree(); // the polls were paused while hidden
   if (!$("#view-home").hidden) refreshServiceStatus();
@@ -109,12 +110,75 @@ function stopDetailPolling() {
 }
 function startDetailPolling(id) {
   stopDetailPolling();
+  if (liveProject === id) return; // the live stream pushes changes (A-04)
   const tick = async () => {
     if (location.hash !== `#project/${id}`) { detailTimer = null; return; }
     if (!document.hidden) await renderDetail(id).catch(() => {});
     if (location.hash === `#project/${id}`) detailTimer = setTimeout(tick, 4000);
   };
   detailTimer = setTimeout(tick, 4000);
+}
+
+// ---- A-04: one live stream (SSE) per open project ----
+// State changes arrive as they happen and resources are pushed every
+// SADBOX_STATS_MIN_MS, so the page itself polls nothing while connected. If the
+// stream cannot open, or drops for long, a 30 s poll keeps the page live.
+let liveES = null;
+let liveProject = null;
+let liveRetry = null;
+let liveDetailTimer = null;
+
+function closeLive() {
+  if (liveES) { try { liveES.close(); } catch {} liveES = null; }
+  liveProject = null;
+  if (liveRetry) { clearTimeout(liveRetry); liveRetry = null; }
+  if (liveDetailTimer) { clearTimeout(liveDetailTimer); liveDetailTimer = null; }
+}
+
+/** Re-fetch the (heavier) details once when the VM's state changed. */
+function scheduleDetailRefresh(id) {
+  if (liveDetailTimer) clearTimeout(liveDetailTimer);
+  liveDetailTimer = setTimeout(() => {
+    liveDetailTimer = null;
+    if (liveProject === id && !document.hidden) renderDetail(id).catch(() => {});
+  }, 250);
+}
+
+/** The fallback: poll every 30 s while no stream is open. */
+function fallbackPoll(id) {
+  if (liveRetry) return;
+  const tick = async () => {
+    liveRetry = null;
+    if (liveProject !== id || location.hash !== `#project/${id}`) return;
+    if (!document.hidden) {
+      await pollResources(id).catch(() => {});
+      // the header and actions too: a state change during a long outage
+      await renderDetail(id).catch(() => {});
+    }
+    if (liveProject === id) liveRetry = setTimeout(tick, 30_000);
+  };
+  liveRetry = setTimeout(tick, 30_000);
+}
+
+function startLive(id) {
+  closeLive();
+  liveProject = id;
+  const es = new EventSource(`/api/projects/${id}/live`);
+  liveES = es;
+  es.onopen = () => {
+    if (liveProject !== id) return;
+    if (liveRetry) { clearTimeout(liveRetry); liveRetry = null; }
+    stopDetailPolling();
+    if (resourceTimer) { clearInterval(resourceTimer); resourceTimer = null; }
+  };
+  es.onerror = () => { if (liveProject === id) fallbackPoll(id); };
+  es.onmessage = (e) => {
+    if (liveProject !== id) return;
+    let ev; try { ev = JSON.parse(e.data); } catch { return; }
+    if (ev.type === "resources") applyResources(id, ev);
+    else if (ev.type === "state") scheduleDetailRefresh(id);
+  };
+  fallbackPoll(id); // covers a stream that never opens
 }
 
 function route() {
@@ -128,7 +192,7 @@ function route() {
   const hash = location.hash.slice(1);
   const [head, arg] = hash.split("/");
   stopDetailPolling();
-  if (!(head === "project" && arg)) closeNet();
+  if (!(head === "project" && arg)) { closeNet(); closeLive(); }
 
   const detail = head === "project" && arg;
   const isProjects = head === "projects";
@@ -1953,13 +2017,11 @@ function paintResourceGraph(r, redraw = true, onlyKey = null) {
   }
 }
 
-async function pollResources(id) {
-  if (resourceBusy || location.hash !== `#project/${id}`) return;
-  resourceBusy = true;
-  try {
-    const r = await api(`/api/projects/${id}/resources`);
-    if (resourceHistory.id !== id) return;
-    lastResource = r;
+function applyResources(id, r) {
+  if (resourceHistory.id !== id || !r) return;
+  const prevState = lastResource?.state;
+  lastResource = r;
+  {
     const t = Date.now();
     let netRate = null;
     if (r.running && r.networkRxBytes != null && r.networkTxBytes != null) {
@@ -1991,8 +2053,19 @@ async function pollResources(id) {
     }
     paintResourceGraph(r, resourceRange === "3m" || resourceViewDirty);
     resourceViewDirty = false;
+  }
+  // a VM that stopped/started elsewhere still updates the header
+  if (liveProject === id && prevState && r.state && prevState !== r.state) scheduleDetailRefresh(id);
+}
+
+async function pollResources(id) {
+  if (resourceBusy || location.hash !== `#project/${id}`) return;
+  resourceBusy = true;
+  try {
+    const r = await api(`/api/projects/${id}/resources`);
+    applyResources(id, r);
   } catch {}
-  resourceBusy = false;
+  finally { resourceBusy = false; }
 }
 
 function historyToView(samples) {
@@ -2098,6 +2171,7 @@ function startResourceWatch(id) {
     });
   }
   paintResourceGraph(null);
+  if (liveProject === id) return; // samples arrive on the stream (A-04)
   const tick = async () => {
     if (location.hash !== `#project/${id}`) { stopResourceWatch(); return; }
     if (document.hidden) return; // an unseen graph needs no samples
@@ -2109,6 +2183,7 @@ function startResourceWatch(id) {
 
 async function openDetail(id) {
   showDetailSkeleton();
+  startLive(id);
   startResourceWatch(id);
   loadLatestTools();
   clearInterval(latestTimer);

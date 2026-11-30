@@ -1054,8 +1054,12 @@ under the pointer. The terminal keeps 10 000 lines and caps input the socket
 cannot take.
 
 The detail view's guest probe (workdir size, `git status`, tmux counts) is
-cached and refreshed behind the page, and the live graph samples at most once
-every few seconds — a busy VM is not probed four times a second. Egress rules,
+cached and refreshed behind the page. An open detail view now receives its
+state and resources over one server-sent event stream (`/api/projects/:id/live`),
+so it makes no periodic requests for its state or resources while connected —
+the stream closes while the tab is hidden, and a dropped stream falls back to a
+30 s poll. The graph samples
+at most once every few seconds — a busy VM is not probed four times a second. Egress rules,
 vault metadata and DNS answers are cached for a couple of seconds inside the
 proxy and invalidated by any rule, binding or access change, so a block or an
 approval still applies to the very next request. Static files are gzipped and
@@ -1071,7 +1075,7 @@ go through one relay process per VM rather than a fresh process per connection.
 | `SADBOX_BRANCH_TTL_MS` | `30000` | How long a project's checked-out branch is trusted (5s–120s) |
 | `SADBOX_EVENTS_DAYS` | `30` | Retention of the `events` table (create/destroy progress logs) |
 | `SADBOX_PROXY_CACHE` | `1` | Set `0` to turn the proxy's rule/credential/DNS caches off |
-| `SADBOX_PERF` | unset | Set `1` for `/api/perf`: per-endpoint and per-driver timings, cache hits/misses |
+| `SADBOX_PERF` | unset | Set `1` for `/api/perf`: per-endpoint and per-driver timings, cache hits/misses, disk-clone time and the supervisor's own CPU (`self.cpuPercentOfOneCore`) |
 | `SADBOX_FAST_EXEC` | `1` | Run guest commands through the agent in macOS `container` VMs; the CLI is the fallback for images without it. Set `0` to force the CLI |
 | `SADBOX_PERSISTENT_RELAY` | `1` | Carry forwards, routes and links through one relay process per VM (over the guest agent) instead of one process per connection. Set `0` to force the old `exec` bridge |
 | `SADBOX_PERSISTENT_RELAY_MAX` | `256` | Most connections the guest relay carries at once per VM (8–4096) |

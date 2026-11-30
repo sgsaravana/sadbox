@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { ensureBaseImage, recipeHash } from "./baseimage";
+import { __resetImageCacheForTest } from "../driver/container";
 
 const builds = () => {
   const log = process.env.SADBOX_TEST_BUILDS_LOG!;
@@ -9,6 +10,7 @@ const builds = () => {
 
 describe("ensureBaseImage", () => {
   test("builds a missing or outdated image, stamped with the recipe, and leaves a current one alone", async () => {
+    __resetImageCacheForTest();
     const notes: string[] = [];
     writeFileSync(process.env.SADBOX_TEST_IMAGE_RECIPE!, "an-older-recipe");
     const before = builds();
@@ -23,6 +25,7 @@ describe("ensureBaseImage", () => {
   });
 
   test("callers at the same time share one build", async () => {
+    __resetImageCacheForTest(); // the label is cached for a minute in production
     writeFileSync(process.env.SADBOX_TEST_IMAGE_RECIPE!, "stale");
     const before = builds();
     await Promise.all([ensureBaseImage(), ensureBaseImage(), ensureBaseImage()]);

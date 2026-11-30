@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 # sadbox worker base image — Spike B
 # Debian trixie: tmux 3.5a (>= 3.4 gives synchronized-output passthrough,
 # the flicker fix for Claude Code's TUI).
@@ -9,17 +10,21 @@
 FROM golang:1.26-trixie AS agent
 WORKDIR /src
 COPY agent/go.mod agent/go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY agent/*.go ./
 ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /sadbox-agent .
 
 FROM debian:trixie-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# The apt caches are BuildKit cache mounts (A-03): a rebuild after adding a
+# tool reuses the downloaded .debs instead of fetching them again. They live in
+# the builder's cache, not in this image, so the layer stays the same size.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+      apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git tmux ncurses-term procps unzip ripgrep \
       openssh-client locales sudo less jq libatomic1 bash-completion \
- && rm -rf /var/lib/apt/lists/* \
  && sed -i 's/# en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen
 
 ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
