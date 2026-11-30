@@ -11,15 +11,19 @@ import { config } from "../config";
 import { baseImageFiles } from "../assets";
 import { getDriver } from "../driver";
 
-/** A short hash of the embedded Dockerfile and the files next to it. */
+/** A short hash of the embedded Dockerfile and the files next to it. The files
+ *  are embedded in the binary, so the answer cannot change while this process
+ *  runs: compute it once (A-03). */
+let cachedRecipeHash: string | null = null;
 export async function recipeHash(): Promise<string> {
+  if (cachedRecipeHash) return cachedRecipeHash;
   const h = createHash("sha256");
   for (const name of Object.keys(baseImageFiles).sort()) {
     h.update(`${name}\0`);
     h.update(await Bun.file(baseImageFiles[name]).bytes());
     h.update("\0");
   }
-  return h.digest("hex").slice(0, 16);
+  return (cachedRecipeHash = h.digest("hex").slice(0, 16));
 }
 
 /** Build the base image from the embedded recipe. `inherit` shows the build

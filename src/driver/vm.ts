@@ -8,6 +8,7 @@
 import { spawn } from "node:child_process";
 import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, constants as fsc } from "node:fs";
 import net from "node:net";
+import { perfCount, perfTime } from "../perf";
 import { basename, dirname, join } from "node:path";
 import type { AgentClient } from "./agent";
 
@@ -80,13 +81,28 @@ export async function waitFor(path: string, ms: number): Promise<boolean> {
  *  can (btrfs, xfs, APFS), a sparse copy otherwise; then grown — sparsely — and
  *  the agent grows the filesystem to match at boot. */
 export async function cloneDisk(src: string, dest: string, sizeBytes: number) {
+  const t0 = performance.now();
+  let reflink = process.platform !== "linux";
   if (process.platform === "linux") {
-    const cp = Bun.spawn(["cp", "--reflink=auto", "--sparse=always", src, dest], { stderr: "pipe" });
-    if (await cp.exited !== 0) throw new Error(`could not copy the disk: ${(await new Response(cp.stderr).text()).trim()}`);
+    // --reflink=always first: it fails at once where the filesystem cannot
+    // clone (ext4), which also tells /api/perf whether a create was a real
+    // copy; --auto would hide that (A-03).
+    const copy = async (mode: string) => {
+      const cp = Bun.spawn(["cp", mode, "--sparse=always", src, dest], { stderr: "pipe" });
+      return { code: await cp.exited, err: (await new Response(cp.stderr).text()).trim() };
+    };
+    let r = await copy("--reflink=always");
+    if (r.code === 0) reflink = true;
+    else {
+      r = await copy("--reflink=auto");
+      if (r.code !== 0) throw new Error(`could not copy the disk: ${r.err}`);
+    }
   } else {
     copyFileSync(src, dest, fsc.COPYFILE_FICLONE);
   }
   if (statSync(dest).size < sizeBytes) truncateSync(dest, sizeBytes);
+  perfTime("disk.clone", performance.now() - t0);
+  perfCount(reflink ? "disk.clone.reflink" : "disk.clone.copy");
 }
 
 // ---- shared folders ----

@@ -258,19 +258,37 @@ export async function runBuild(cmd: string[], what: string, inherit = false): Pr
   }
 }
 
+// `container image inspect` is a CLI round trip (~70 ms) and a create asks for
+// the label of up to four image names. Remember it for a minute; a build here
+// drops the entry, and the TTL picks up a `sadbox setup` in another process.
+const recipeCache = new Map<string, { at: number; value: string | null | undefined }>();
+const RECIPE_TTL_MS = 60_000;
+
+/** Test seam: forget the cached labels (they outlive a test's rewritten image). */
+export function __resetImageCacheForTest(): void {
+  if (process.env.NODE_ENV === "test") recipeCache.clear();
+}
+
 const images: ImageStore = {
   // `image inspect` (container CLI 1.4.1): [{ variants: [{ config: { config: { Labels } } }] }]
   async recipe(image) {
+    const hit = recipeCache.get(image);
+    if (hit && Date.now() - hit.at < RECIPE_TTL_MS) return hit.value;
     const proc = Bun.spawn([BIN, "image", "inspect", image], { stdout: "pipe", stderr: "ignore" });
     const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
-    if (code !== 0) return undefined;
-    try {
-      for (const v of JSON.parse(out)?.[0]?.variants ?? []) {
-        const label = v?.config?.config?.Labels?.[RECIPE_LABEL];
-        if (label) return label;
-      }
-    } catch {}
-    return null;
+    let value: string | null | undefined;
+    if (code !== 0) value = undefined;
+    else {
+      value = null;
+      try {
+        for (const v of JSON.parse(out)?.[0]?.variants ?? []) {
+          const label = v?.config?.config?.Labels?.[RECIPE_LABEL];
+          if (label) { value = label; break; }
+        }
+      } catch {}
+    }
+    recipeCache.set(image, { at: Date.now(), value });
+    return value;
   },
 
   async build(contextDir, image, recipe, opts) {
@@ -279,6 +297,7 @@ const images: ImageStore = {
       "--build-arg", `VERSION=${VERSION}`,
       "--label", `${RECIPE_LABEL}=${recipe}`, contextDir],
       "base image build", opts?.inherit);
+    recipeCache.delete(image); // the label changed
   },
 
   async probe(image, shellCmd) {

@@ -62,10 +62,21 @@ export function diskImages(imagesDir: string): DiskImages {
   const imageDir = (image: string) => join(imagesDir, slug(image));
   const diskPath = (image: string) => join(imageDir(image), "rootfs.ext4");
 
+  // create() asks for this a few times; a rebuild replaces meta.json, and its
+  // mtime is the cache key, so a disk built in another process is seen at once.
+  const metaCache = new Map<string, { mtimeMs: number; value: DiskMeta }>();
+
   function diskMeta(image: string): DiskMeta | undefined {
+    const file = join(imageDir(image), "meta.json");
+    let mtimeMs: number;
+    try { mtimeMs = statSync(file).mtimeMs; } catch { return undefined; }
+    if (!existsSync(diskPath(image))) return undefined;
+    const hit = metaCache.get(image);
+    if (hit && hit.mtimeMs === mtimeMs) return hit.value;
     try {
-      const m = JSON.parse(readFileSync(join(imageDir(image), "meta.json"), "utf8")) as DiskMeta;
-      return existsSync(diskPath(image)) ? m : undefined;
+      const value = JSON.parse(readFileSync(file, "utf8")) as DiskMeta;
+      metaCache.set(image, { mtimeMs, value });
+      return value;
     } catch {
       return undefined;
     }
@@ -94,6 +105,7 @@ export function diskImages(imagesDir: string): DiskImages {
       if (existsSync(dest)) renameSync(dest, old);
       renameSync(out, dest);
       rmSync(old, { recursive: true, force: true });
+      metaCache.delete(image);
     } finally {
       rmSync(ctx, { recursive: true, force: true });
       rmSync(out, { recursive: true, force: true });
