@@ -1,10 +1,11 @@
 # TODO
 
-What's left after **v0.6.18** (2026-11-29). Everything shipped through that
+What's left after **v0.7.2** (2026-11-30). Everything shipped through that
 release — macOS and Linux/KVM (v0.5.0), Intel Macs, Windows 11/WSL 2 (v0.6.0),
 vaults, the credential proxy, agent logins/history, network controls, named
-routes, self-update, and the whole performance Phase 1–2 pass (Q-01–Q-10,
-S-01–S-06) — is on `main`. Most useful first.
+routes, self-update, the whole performance Phase 1–2 pass (Q-01–Q-10,
+S-01–S-06) and A-01 (the fast guest agent) — is on `main`; A-02 (the guest
+relay) lands in the next release. Most useful first.
 
 ## Verify before the next release
 
@@ -38,6 +39,11 @@ S-01–S-06) — is on `main`. Most useful first.
       Ubuntu's virtiofsd can't translate ids).
 - [ ] **One contract suite for all three drivers** (`container`, `kvm`, `vz`)
       instead of separate tests.
+- [ ] **The guest relay on a real VM.** A 100-asset page and an HMR socket
+      through a forward should spawn no guest processes after warm-up (with
+      `SADBOX_PERF=1`, `/api/perf` shows no `driver.*.stream` calls for them);
+      check the same for a named route and a link, and that
+      `SADBOX_PERSISTENT_RELAY=0` still uses the `exec` bridge.
 - [ ] **arm64 Linux.** Builds already, untested: GitHub's arm64 runners have no
       `/dev/kvm`. Needs a Graviton `.metal` instance or similar.
 
@@ -115,9 +121,34 @@ Phase 0, Phase 1 and Phase 2's copy/push and editor work are on `main`.
         scripts embedded, about 3 MB).
   - [ ] Incremental append to the activity table instead of a throttled
         rebuild.
-- [ ] **Phase 3 — architectural.** Fast guest agent on Apple silicon, a
-      persistent guest relay for forwards/routes/links, disk overlays and
-      snapshots, push-based telemetry.
+- [x] **Phase 3 — A-01, the fast guest agent on Apple silicon (v0.7.0).** The
+      Go agent runs in the macOS base image and every exec, stdin, byte
+      capture, stream, PTY and stats call goes over a published socket instead
+      of `container exec` (p50 0.9 ms vs 72.8 ms in the spike). The macOS image
+      carries `/etc/sadbox/image.json` so commands run as `agent`, the fast
+      path is on by default, `SADBOX_FAST_EXEC=0` forces the CLI, and images
+      without the agent fall back per call.
+- [x] **Phase 3 — A-02, the persistent guest relay.** One root-owned
+      `bridge.js` per VM listens on a unix socket the host reaches through the
+      agent's `connect`; the host sends the port on the first line and the
+      relay dials the VM's loopback (IPv4, then IPv6) and splices. Forwards,
+      named routes and links share it, so a page load no longer starts a guest
+      process per connection; `Connection: close` on links is unchanged (one
+      carrier is one connection). The old `exec` bridge stays for VMs from
+      images without the agent and behind `SADBOX_PERSISTENT_RELAY=0`;
+      `SADBOX_PERSISTENT_RELAY_MAX` caps concurrent carriers (256). The relay
+      is started at create/start and lazily on first use.
+- [ ] **A-02 follow-ups.**
+  - [ ] No idle carrier pool: each carrier carries one connection and there is
+        no multiplexing, so a pool could only hide a sub-millisecond dial. If
+        per-connection agent dials ever show up in a profile, add one with a
+        header timeout that matches its idle lifetime.
+  - [ ] A relay left running from a previous supervisor version is reused
+        as-is (the protocol is unchanged by design). If the header ever
+        changes, restart the relay at start or version the handshake.
+- [ ] **Phase 3 — A-03/A-04/A-05.** Disk overlays/snapshots and image build
+      caching; push-based telemetry (SSE per project, retire the remaining
+      timers); and a proxy data plane on a worker, only if measured.
 
 ## Named routes
 

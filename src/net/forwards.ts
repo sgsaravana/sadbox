@@ -2,9 +2,10 @@
 // carries every connection to a port inside one project's VM (guest_port), so
 // an app the agent is running in the VM can be opened at <supervisor-host>:<port>.
 // VMs have no network interface, so there is no address to dial: each
-// connection rides an `exec` into the VM, where a small bridge connects it to
-// the guest's own loopback. That reaches apps bound to 127.0.0.1 as well as
-// 0.0.0.0, and survives a rebuild (the VM is looked up by name each time).
+// connection is carried into the VM by the guest relay (net/bridge.ts), which
+// splices it to the guest's own loopback. That reaches apps bound to 127.0.0.1
+// as well as 0.0.0.0, and survives a rebuild (the VM is looked up by name each
+// time). A VM without the guest agent still uses the old `exec` bridge.
 //
 // A forward is one of two kinds (`access`):
 //   signin — HTTP, for a browser signed in to sadbox only. The host port is an
@@ -22,14 +23,13 @@ import { chmodSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { config, runDir } from "../config";
 import { db, logEvent } from "../db";
-import { getDriver } from "../driver";
 import type { ByteStream } from "../driver/types";
 import { dropForwardPasses } from "../core/auth";
 import { AUTH_PATH, createGate, noteUiOrigin, type Gate } from "./httpgate";
-import { ensureGuestTools, guestConnectCmd } from "./guest";
+import { ensureGuestTools } from "./guest";
+import { openGuestTunnel } from "./bridge";
 export { AUTH_PATH, noteUiOrigin };
 
-const driver = getDriver();
 // local copy of core/projects' refFor to avoid a forwards<->projects import cycle
 const refFor = (name: string) => `sadbox-${name}`;
 
@@ -77,7 +77,8 @@ export function bridgeConnection(projectId: string, guestPort: number, client: n
     } catch { client.destroy(); return; }
     if (client.destroyed) return;
 
-    tunnel = driver.stream(ref, guestConnectCmd(guestPort));
+    tunnel = await openGuestTunnel(ref, guestPort);
+    if (client.destroyed) { tunnel.kill(); return; }
     tunnel.onData((chunk) => { try { client.write(chunk); } catch {} });
     // the bridge exits when the app closes the connection, or at once when
     // nothing is listening on that port in the VM

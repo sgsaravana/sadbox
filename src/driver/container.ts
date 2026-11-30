@@ -565,6 +565,14 @@ export const containerDriver: ProjectDriver = {
     return run(["exec", "-i", ...user, ref, "sh", "-c", shellCmd], stdin, opts?.timeoutMs);
   },
 
+  async connect(ref, guestPath) {
+    const c = await ensureAgent(ref);
+    if (!c) return null;
+    // A failed dial means the guest socket is not there (the relay is not
+    // started), not that the agent is gone — leave its state alone.
+    return c.connect(guestPath);
+  },
+
   stream(ref, shellCmd): ByteStream {
     const a = config.fastExec ? agentStates.get(ref) : undefined;
     if (a?.ready) return a.client.stream(shellCmd);

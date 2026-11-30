@@ -37,6 +37,14 @@ export const config = {
   guestProxyPort: 7071,
   guestCarrierSocket: "/run/sadbox/proxy.sock",
   guestToolsDir: "/usr/local/lib/sadbox",
+  // A-02: one persistent relay process per VM carries forwards, named routes
+  // and links (the host sends the port, the guest dials it), instead of one
+  // `exec` and one guest process per connection. It needs the guest agent to
+  // carry the connection, so VMs without one keep the old `exec` bridge.
+  // SADBOX_PERSISTENT_RELAY=0 forces the old path (the kill switch).
+  persistentRelay: process.env.SADBOX_PERSISTENT_RELAY !== "0",
+  guestBridgeSocket: "/run/sadbox/bridge.sock",
+  guestBridgeMax: envInt("SADBOX_PERSISTENT_RELAY_MAX", 256, 8, 4096),
   // the Go guest agent baked into the macOS base image (A-01): the host talks
   // to it over a published unix socket instead of `container exec` per call
   guestAgentBin: "/usr/local/bin/sadbox-agent",

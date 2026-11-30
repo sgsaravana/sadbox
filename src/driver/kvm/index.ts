@@ -382,6 +382,7 @@ export const kvmDriver: ProjectDriver = {
   exec(ref, cmd, opts) { return client(ref).exec(cmd, opts); },
   execWithStdin(ref, shellCmd, stdin, opts) { return client(ref).execWithStdin(shellCmd, stdin, opts); },
   stream(ref, shellCmd) { return client(ref).stream(shellCmd); },
+  connect(ref, guestPath) { return client(ref).connect(guestPath); },
   execCaptureBytes(ref, shellCmd, opts) { return client(ref).execCaptureBytes(shellCmd, opts); },
   terminal(ref, cmd, size) { return client(ref).terminal(cmd, size); },
 };
