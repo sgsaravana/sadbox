@@ -265,3 +265,29 @@ jobs:
           done
           echo "could not push the version bump to main" >&2
           exit 1
+
+      # The one thing the release cannot do with GITHUB_TOKEN: write to the tap
+      # repository. Set TAP_TOKEN (a fine-grained personal access token with
+      # contents: write on sgsaravana/homebrew-tap) to turn this on; without it
+      # the step says so and the formula only lands on main. See
+      # packaging/homebrew/README.md.
+      - name: Publish the Homebrew tap
+        env:
+          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+          TAP_REPO: ${{ vars.TAP_REPO || 'sgsaravana/homebrew-tap' }}
+        run: |
+          set -euo pipefail
+          new="${TAG#v}"
+          if [ -z "${TAP_TOKEN:-}" ]; then
+            echo "::notice::TAP_TOKEN is not set — the formula stays on main; see packaging/homebrew/README.md"
+            exit 0
+          fi
+          # The bump step leaves the formula at this release unless main was
+          # already ahead of the tag (then there is nothing to publish).
+          if ! grep -q "^  version \"$new\"" packaging/homebrew/sadbox.rb; then
+            echo "the formula is not at $new — leaving the tap alone"
+            exit 0
+          fi
+          tap="$RUNNER_TEMP/homebrew-tap"
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/${TAP_REPO}.git" "$tap"
+          ./scripts/publish-tap.sh "$tap"

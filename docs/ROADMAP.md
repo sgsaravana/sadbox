@@ -22,7 +22,7 @@
 | Network | VMs boot with no NIC; all egress goes through the proxy over a published unix socket. Block-by-default with time-boxed approvals; allow/block rules (global or per-project); header rewrites; persistent request log (7 days by default); one-click internet cutoff; rules derived from vault bindings. |
 | Ports and links | Port forwards (sign-in or open), named host routes `<name>.<domain>`, one-way project links `<name>.sadbox.internal:<port>` — all carried by one guest relay per VM, not a process per connection. |
 | UI / auth / ops | Home overview, live vitals and resource graphs (3m–12h), network panel (Activity/Rules/Header rules), vaults, agents, settings; password sign-in; `sadbox setup`/`doctor`/`service`; `sadbox update` with checksum verification. |
-| Distribution | Release workflow (macOS/Linux arm64+x64, Windows launcher), `install.sh`, Homebrew formula, Caddy LAN guide, self-update. |
+| Distribution | Release workflow (macOS/Linux arm64+x64, Windows launcher), `install.sh`, Homebrew tap (published by the release workflow once `TAP_TOKEN` is set), Caddy LAN guide, self-update. |
 
 ### Platforms
 
@@ -88,7 +88,10 @@ bounded database growth). Phase 2 shipped in v0.6.17–v0.6.18: the source archi
 streams into the guest, push compares size/mtime before hashing,
 `.sadboxignore` and plain-folder excludes apply, the editor polls less and
 fetches only what it shows, provisioning batches its guest round trips, idle
-loops are on demand, and the detail/activity/terminal UI does less work. Of
+loops are on demand, and the detail/activity/terminal UI does less work. The
+Phase 1 leftovers followed: Ace is deferred on the editor page (the page paints
+before the editor arrives), and the schema is applied once per database inside
+one transaction, gated by `PRAGMA user_version`. Of
 Phase 3, A-01 shipped in v0.7.0 (the guest agent carries every macOS guest
 operation) and A-02 is built (one guest relay per VM for forwards, routes and
 links; `SADBOX_PERSISTENT_RELAY=0` restores the per-connection `exec` bridge for
@@ -104,7 +107,8 @@ old images). A-03 (disk overlays/snapshots, image build caching), A-04
 4. Database backup (Litestream or periodic snapshots).
 5. Scale measurements: 10+ idle VMs, 1–2 GB repositories.
 6. CH snapshot/restore (Linux) and a faster create than the 2 GB disk copy.
-7. Publish the Homebrew tap; Windows one-click installer / distro image.
+7. Homebrew tap one-time setup (tap repository + `TAP_TOKEN`); Windows
+   one-click installer / distro image.
 8. Named-route public shape (domain + wildcard DNS/cert + Caddy) and TLS-correct
    forward links.
 

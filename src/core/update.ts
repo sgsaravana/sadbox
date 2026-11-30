@@ -235,7 +235,7 @@ export async function runUpdate(opts: UpdateOptions, log = (s: string) => consol
     log(`→ Homebrew install; running brew upgrade sadbox (${VERSION} → ${latest})`);
     const r = Bun.spawn(["brew", "upgrade", "sadbox"], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
     if (await r.exited !== 0) {
-      throw new Error("brew upgrade sadbox failed. If it came from a tap: brew upgrade sgsaravana/tap/sadbox");
+      throw new Error("brew upgrade sadbox failed. If it came from the tap, run: brew upgrade sgsaravana/tap/sadbox");
     }
   } else {
     const assetName = assetFor();
