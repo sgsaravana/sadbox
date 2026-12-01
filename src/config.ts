@@ -61,6 +61,18 @@ export const config = {
   // in to sadbox unless it is opened to anyone (net/forwards.ts). Set
   // SADBOX_FORWARD_HOST=localhost to keep them on this machine only.
   forwardHost: process.env.SADBOX_FORWARD_HOST ?? "0.0.0.0",
+  // The scheme the UI's links open a forward with. The forward listener is
+  // plain HTTP/TCP (it has no certificate of its own), so `http` is the truth
+  // and the default — a link that works from the UI whatever scheme the UI
+  // itself is on. `auto` follows the UI's own scheme (X-Forwarded-Proto) for a
+  // reverse proxy that terminates TLS for the forward ports too, and `https`
+  // forces it. A proxy can only front a forward port if sadbox is not using
+  // the public address for it, so pair either with
+  // SADBOX_FORWARD_HOST=127.0.0.1 (packaging/caddy/Caddyfile.example).
+  forwardScheme: (() => {
+    const v = (process.env.SADBOX_FORWARD_SCHEME ?? "http").toLowerCase();
+    return v === "auto" || v === "https" ? v : "http";
+  })(),
   // Named routes: <name>.<routeDomain> → one VM port, all through a single
   // HTTP listener. Empty disables the feature (and SADBOX_ROUTES_PORT is not
   // opened). The listener is loopback-only because a reverse proxy owns the

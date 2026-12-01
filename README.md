@@ -1098,6 +1098,7 @@ go through one relay process per VM rather than a fresh process per connection.
 | `SADBOX_FAST_EXEC` | `1` | Run guest commands through the agent in macOS `container` VMs; the CLI is the fallback for images without it. Set `0` to force the CLI |
 | `SADBOX_PERSISTENT_RELAY` | `1` | Carry forwards, routes and links through one relay process per VM (over the guest agent) instead of one process per connection. Set `0` to force the old `exec` bridge |
 | `SADBOX_PERSISTENT_RELAY_MAX` | `256` | Most connections the guest relay carries at once per VM (8–4096) |
+| `SADBOX_FORWARD_SCHEME` | `http` | Scheme the UI opens a port forward with. `http` matches the listener (it is plain HTTP); `auto` follows the UI's own scheme, for a reverse proxy that terminates TLS for the forward ports too; `https` forces it. `auto`/`https` want `SADBOX_FORWARD_HOST=127.0.0.1` so the proxy can own the public address and port |
 | `SADBOX_KVM_OVERLAY` | `raw` | Linux/KVM only: `qcow2` would keep each project's disk as an overlay on the image's (needs `qemu-img`). Not usable yet: Cloud Hypervisor v54 rejects a qcow2 with a backing file — see `docs/TODO.md` |
 
 ### Network proxy and isolation
@@ -1218,7 +1219,16 @@ On a project's detail view these are three tabs of one **Access** card:
     or another non-HTTP server, or an API that another forward's browser code
     calls (a `fetch` from one port to another sends no cookies). Click the
     lock on a forward to switch it.
-  Either way the port is plain HTTP/TCP, not behind a reverse proxy's TLS.
+  Either way the port is **plain HTTP/TCP**: a forward has no certificate of
+  its own, so its link says `http://…` even when the UI is on `https://…`
+  (`SADBOX_FORWARD_SCHEME`). A browser on an https UI is allowed to follow that
+  as a top-level navigation, but nothing on the https page can `fetch` it
+  (mixed content), and a client with HSTS or "always use HTTPS" upgrades it and
+  fails. For TLS to an HTTP app, use a **named route** — it has a hostname of
+  its own and the wildcard certificate already covers it. A forward can be put
+  behind TLS too, at the price of one Caddy block per port
+  ([`packaging/caddy/Caddyfile.example`](packaging/caddy/Caddyfile.example),
+  Option C).
 - **Project links** (VM to VM): VMs cannot reach each other or the host, so
   one project calling another — a UI's server-side code calling an API in
   another VM — needs a link. On the calling project's detail view, under
@@ -1627,7 +1637,10 @@ Notes:
 - **Only route 7070 and (for named routes) 7072.** Port 7071 is the egress proxy
   for older VMs that still sit on a network (new ones use a private socket
   instead); it refuses any client that is not a project VM and must not be
-  proxied.
+  proxied. A port forward listens on its own host port and speaks plain HTTP;
+  to serve one over TLS, give it a block of its own
+  ([`packaging/caddy/Caddyfile.example`](packaging/caddy/Caddyfile.example),
+  Option C).
 - Use a **dedicated hostname** (or the root), not a subpath — sadbox serves its
   assets and API from `/`. Named routes are the supported way to put apps on
   the same domain (each on its own hostname).
@@ -1646,7 +1659,10 @@ Notes:
   opened to anyone is raw TCP that anyone who can reach this machine can use.
   Named routes avoid this for HTTP apps by going through Caddy's TLS, but they
   need `SADBOX_ROUTE_DOMAIN` and a wildcard DNS record/certificate; they are
-  HTTP/WebSockets only, and a path form is not supported.
+  HTTP/WebSockets only, and a path form is not supported. A forward can be
+  fronted by TLS instead — one Caddy block per port, with
+  `SADBOX_FORWARD_HOST=127.0.0.1` and `SADBOX_FORWARD_SCHEME=auto` (Caddyfile
+  example, Option C).
 - Platforms: Apple silicon Macs on macOS 26+, Intel Macs (built, see
   [Supported platforms](#supported-platforms)), and Linux with KVM. On Linux:
   - Creating a project copies the image's disk (about 2 GB), which takes a few seconds on ext4.

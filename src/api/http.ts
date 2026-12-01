@@ -241,10 +241,12 @@ export function startServer() {
         if (!f) return new Response("no such port forward", { status: 404 });
         let hostname = "localhost";
         try { hostname = new URL(`http://${uiHost}`).hostname; } catch {}
-        // behind Caddy/TLS the UI is https, and the forward is served on the
-        // same hostname, so open it over the scheme the browser used (the same
-        // X-Forwarded-Proto rule as a named route)
-        const scheme = req.headers.get("x-forwarded-proto") === "https" ? "https" : url.protocol.slice(0, -1);
+        // The forward's own listener is plain HTTP, so the link is http unless
+        // the operator terminates TLS in front of the forward ports
+        // (SADBOX_FORWARD_SCHEME=auto|https); see net/forwards.ts.
+        const scheme = config.forwardScheme === "auto"
+          ? (req.headers.get("x-forwarded-proto") === "https" ? "https" : url.protocol.slice(0, -1))
+          : config.forwardScheme;
         const base = `${scheme}://${hostname}:${f.host_port}`;
         const next = safeNext(url.searchParams.get("next"));
         const location = f.access === "open" ? base + next

@@ -70,13 +70,41 @@ describe("/forwards/:id/open", () => {
     expect((await fetch(`http://127.0.0.1:${f.host_port}/page`)).status).toBe(401);
   });
 
-  test("behind a TLS proxy the forward opens over https, on the UI's host", async () => {
+  test("behind a TLS proxy the forward still opens over http by default: its own listener is plain", async () => {
     const f = await add("open");
     const r = await fetch(`${base}/forwards/${f.id}/open`, {
       headers: { cookie, "x-forwarded-proto": "https", "x-forwarded-host": "sadbox.internal.example.com" },
       redirect: "manual",
     });
-    expect(r.headers.get("location")).toBe(`https://sadbox.internal.example.com:${f.host_port}/`);
+    // a top-level navigation to http is allowed; https here would be refused
+    // until a proxy terminates TLS on the forward's port
+    expect(r.headers.get("location")).toBe(`http://sadbox.internal.example.com:${f.host_port}/`);
+  });
+
+  test("SADBOX_FORWARD_SCHEME=auto follows the UI's scheme, on the UI's host", async () => {
+    const before = config.forwardScheme;
+    config.forwardScheme = "auto";
+    try {
+      const f = await add("open");
+      const r = await fetch(`${base}/forwards/${f.id}/open`, {
+        headers: { cookie, "x-forwarded-proto": "https", "x-forwarded-host": "sadbox.internal.example.com" },
+        redirect: "manual",
+      });
+      expect(r.headers.get("location")).toBe(`https://sadbox.internal.example.com:${f.host_port}/`);
+      // a plain-http UI still gets a plain-http link
+      const direct = await fetch(`${base}/forwards/${f.id}/open`, { headers: { cookie }, redirect: "manual" });
+      expect(direct.headers.get("location")).toBe(`http://localhost:${f.host_port}/`);
+    } finally { config.forwardScheme = before; }
+  });
+
+  test("SADBOX_FORWARD_SCHEME=https links https even from a plain-http UI", async () => {
+    const before = config.forwardScheme;
+    config.forwardScheme = "https";
+    try {
+      const f = await add("open");
+      const r = await fetch(`${base}/forwards/${f.id}/open`, { headers: { cookie }, redirect: "manual" });
+      expect(r.headers.get("location")).toBe(`https://localhost:${f.host_port}/`);
+    } finally { config.forwardScheme = before; }
   });
 
   test("an open forward is just its address", async () => {

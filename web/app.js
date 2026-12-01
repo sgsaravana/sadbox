@@ -2750,8 +2750,9 @@ async function renderPorts(id) {
   setConnCount("ports", data.forwards.length);
   if (!data.forwards.length) { el.innerHTML = `<div class="empty">no ports forwarded</div>`; return; }
   el.innerHTML = data.forwards.map((f) => {
-    // a sign-in forward is opened through the UI, which hands the browser its pass
-    const url = f.access === "open" ? `http://${location.hostname}:${f.host_port}` : `/forwards/${f.id}/open`;
+    // both kinds open through the UI: it hands a sign-in forward its pass, and
+    // it knows the scheme the forward is reached on (SADBOX_FORWARD_SCHEME)
+    const url = `/forwards/${f.id}/open`;
     const other = f.access === "open" ? "signin" : "open";
     return `<div class="rule">
       <span class="ract ${f.active ? "allow" : "block"}">${f.active ? "up" : "down"}</span>

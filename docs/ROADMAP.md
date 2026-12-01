@@ -1,6 +1,6 @@
 # sadbox — Roadmap
 
-> **Status: v0.7.3 (2026-11-30).** Everything described here as shipped is on
+> **Status: v0.7.6 (2026-12-01).** Everything described here as shipped is on
 > `main`. What is still open — verification runs, the rest of the performance
 > pass and the feature backlog — is tracked with task-level detail in
 > [`TODO.md`](TODO.md).
@@ -13,14 +13,14 @@
 |---|---|
 | Isolation | Every project is a real microVM: Apple `container` on Apple silicon, `vfkit`/Virtualization.framework on Intel Macs and as an opt-in on Apple silicon with macOS 15, Cloud Hypervisor on Linux/KVM. One `ProjectDriver` boundary, three drivers. |
 | Supervisor | Bun + TypeScript single binary, SQLite, REST + WS API, PTY bridge, MITM egress proxy. macOS (launchd), Linux (systemd user unit) and docker compose. |
-| Projects | Create from a local git folder, a plain folder (committed in the VM), an empty workdir, or a git URL; rebuild; stop/start; idle timeouts; per-VM CPU/memory/disk; defaults in Settings. |
-| Terminal | xterm.js ⇄ WS ⇄ PTY ⇄ guest `exec` ⇄ tmux, one browser tab per project, survives supervisor restarts. |
+| Projects | Create from a local git folder, a plain folder (committed in the VM), an empty workdir, or a git URL; rebuild; stop/start; idle timeouts; per-VM CPU/memory/disk; defaults in Settings. A project can also be given a git remote or a local folder after it was created — including an empty one, once its workdir is made a repository. |
+| Terminal | xterm.js ⇄ WS ⇄ PTY ⇄ guest `exec` ⇄ tmux, one browser tab per project, survives supervisor restarts; on a phone, swipes scroll (tmux copy mode) and a key row above the keyboard sends Esc, Tab, arrows, ^C and ^D. |
 | Editor | Browser editor with file tree, stage/commit/push/branch switch/stash/discard, conflict guards against the agent's edits. |
 | Sync | git-bundle sync-back to the source folder (uncommitted work included), connect a folder to a cloned project, push the folder into a running VM, env files never copied in. |
 | Secrets / vaults | AES-256-GCM at rest; variables and secrets, per-item project access; **proxy** items exist only as placeholders in the VM and are swapped by the proxy (headers, optionally URL/body; responses redacted); **fetch** items are read on demand (`sadbox-vault`); every reveal/fetch is logged. |
 | Agents | Claude Code login owned and refreshed by sadbox (VMs hold placeholders); omp/opencode API keys captured into the vault; per-project agent history kept across rebuild/destroy, returned to a new project of the same name. |
 | Network | VMs boot with no NIC; all egress goes through the proxy over a published unix socket. Block-by-default with time-boxed approvals; allow/block rules (global or per-project); header rewrites; persistent request log (7 days by default); one-click internet cutoff; rules derived from vault bindings. |
-| Ports and links | Port forwards (sign-in or open), named host routes `<name>.<domain>`, one-way project links `<name>.sadbox.internal:<port>` — all carried by one guest relay per VM, not a process per connection. |
+| Ports and links | Port forwards (sign-in or open), named host routes `<name>.<domain>`, one-way project links `<name>.sadbox.internal:<port>` — all carried by one guest relay per VM, not a process per connection. Forward links follow the scheme the operator chose for them (`SADBOX_FORWARD_SCHEME`), since a forward port is plain HTTP of its own. |
 | UI / auth / ops | Home overview, live vitals and resource graphs (3m–12h), network panel (Activity/Rules/Header rules), vaults, agents, settings; password sign-in; `sadbox setup`/`doctor`/`service`; `sadbox update` with checksum verification. |
 | Distribution | Release workflow (macOS/Linux arm64+x64, Windows launcher), `install.sh`, Homebrew tap (published by the release workflow once `TAP_TOKEN` is set), Caddy LAN guide, self-update. |
 
@@ -53,8 +53,18 @@
   stream, PTY and stats call goes through the agent over a published socket
   instead of the `container` CLI; the CLI stays as the fallback), the MIT
   licence and third-party notices, release checksum and sidebar fixes.
-- **next release:** the guest relay (A-02) — one process per VM carrying
-  forwards, named routes and links, instead of one per connection.
+- **v0.7.3:** the guest relay (A-02) — one process per VM carrying forwards,
+  named routes and links, instead of one per connection — and push-based
+  telemetry (A-04), which replaced the detail view's polling with one SSE
+  stream per open project.
+- **v0.7.4–v0.7.6:** the mobile terminal (swipes scroll through tmux copy mode,
+  a key row above the on-screen keyboard, and a page that fits
+  `visualViewport`) and attaching a git remote or a local folder to a project
+  after create (including an empty one, whose workdir can be made a repository
+  from its page).
+- **next release:** forward links follow `SADBOX_FORWARD_SCHEME` instead of
+  assuming http — `http` by default, since a forward port is plain HTTP of its
+  own, with `auto`/`https` and a per-port Caddy recipe for TLS in front.
 
 All of the older phase plans (L0–L7, the vault/credential phases, the Intel
 work) are complete and were removed from this file. Their designs and the
@@ -114,8 +124,9 @@ the loop is hot.
 6. CH snapshot/restore (Linux) and a faster create than the 2 GB disk copy.
 7. Homebrew tap one-time setup (tap repository + `TAP_TOKEN`); Windows
    one-click installer / distro image.
-8. Named-route public shape (domain + wildcard DNS/cert + Caddy) and TLS-correct
-   forward links.
+8. Named-route public shape (domain + wildcard DNS/cert + Caddy). Forward links
+   already follow `SADBOX_FORWARD_SCHEME`; a forward port over TLS is one Caddy
+   block per port (Caddyfile example, Option C).
 
 Path-based named routes are deliberately **not** planned: they break
 root-absolute URLs and put the app on the UI's origin, where it could call
