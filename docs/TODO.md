@@ -17,6 +17,8 @@ cheap half of A-03 (image/disk caching) land next. Most useful first.
   - [ ] create a project, run `claude` in the browser terminal, approve its
         network requests
   - [ ] open a port forward and a named route; sync changes back to the host
+  - [ ] use the terminal from a phone: swipe up and down to reach earlier
+        output (tmux copy mode), and the key row sends ^C, Tab and the arrows
   - [ ] reboot: the service comes back and the project starts
   - [ ] the same with docker compose (`docker compose run --rm sadbox sadbox setup`, `up -d`)
 - [ ] **Run the Windows 11/WSL 2 acceptance checklist.** The beta merged and
