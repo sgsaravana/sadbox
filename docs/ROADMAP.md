@@ -72,6 +72,10 @@
 - **v0.7.8:** **Restore…** puts a workdir backup back into the VM (and keeps the
   work it replaced), and a **stop** copies the workdir when anything in it is
   newer than the last copy — the cover for changes made outside an agent.
+- **next release:** a copy on a timer — every running project whose workdir
+  changed (`SADBOX_BACKUP_EVERY_MIN`), and the supervisor's own SQLite database
+  at boot and daily (`SADBOX_DB_BACKUP_*`, `VACUUM INTO` into
+  `<data dir>/backups/db/`).
 
 All of the older phase plans (L0–L7, the vault/credential phases, the Intel
 work) are complete and were removed from this file. Their designs and the

@@ -264,11 +264,15 @@ Built and on `main` (host-based routes):
       it is newer than the last copy (a marker file in the guest, since
       `find -newermt @epoch` is not portable). That covers a `sed`, a `rm` or a
       bad script, which no agent journal sees.
-- [ ] **A snapshot while running.** A VM that never stops — a long-lived one
-      left up for days — is only covered by the stop copy and the
-      rebuild/destroy copy. A periodic snapshot (say every hour, skipped when
-      nothing changed) would close that, at the cost of writing a tar of the
-      workdir while the VM is busy.
+- [x] **A snapshot while running.** Every `SADBOX_BACKUP_EVERY_MIN` (60) each
+      running project's workdir is copied if anything in it is newer than its
+      last copy — same per-project marker as a stop, so an unchanged project
+      costs one `find`. A pass never overlaps itself, and a project already
+      being copied (a stop racing it) is left to that copy.
+- [x] **The supervisor's own database.** `VACUUM INTO` a copy at boot and every
+      `SADBOX_DB_BACKUP_HOURS` (24) into `<data dir>/backups/db/`, keeping
+      `SADBOX_DB_BACKUP_KEEP` (7). Not Litestream: no streaming, but no extra
+      dependency either, and a consistent copy of a live WAL database.
 
 ## Feature backlog
 
@@ -280,8 +284,8 @@ Built and on `main` (host-based routes):
       file, and the proxy env, reach new shells only.
 - [ ] **Workdir `.env` writer.** Placeholder lines in `~/workdir/.env` for apps
       that read `.env` directly (sadbox-managed keys only).
-- [ ] **DB backup.** Litestream (or periodic snapshot) of the SQLite file
-      (`research/07`).
+- [x] **DB backup.** A periodic `VACUUM INTO` copy (above); Litestream for
+      continuous replication is still an option if a day of loss is too much.
 - [ ] **Scale measurements.** RAM/balloon behavior with 10+ idle VMs; workdir
       copy-in throughput for 1–2 GB repos (open questions #4, #5).
 - [ ] **L7: snapshots.** CH snapshot/restore for near-instant resume (Linux).
