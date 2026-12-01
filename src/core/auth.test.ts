@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, statSync } from "fs";
 import { join } from "path";
 import { config } from "../config";
@@ -12,12 +12,18 @@ const authFile = join(config.dataDir, "auth.json");
 const req = (headers: Record<string, string> = {}, url = "http://localhost:7070/api/projects") =>
   new Request(url, { headers });
 
+// The API tests set config.password and do not put it back; this suite is about
+// the stored password, so it must not inherit one (test files share a process).
+const beforePassword = config.password;
 beforeEach(() => {
+  config.password = undefined;
   rmSync(authFile, { force: true });
   rmSync(initialPasswordFile(), { force: true });
   db.run("DELETE FROM sessions");
   resetThrottle();
 });
+
+afterAll(() => { config.password = beforePassword; });
 
 async function fails(p: Promise<unknown>): Promise<AuthError> {
   try { await p; } catch (e) { expect(e).toBeInstanceOf(AuthError); return e as AuthError; }
