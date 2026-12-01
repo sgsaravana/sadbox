@@ -236,6 +236,28 @@ Built and on `main` (host-based routes):
       `brew install sgsaravana/tap/sadbox` works. `TAP_TOKEN` must be rotated
       before it expires (the release log says when it is unset).
 
+## Never lose a workdir
+
+- [x] **A rebuild or a destroy copies the workdir out first.** `core/backups.ts`
+      streams `tar -cf - .` from the workdir to
+      `<data dir>/backups/<project>/<iso>.tar` (never buffered in the
+      supervisor), keeps the newest `SADBOX_BACKUP_KEEP` (3), and both actions
+      refuse to go on when that copy fails — a second, explicit confirmation
+      (`force`) is the only way past it. The detail view shows how many are kept
+      and where they are. Empty projects benefit most: they have no source to
+      re-create anything from.
+- [x] **`sadbox update` no longer tells people to rebuild.** It says new
+      projects use the new image and that a rebuild replaces the VM's disk
+      (copied out first) — the old line was what emptied an empty VM on
+      2026-12-01.
+- [ ] **Restore from the UI.** The tars are readable (`tar -xf <backup>` into a
+      folder, then Push to VM), but a **Restore** button on the Workdir backups
+      row would be better: extract into a temp folder and push it, confirming
+      the overwrite first.
+- [ ] **A copy on the way in, too.** A change made outside an agent — `sed`,
+      `rm`, a bad script — has no journal. A periodic workdir snapshot (or one
+      on stop) would cover it, at the cost of disk.
+
 ## Feature backlog
 
 - [ ] **Outbound WebSockets through the proxy.** Upgrade passthrough in

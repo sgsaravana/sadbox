@@ -269,7 +269,9 @@ export async function runUpdate(opts: UpdateOptions, log = (s: string) => consol
       const r = Bun.spawn([exe, "setup"], { stdin: "inherit", stdout: "inherit", stderr: "inherit" });
       ok = (await r.exited) === 0;
     } catch {}
-    if (ok) log("✓ base image rebuilt — Rebuild a project to pick it up");
+    // Never suggest a rebuild to "pick up" the image: for an empty project a
+    // rebuild destroys the VM, and it has no source to re-create the work from.
+    if (ok) log("✓ base image rebuilt — new projects use it. Existing VMs keep theirs; a rebuild is the only way to change that, and it replaces the VM's disk (its workdir is copied to this machine first).");
     else log("⚠ the base image was not rebuilt — run `sadbox setup` when Docker is available. Existing VMs keep their agents.");
   }
 
