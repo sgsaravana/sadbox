@@ -301,7 +301,9 @@ export function startServer() {
         }
         let m = p.match(/^\/api\/projects\/([\w-]+)$/);
         if (m && req.method === "DELETE") {
-          await destroyProject(m[1]);
+          // force=1 destroys without first copying the workdir out (the UI asks
+          // a second time when that copy failed)
+          await destroyProject(m[1], { force: url.searchParams.get("force") === "1" });
           return json({ ok: true });
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/details$/);
@@ -363,7 +365,11 @@ export function startServer() {
         m = p.match(/^\/api\/projects\/([\w-]+)\/term\/links$/);
         if (m && req.method === "GET") return json(await terminalLinks(m[1]));
         m = p.match(/^\/api\/projects\/([\w-]+)\/rebuild$/);
-        if (m && req.method === "POST") return json(await rebuildProject(m[1]));
+        if (m && req.method === "POST") {
+          // the workdir is copied to this machine first; force skips that when it fails
+          const b = await req.json().catch(() => ({} as { force?: boolean }));
+          return json(await rebuildProject(m[1], { force: Boolean(b?.force) }));
+        }
         m = p.match(/^\/api\/projects\/([\w-]+)\/(start|stop)$/);
         if (m && req.method === "POST") return json(await (m[2] === "start" ? startProject : stopProject)(m[1]));
         m = p.match(/^\/api\/projects\/([\w-]+)\/memory$/);

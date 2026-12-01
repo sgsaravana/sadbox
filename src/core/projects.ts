@@ -25,6 +25,7 @@ import { ensureBaseImage } from "./baseimage";
 import { isEnvFile } from "./envfiles";
 import { displayHostPath, gitConfigFor, normalizeHostPath } from "./wsl";
 import { copyOutHistory, historyLinkScript, historyOf, historyOwnScript, prepareHistory } from "./history";
+import { backupWorkdir, backupsFor, listBackups } from "./backups";
 import { applyLoginsQuietly, loginTick, purgeProjectLogins } from "./logins";
 import { forgetInspect, forgetVitals, inspectCached, liveStats, liveToolchain, QUERY_TIMEOUT_MS } from "./vitals";
 import { guestProbeSnapshot, invalidateGuestProbe, kv, peekGuestProbe, probeAgeMsOf } from "./probecache";
@@ -993,6 +994,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
   const gitKnown = running && !unresponsive && !probePending && Object.keys(guest).length > 0;
 
   const num = (v: string | undefined) => (v ? Number(v) : null);
+  const kept = listBackups(p.name); // workdir copies this machine holds
   return {
     id: p.id,
     name: p.name,
@@ -1008,6 +1010,9 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     empty: isEmptyProject(p),         // no folder, no remote: repositories are cloned in the terminal
     source_branch: p.source_branch,
     workdir: config.guestWorkdir,
+    backups: kept.slice(0, 3),        // what a rebuild or destroy left behind
+    backup_count: kept.length,
+    backup_dir: backupsFor(p.name),   // where they are kept on this machine
     branch: (guest.git_branch && noteBranch(p.id, guest.git_branch)) || getProject(p.id)?.branch || (isEmptyProject(p) ? null : branchFor(p.name)), // what is checked out now
     base_sha: p.base_sha,
     last_synced_sha: p.last_synced_sha,
@@ -1237,9 +1242,28 @@ async function rescueHistory(p: ProjectRow): Promise<void> {
   }
 }
 
+/** Copy the VM's workdir to the host before it is replaced or removed, and
+ *  refuse when that cannot be done unless the caller insists: for an empty
+ *  project the VM holds the only copy of the work. */
+async function keepWorkdir(p: ProjectRow, what: "rebuild" | "destroy", force?: boolean): Promise<void> {
+  try {
+    const b = await backupWorkdir({ projectId: p.id, name: p.name, ref: refFor(p.name) });
+    if (b === null) logEvent(p.id, `${what}.backup`, "the workdir was empty — nothing to keep");
+    if (b) logEvent(p.id, `${what}.backup`, `workdir kept at ${b.path}`);
+  } catch (e) {
+    const why = e instanceof Error ? e.message : String(e);
+    logEvent(p.id, `${what}.backup.error`, why);
+    if (force) return;
+    throw new Error(
+      `could not copy the workdir to this machine first (${why}), so nothing was ${what === "destroy" ? "destroyed" : "rebuilt"}. ` +
+      `Start the VM and try again — or ${what} anyway, which loses whatever is inside it.`,
+    );
+  }
+}
+
 const destroying = new Set<string>(); // destroy under way: a second click cannot start another
 
-export async function destroyProject(id: string): Promise<void> {
+export async function destroyProject(id: string, opts: { force?: boolean } = {}): Promise<void> {
   const p = getProject(id);
   if (!p) throw new Error("project not found");
   if (p.state === "destroyed") return; // already done: a repeated request is harmless
@@ -1249,6 +1273,7 @@ export async function destroyProject(id: string): Promise<void> {
   try {
     // best effort here: a destroy must always be possible
     await rescueHistory(p).catch(() => {});
+    await keepWorkdir(p, "destroy", opts.force);
     await driver.destroy(refFor(p.name));
     logEvent(id, "destroy.vm", "VM removed");
     purgeProjectVault(id);   // its vault access and placeholders go; the items stay
@@ -1278,8 +1303,10 @@ export async function destroyProject(id: string): Promise<void> {
  *  (local folder re-copied, or git remote re-cloned) with the same settings. The
  *  project row, assigned secrets, and net rules are preserved — only the VM is
  *  rebuilt. A local-mode rebuild picks up the folder's current HEAD; a clone-mode
- *  rebuild re-clones the remote. Unsynced work inside the old VM is lost. */
-export async function rebuildProject(id: string): Promise<ProjectRow> {
+ *  rebuild re-clones the remote. The old VM's workdir is copied to this machine
+ *  first (core/backups.ts), so unsynced work is recoverable rather than lost;
+ *  without that copy the rebuild is refused unless forced. */
+export async function rebuildProject(id: string, opts: { force?: boolean } = {}): Promise<ProjectRow> {
   const p = getProject(id);
   if (!p) throw new Error("project not found");
   if (p.state === "destroyed") throw new Error("project has been destroyed");
@@ -1298,6 +1325,7 @@ export async function rebuildProject(id: string): Promise<ProjectRow> {
   // added to the base after this project — e.g. nvm — land in the fresh VM.
   const image = await resolveImage((m) => logEvent(id, "image", m));
   await rescueHistory(p); // an older VM's agent history, before the VM goes
+  await keepWorkdir(p, "rebuild", opts.force); // …and the workdir, on this machine
   logEvent(id, "rebuild.start", redactLog(
     (empty ? "empty workdir" : cloneMode ? `re-clone ${p.git_remote}` : `re-copy ${p.source_path}`) +
     (image !== p.image ? ` · image ${p.image} → ${image}` : "")));

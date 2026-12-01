@@ -13,7 +13,7 @@
 |---|---|
 | Isolation | Every project is a real microVM: Apple `container` on Apple silicon, `vfkit`/Virtualization.framework on Intel Macs and as an opt-in on Apple silicon with macOS 15, Cloud Hypervisor on Linux/KVM. One `ProjectDriver` boundary, three drivers. |
 | Supervisor | Bun + TypeScript single binary, SQLite, REST + WS API, PTY bridge, MITM egress proxy. macOS (launchd), Linux (systemd user unit) and docker compose. |
-| Projects | Create from a local git folder, a plain folder (committed in the VM), an empty workdir, or a git URL; rebuild; stop/start; idle timeouts; per-VM CPU/memory/disk; defaults in Settings. A project can also be given a git remote or a local folder after it was created — including an empty one, once its workdir is made a repository. |
+| Projects | Create from a local git folder, a plain folder (committed in the VM), an empty workdir, or a git URL; rebuild; stop/start; idle timeouts; per-VM CPU/memory/disk; defaults in Settings. A rebuild and a destroy copy the VM's workdir to this machine first, so unsynced work survives them. A project can also be given a git remote or a local folder after it was created — including an empty one, once its workdir is made a repository. |
 | Terminal | xterm.js ⇄ WS ⇄ PTY ⇄ guest `exec` ⇄ tmux, one browser tab per project, survives supervisor restarts; on a phone, swipes scroll (tmux copy mode) and a key row above the keyboard sends Esc, Tab, arrows, ^C and ^D. |
 | Editor | Browser editor with file tree, stage/commit/push/branch switch/stash/discard, conflict guards against the agent's edits. |
 | Sync | git-bundle sync-back to the source folder (uncommitted work included), connect a folder to a cloned project, push the folder into a running VM, env files never copied in. |
@@ -64,7 +64,10 @@
   from its page).
 - **next release:** forward links follow `SADBOX_FORWARD_SCHEME` instead of
   assuming http — `http` by default, since a forward port is plain HTTP of its
-  own, with `auto`/`https` and a per-port Caddy recipe for TLS in front.
+  own, with `auto`/`https` and a per-port Caddy recipe for TLS in front — and a
+  rebuild or a destroy copies the VM's workdir to this machine first
+  (`~/.sadbox/backups/`, the newest `SADBOX_BACKUP_KEEP` kept), refusing to go on
+  when that copy fails.
 
 All of the older phase plans (L0–L7, the vault/credential phases, the Intel
 work) are complete and were removed from this file. Their designs and the

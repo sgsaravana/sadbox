@@ -993,12 +993,12 @@ document.addEventListener("click", async (e) => {
       await updateToolFromUi(b.dataset.updateTool, b.dataset.project);
     } else if (b.dataset.rebuild) {
       const what = b.dataset.empty === "1"
-        ? `The VM is destroyed and an empty one takes its place: the repositories cloned in it go too — push what you want to keep first.`
-        : `The VM is destroyed and recreated from the project's original source (local folder re-copied, or git remote re-cloned). Unsynced work inside the VM will be lost.`;
-      if (confirm(`Rebuild "${b.dataset.name}"? ${what} The agents' conversation history is kept.`)) {
+        ? `The VM is destroyed and an empty one takes its place: the repositories cloned in it go too.`
+        : `The VM is destroyed and recreated from the project's original source (local folder re-copied, or git remote re-cloned); unsynced work inside it does not come back.`;
+      if (confirm(`Rebuild "${b.dataset.name}"? ${what} The VM's workdir is copied to this machine first, and the agents' conversation history is kept.`)) {
         b.disabled = true; b.textContent = "Rebuilding…";
         try {
-          await api(`/api/projects/${b.dataset.rebuild}/rebuild`, { method: "POST", body: {} });
+          await rebuildWithBackup(b.dataset.rebuild, false);
           refreshNavTree();
           if (location.hash.startsWith("#project/")) renderDetail(b.dataset.rebuild);
           else refreshProjects();
@@ -1007,7 +1007,7 @@ document.addEventListener("click", async (e) => {
     } else if (b.dataset.destroy) {
       const id = b.dataset.destroy;
       if (destroying.has(id)) return;
-      if (confirm(`Destroy project "${b.dataset.name}"? The VM and any unsynced work in it are deleted. The agents' conversation history is kept, and comes back if you create a project with the same name.`)) {
+      if (confirm(`Destroy project "${b.dataset.name}"? The VM and any work in it are deleted after a copy of its workdir is saved on this machine. The agents' conversation history is kept, and comes back if you create a project with the same name.`)) {
         await destroyWithProgress(id, b.dataset.name || id);
       }
     }
@@ -1016,6 +1016,18 @@ document.addEventListener("click", async (e) => {
     refreshProjects();
   }
 });
+
+// A rebuild copies the workdir to this machine first; when that copy cannot be
+// made the supervisor refuses, and this is the only way past it.
+async function rebuildWithBackup(id, force) {
+  try {
+    await api(`/api/projects/${id}/rebuild`, { method: "POST", body: { force } });
+  } catch (err) {
+    if (force || !/workdir to this machine/i.test(err.message)) throw err;
+    if (!confirm(`${err.message}\n\nRebuild anyway? Everything in the VM's workdir is lost.`)) return;
+    await rebuildWithBackup(id, true);
+  }
+}
 
 // ---- a project's vault dialog: which items it may use ----
 const psec = $("#psec");
@@ -1503,7 +1515,16 @@ async function destroyWithProgress(id, name) {
   poll();
 
   try {
-    await api(`/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
+    const url = `/api/projects/${encodeURIComponent(id)}`;
+    try {
+      await api(url, { method: "DELETE" });
+    } catch (err) {
+      // the supervisor copies the workdir out first and refuses when it cannot;
+      // this is the only way past that, and it is a deliberate second answer
+      if (!/workdir to this machine/i.test(err.message)) throw err;
+      if (!confirm(`${err.message}\n\nDestroy it anyway? Everything in the VM's workdir is lost.`)) throw err;
+      await api(`${url}?force=1`, { method: "DELETE" });
+    }
     stopped = true;
     clearInterval(tick);
     clearTimeout(timer);
@@ -2484,6 +2505,17 @@ function gitRowsHtml(d, state) {
 }
 
 /** Where the workdir came from, in words. */
+// Workdir copies this machine holds: a rebuild or a destroy takes one first, so
+// the work inside the VM outlives the VM.
+function backupsRowHtml(d) {
+  if (!d.backup_count) return "";
+  const last = d.backups?.[0];
+  const when = last ? new Date(last.at).toLocaleString() : "";
+  const size = last ? `${(last.bytes / 1048576).toFixed(last.bytes < 10485760 ? 1 : 0)} MB` : "";
+  return `<dt>Workdir backups</dt><dd>${d.backup_count} kept${last ? ` <span class="hint">· last ${escapeHtml(when)}, ${size}</span>` : ""}` +
+    ` <span class="hint">in <span class="mono">${escapeHtml(d.backup_dir || "")}</span> — <code>tar -xf</code> one into a folder to get its files back</span></dd>`;
+}
+
 function sourceLabel(d) {
   if (d.source_path) return escapeHtml(d.source_path_display || d.source_path);
   if (d.source_kind === "clone") return "git clone";
@@ -2574,6 +2606,7 @@ function paintDetail(d) {
           ${gitRowsHtml(d, state)}
           ${folderRowHtml(d, state)}
           <dt>Workdir (in VM)</dt><dd class="mono">${escapeHtml(d.workdir)}</dd>
+          ${backupsRowHtml(d)}
           ${workdirReposHtml(d)}
         </dl>
       </div>

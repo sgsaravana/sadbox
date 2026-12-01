@@ -69,6 +69,10 @@ export const config = {
   // forces it. A proxy can only front a forward port if sadbox is not using
   // the public address for it, so pair either with
   // SADBOX_FORWARD_HOST=127.0.0.1 (packaging/caddy/Caddyfile.example).
+  // Workdir backups kept per project: every rebuild and destroy copies the VM's
+  // workdir to <data dir>/backups/<project>/ first (core/backups.ts), and only
+  // the newest few are kept. 0 turns the copy off.
+  backupKeep: envInt("SADBOX_BACKUP_KEEP", 3, 0, 50),
   forwardScheme: (() => {
     const v = (process.env.SADBOX_FORWARD_SCHEME ?? "http").toLowerCase();
     return v === "auto" || v === "https" ? v : "http";

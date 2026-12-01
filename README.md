@@ -1054,9 +1054,15 @@ over vsock instead.
   A **Rebuild** action destroys the VM and recreates it from the
   project's original source (local folder re-copied at its current HEAD, or the
   git remote re-cloned), keeping the project's vault access, network rules,
-  agent history and logins; unsynced work inside the old VM is lost. Rebuild uses the **current** base
-  image, so a project created before a tool was baked in (e.g. opencode) picks
-  it up on rebuild.
+  agent history and logins. The old VM's **workdir is copied to this machine
+  first** (`~/.sadbox/backups/<project>/`, the newest `SADBOX_BACKUP_KEEP`
+  kept), so unsynced work is recoverable rather than lost; if that copy cannot
+  be made the rebuild stops instead of destroying it, and only a second,
+  explicit confirmation goes ahead without it. That matters most for a project
+  created **empty**, which has no source to re-create anything from: a rebuild
+  starts it empty again. **Destroy** takes the same copy first. Rebuild uses the
+  **current** base image, so a project created before a tool was baked in (e.g.
+  opencode) picks it up on rebuild.
 
 ### Performance and tuning
 
@@ -1099,6 +1105,7 @@ go through one relay process per VM rather than a fresh process per connection.
 | `SADBOX_PERSISTENT_RELAY` | `1` | Carry forwards, routes and links through one relay process per VM (over the guest agent) instead of one process per connection. Set `0` to force the old `exec` bridge |
 | `SADBOX_PERSISTENT_RELAY_MAX` | `256` | Most connections the guest relay carries at once per VM (8–4096) |
 | `SADBOX_FORWARD_SCHEME` | `http` | Scheme the UI opens a port forward with. `http` matches the listener (it is plain HTTP); `auto` follows the UI's own scheme, for a reverse proxy that terminates TLS for the forward ports too; `https` forces it. `auto`/`https` want `SADBOX_FORWARD_HOST=127.0.0.1` so the proxy can own the public address and port |
+| `SADBOX_BACKUP_KEEP` | `3` | Workdir backups kept per project: every rebuild and destroy copies the VM's workdir to `<data dir>/backups/<project>/` first. `0` turns the copy off |
 | `SADBOX_KVM_OVERLAY` | `raw` | Linux/KVM only: `qcow2` would keep each project's disk as an overlay on the image's (needs `qemu-img`). Not usable yet: Cloud Hypervisor v54 rejects a qcow2 with a backing file — see `docs/TODO.md` |
 
 ### Network proxy and isolation
