@@ -788,7 +788,12 @@ over vsock instead.
   mouse-reporting mode, and finishing the drag copies it. A selection that is
   just one URL — broken over several rows, panel borders included, or only
   its first row — is copied as the complete link. **⌘C**/**⌘V** (or
-  Ctrl+Shift+C/V) copy the selection and paste.
+  Ctrl+Shift+C/V) copy the selection and paste. On a phone, **swipe up or down
+  to scroll**: tmux scrolls its own history for it (it enters copy mode, which
+  **Esc** or scrolling back to the bottom leaves), and the key row just above
+  the on-screen keyboard sends **Esc**, **Tab**, **^C**, **^D** and the arrow
+  keys, which a phone keyboard cannot type — **⌨** brings the keyboard back
+  after a tap elsewhere.
 - **Editor**: **Editor ↗** opens the project's workdir in its own tab — a
   file tree, tabs, syntax highlighting (One Dark, ~55 languages), find
   (**⌘F**), go-to-file (**⌘P**, over everything git tracks or would add), save

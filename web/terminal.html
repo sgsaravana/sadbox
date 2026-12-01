@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>sadbox terminal</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="any">
@@ -9,16 +9,20 @@
 <link rel="stylesheet" href="/vendor/xterm.css">
 <style>
   html, body { height: 100%; margin: 0; background: #0b0b0f; }
-  body { display: flex; flex-direction: column; }
-  #term { flex: 1; min-height: 0; }
+  body { display: flex; flex-direction: column; height: 100dvh; overscroll-behavior: none; }
+  /* the terminal owns vertical swipes (see the touch handler below) so that a
+     drag scrolls its history instead of the page; pinch-zoom still works */
+  #term { flex: 1; min-height: 0; touch-action: pinch-zoom; }
   .xterm .xterm-viewport { background: #0b0b0f; }
   #toolbar { flex: 0 0 auto; display: flex; align-items: center; gap: 6px;
-             padding: 6px 10px; background: #0e0e15; border-bottom: 1px solid #1c1c28; font: 12px system-ui; }
+             padding: 6px 10px; padding-left: max(10px, env(safe-area-inset-left));
+             padding-right: max(10px, env(safe-area-inset-right));
+             background: #0e0e15; border-bottom: 1px solid #1c1c28; font: 12px system-ui; }
   #toolbar .tlabel { color: #6b7280; font-size: 11px; text-transform: uppercase; letter-spacing: .6px; margin-right: 2px; }
-  #toolbar .tbtn { background: #1a1a24; color: #dbe4ff; border: 1px solid #2a2a35; border-radius: 6px;
-                   padding: 4px 9px; cursor: pointer; font: inherit; }
-  #toolbar .tbtn:hover { border-color: #5b8cff; }
-  #toolbar .tbtn kbd { color: #7c7c94; font-size: 10px; margin-left: 3px; }
+  .tbtn { background: #1a1a24; color: #dbe4ff; border: 1px solid #2a2a35; border-radius: 6px;
+          padding: 4px 9px; cursor: pointer; font: inherit; }
+  .tbtn:hover { border-color: #5b8cff; }
+  .tbtn kbd { color: #7c7c94; font-size: 10px; margin-left: 3px; }
   #toolbar .grow { flex: 1; }
   #reconnect { display: none; }
   #hint { color: #6b7280; font-size: 11px; user-select: none; }
@@ -28,6 +32,22 @@
            font: 12px system-ui; opacity: 0; transition: opacity .15s, transform .15s; pointer-events: none; }
   #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   #toast.warn { background: #4a3f2a; color: #f0dcae; border-color: #7a6a45; }
+
+  /* keys an on-screen keyboard cannot send (Esc, Tab, ^C, arrows). Hidden on a
+     desktop; the bar sits just above the phone's keyboard (see the visual
+     viewport fit below), within thumb reach. */
+  #keys { display: none; flex: 0 0 auto; align-items: center; gap: 4px; padding: 6px 8px;
+          padding-bottom: calc(6px + env(safe-area-inset-bottom));
+          padding-left: max(8px, env(safe-area-inset-left)); padding-right: max(8px, env(safe-area-inset-right));
+          background: #0e0e15; border-top: 1px solid #1c1c28; font: 12px system-ui;
+          overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  #keys::-webkit-scrollbar { display: none; }
+  #keys .tbtn { flex: 0 0 auto; min-width: 36px; min-height: 34px; padding: 6px 6px; font-size: 13px; }
+  #keys .ksep { flex: 0 0 auto; align-self: stretch; width: 1px; margin: 3px 1px; background: #2a2a35; }
+  @media (any-pointer: coarse) {
+    #keys { display: flex; }
+    #toast { bottom: calc(56px + env(safe-area-inset-bottom)); }
+  }
 
   /* links found on the terminal screen — open or copy without selecting text */
   #links { display: none; position: fixed; top: 40px; left: 10px; z-index: 30; width: min(640px, calc(100vw - 20px));
@@ -66,6 +86,22 @@
     <button class="tbtn" id="startvm" style="display:none">start VM</button>
   </div>
   <div id="term"></div>
+  <!-- Esc, Tab, control keys and arrows: a phone keyboard has no way to send
+       them. Shown only where the pointer is coarse (see the CSS above). -->
+  <div id="keys">
+    <button class="tbtn" data-k="1b" title="Escape">Esc</button>
+    <button class="tbtn" data-k="09" title="Tab">Tab</button>
+    <span class="ksep"></span>
+    <button class="tbtn" data-k="1b5b44" title="Left">←</button>
+    <button class="tbtn" data-k="1b5b41" title="Up">↑</button>
+    <button class="tbtn" data-k="1b5b42" title="Down">↓</button>
+    <button class="tbtn" data-k="1b5b43" title="Right">→</button>
+    <span class="ksep"></span>
+    <button class="tbtn" data-k="03" title="Ctrl+C — interrupt">^C</button>
+    <button class="tbtn" data-k="04" title="Ctrl+D — end of input">^D</button>
+    <span class="ksep"></span>
+    <button class="tbtn" id="kbd" title="Show the keyboard">Kbd</button>
+  </div>
   <div id="toast">copied</div>
   <div id="links"></div>
   <script src="/vendor/xterm.js"></script>
@@ -103,6 +139,73 @@
       if (fitFrame) return;
       fitFrame = requestAnimationFrame(() => { fitFrame = 0; try { fit.fit(); } catch {} });
     }).observe(document.getElementById("term"));
+
+    // A phone's on-screen keyboard shrinks the visual viewport, not the page, so
+    // the bottom of the page (the key row, the cursor) ends up behind it. Fit the
+    // page to the visual viewport instead; the ResizeObserver above refits the
+    // terminal when it changes. Pinch-zoom leaves the page alone.
+    const vv = window.visualViewport;
+    function fitViewport() {
+      if (!vv || vv.scale !== 1) return;
+      document.body.style.height = `${Math.round(vv.height)}px`;
+    }
+    if (vv) {
+      fitViewport();
+      // the keyboard animates in: wait for it to settle rather than resizing the
+      // pty once per animation frame
+      let vvTimer = 0;
+      vv.addEventListener("resize", () => {
+        clearTimeout(vvTimer);
+        vvTimer = setTimeout(fitViewport, 150);
+      });
+    }
+
+    // --- scrolling with a finger --------------------------------------------
+    // xterm 6 scrolls through wheel events on a custom scrollbar, and a finger
+    // swipe produces none — so the terminal could not be scrolled at all on a
+    // phone. Turn a vertical swipe into the wheel notches xterm already knows:
+    // with tmux's `mouse on` they are forwarded to it, which scrolls its own
+    // history (copy mode). One notch per five lines of finger travel, the amount
+    // tmux moves per notch, so the text keeps up with the finger.
+    const screenEl = term.element.querySelector(".xterm-screen") || term.element;
+    let swipe = null;
+    const endSwipe = () => { swipe = null; };
+    term.element.addEventListener("touchstart", (e) => {
+      swipe = e.touches.length === 1
+        ? { x: e.touches[0].clientX, y: e.touches[0].clientY, acc: 0, vertical: false }
+        : null;
+    }, { passive: true });
+    term.element.addEventListener("touchmove", (e) => {
+      if (!swipe || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dy = swipe.y - t.clientY; // finger up → positive → scroll down
+      if (!swipe.vertical) {
+        if (Math.abs(swipe.x - t.clientX) > 12) { swipe = null; return; } // sideways: not ours
+        if (Math.abs(dy) < 8) return;
+        swipe.vertical = true;
+      }
+      e.preventDefault(); // the terminal owns this gesture
+      swipe.y = t.clientY;
+      swipe.acc += dy;
+      const notch = Math.max(24, (screenEl.clientHeight / Math.max(1, term.rows)) * 5);
+      while (Math.abs(swipe.acc) >= notch) {
+        const down = swipe.acc > 0;
+        swipe.acc += down ? -notch : notch;
+        if (term.modes.mouseTrackingMode === "none") {
+          // nothing has asked for the mouse: scroll this terminal's own buffer
+          term.scrollLines(down ? 5 : -5);
+        } else {
+          // the app has (tmux always does, for `mouse on`): hand it the notch,
+          // and it scrolls its own history — copy mode, for tmux
+          screenEl.dispatchEvent(new WheelEvent("wheel", {
+            deltaY: down ? 1 : -1, deltaMode: 1 /* DOM_DELTA_LINE */,
+            bubbles: true, cancelable: true, clientX: t.clientX, clientY: t.clientY,
+          }));
+        }
+      }
+    }, { passive: false });
+    term.element.addEventListener("touchend", endSwipe, { passive: true });
+    term.element.addEventListener("touchcancel", endSwipe, { passive: true });
 
     // --- clipboard: select-to-copy + ⌘/Ctrl+Shift C/V ------------------------
     const toast = document.getElementById("toast");
@@ -277,6 +380,19 @@
       const b = e.target.closest("[data-tmux]");
       if (b) sendKeys("\x02" + b.dataset.tmux);
     });
+    // the key row: `data-k` is the bytes to send, in hex (1b = Esc, 03 = ^C …)
+    const fromHex = (s) => (s.match(/../g) || []).map((h) => String.fromCharCode(parseInt(h, 16))).join("");
+    document.getElementById("keys").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-k]");
+      if (b) sendKeys(fromHex(b.dataset.k));
+      else if (e.target.closest("#kbd")) term.focus();
+    });
+    // A tap on a toolbar button must not move focus off the terminal: on a phone
+    // that closes the keyboard, and the key row is only useful with it open. The
+    // click still follows a prevented pointerdown.
+    for (const bar of [document.getElementById("toolbar"), document.getElementById("keys")]) {
+      bar.addEventListener("pointerdown", (e) => { if (e.target.closest("button")) e.preventDefault(); });
+    }
 
     term.onData((d) => { sendWs(enc.encode(d)); });
     term.onBinary((d) => { sendWs(Uint8Array.from(d, (c) => c.charCodeAt(0))); });
