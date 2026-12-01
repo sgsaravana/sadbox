@@ -87,10 +87,6 @@ jobs:
     needs: build
     runs-on: macos-26-intel
     timeout-minutes: 45
-    env:
-      SADBOX_DRIVER: vz
-      SADBOX_DATA: ${{ runner.temp }}/sbx
-      SADBOX_VZ_IT: ${{ runner.temp }}/it
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -102,6 +98,9 @@ jobs:
           path: ${{ runner.temp }}
 
       - name: Unpack the disk and the kernel
+        env:
+          SADBOX_DATA: ${{ runner.temp }}/sbx
+          SADBOX_VZ_IT: ${{ runner.temp }}/it
         run: |
           set -euo pipefail
           mkdir -p "$SADBOX_VZ_IT" "$SADBOX_DATA"
@@ -111,9 +110,14 @@ jobs:
       - name: vfkit
         # the pinned, signed download the driver uses — into the artifacts' bin
         # dir, because the test links SADBOX_DATA/vz/{bin,images} to SADBOX_VZ_IT
+        env:
+          SADBOX_VZ_IT: ${{ runner.temp }}/it
         run: bun run scripts/fetch-vfkit.ts "$SADBOX_VZ_IT/vz/bin"
 
       - name: The vz driver on a real VM
+        env:
+          SADBOX_DRIVER: vz
+          SADBOX_VZ_IT: ${{ runner.temp }}/it
         run: |
           SADBOX_VZ_IT_TIMINGS="$RUNNER_TEMP/timings.json" bun test src/driver/vz/vz.it.test.ts
 
@@ -131,6 +135,5 @@ jobs:
       - name: VM logs
         if: failure()
         run: |
-          for f in $(find "$RUNNER_TEMP" /tmp -path '*vms/*' -name '*.log' 2>/dev/null); do
-            echo "--- $f"; tail -40 "$f"
-          done
+          find "$RUNNER_TEMP" /tmp -path '*vms/*' -name '*.log' -print0 2>/dev/null |
+            while IFS= read -r -d '' f; do echo "--- $f"; tail -40 "$f"; done
