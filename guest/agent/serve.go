@@ -22,7 +22,7 @@ func hello() map[string]any {
 }
 
 func serve(c *conn) {
-	defer c.Close()
+	defer c.closeGracefully()
 	t, p, err := c.read()
 	if err != nil || t != fReq {
 		return

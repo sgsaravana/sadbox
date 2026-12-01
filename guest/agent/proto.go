@@ -56,6 +56,20 @@ type request struct {
 	File bool   `json:"file"`
 }
 
+// closeGracefully ends the connection without losing the reply just written. A
+// plain Close() while the client's own frames are still unread (it sends an
+// immediate stdin EOF, for one) makes the kernel reset the connection instead
+// of ending it — and the peer can then lose the last frame, reporting "the
+// agent hung up" rather than the error it should show.
+func (c *conn) closeGracefully() {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+	}
+	_ = c.Conn.SetReadDeadline(time.Now().Add(250 * time.Millisecond))
+	_, _ = io.Copy(io.Discard, c.Conn)
+	_ = c.Close()
+}
+
 type conn struct {
 	net.Conn
 	r   *bufio.Reader
