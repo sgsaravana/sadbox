@@ -509,7 +509,7 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
   // out, so one that cannot be wired to it is a failed create. (On the
   // unenforced NAT network it stays best-effort.)
   try {
-    await installGuestProxy(ref);
+    await installGuestProxy(ref, p);
     logEvent(p.id, "proxy.configure", isolated ? "CA installed, egress only via supervisor" : "CA installed, egress routed via supervisor (not enforced)");
   } catch (e) {
     logEvent(p.id, "proxy.configure.error", String(e));
@@ -1419,7 +1419,7 @@ export async function startProject(id: string): Promise<ProjectRow> {
     // so there it fails the start; on the unenforced NAT network it is
     // best-effort, as at create.
     try {
-      await writeGuestNetEnv(ref);
+      await writeGuestNetEnv(ref, p);
       logEvent(id, "proxy.configure", info.isolated ? "egress only via supervisor" : "egress routed via supervisor (not enforced)");
     } catch (e) {
       logEvent(id, "proxy.configure.error", String(e));

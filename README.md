@@ -887,6 +887,11 @@ over vsock instead.
   the base image via `/api/toolchain`); the detail view's **Tools & apps** card
   probes the *running VM* itself, so an older VM correctly shows which tools
   it's missing.
+- **The VM knows its project's name.** Every shell sources
+  `~/.sadbox/net.env`, which exports `SADBOX_PROJECT` and `SADBOX_PROJECT_ID`,
+  so an agent started in the workdir can call the work by its own name instead
+  of inventing one. It is written at create and again on every start, so an
+  existing VM gets it on its next boot — no rebuild needed.
 
 ### Optional apps
 
