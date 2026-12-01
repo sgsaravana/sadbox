@@ -7,10 +7,12 @@ import { perfOn, perfSnapshot, perfTime, routeKey } from "../perf";
 import { getDriver } from "../driver";
 import type { TerminalHandle } from "../driver/types";
 import { addBinding, applyItem, createItem, deleteBinding, deleteItem, getItem, injectVault, listItems, projectVaultView, revealItem, revokeFetchGrant, setItemProjects, setProjectItems, updateItem } from "../core/vault";
+import { backupsFor, listBackups, restoreBackup } from "../core/backups";
 import { connectSyncFolder, initWorkdirRepo, listProjects, setGitRemote, createProject, destroyProject, getProject, projectDetails, projectEvents, projectResourceHistory, projectResources, refFor, projectsWithLiveState, rebuildProject, setProjectApp, setProjectCpus, setProjectMemory, startProject, stopProject } from "../core/projects";
 import { optionalAppCatalog } from "../core/apps";
 import { syncStatus, syncProject } from "../core/sync";
 import { pushProject } from "../core/push";
+import { invalidateGuestProbe } from "../core/probecache";
 import { terminalLinks } from "../core/links";
 import { getSettings, updateSettings } from "../core/settings";
 import { baseImageToolchain } from "../core/toolchain";
@@ -309,6 +311,24 @@ export function startServer() {
         m = p.match(/^\/api\/projects\/([\w-]+)\/details$/);
         if (m && req.method === "GET") {
           return json(await projectDetails(m[1], { refresh: url.searchParams.get("refresh") === "1" }));
+        }
+        // workdir copies this machine keeps (a rebuild or a destroy makes one,
+        // a stop refreshes it) and putting one back into the VM
+        m = p.match(/^\/api\/projects\/([\w-]+)\/backups$/);
+        if (m && req.method === "GET") {
+          const pj = getProject(m[1]);
+          if (!pj) return json({ error: "project not found" }, 404);
+          return json({ dir: backupsFor(pj.name), backups: listBackups(pj.name) });
+        }
+        m = p.match(/^\/api\/projects\/([\w-]+)\/backups\/([^/]+)\/restore$/);
+        if (m && req.method === "POST") {
+          const pj = getProject(m[1]);
+          if (!pj) return json({ error: "project not found" }, 404);
+          const out = await restoreBackup({
+            projectId: pj.id, name: pj.name, ref: refFor(pj.name), file: decodeURIComponent(m[2]),
+          });
+          invalidateGuestProbe(refFor(pj.name));
+          return json({ ok: true, ...out });
         }
         // the detail view's live usage graph: CPU, memory and disk only
         m = p.match(/^\/api\/projects\/([\w-]+)\/resources$/);

@@ -25,7 +25,7 @@ import { ensureBaseImage } from "./baseimage";
 import { isEnvFile } from "./envfiles";
 import { displayHostPath, gitConfigFor, normalizeHostPath } from "./wsl";
 import { copyOutHistory, historyLinkScript, historyOf, historyOwnScript, prepareHistory } from "./history";
-import { backupWorkdir, backupsFor, listBackups } from "./backups";
+import { backupWorkdir, backupsFor, listBackups, snapshotOnStop } from "./backups";
 import { applyLoginsQuietly, loginTick, purgeProjectLogins } from "./logins";
 import { forgetInspect, forgetVitals, inspectCached, liveStats, liveToolchain, QUERY_TIMEOUT_MS } from "./vitals";
 import { guestProbeSnapshot, invalidateGuestProbe, kv, peekGuestProbe, probeAgeMsOf } from "./probecache";
@@ -1389,6 +1389,10 @@ export async function stopProject(id: string): Promise<ProjectRow> {
   db.query("UPDATE projects SET state = 'stopping' WHERE id = ?").run(id);
   publishState(id, "stopping");
   try {
+    // a stop is the last moment the disk is idle: keep what changed since the
+    // last copy, so work done outside an agent survives what comes next
+    await snapshotOnStop({ projectId: p.id, name: p.name, ref })
+      .catch((e) => logEvent(id, "workdir.backup.error", `before stop: ${e instanceof Error ? e.message : e}`));
     await driver.stop(ref);
     db.query("UPDATE projects SET state = 'stopped' WHERE id = ?").run(id);
     publishState(id, "stopped");

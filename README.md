@@ -1065,7 +1065,12 @@ over vsock instead.
   be made the rebuild stops instead of destroying it, and only a second,
   explicit confirmation goes ahead without it. That matters most for a project
   created **empty**, which has no source to re-create anything from: a rebuild
-  starts it empty again. **Destroy** takes the same copy first. Rebuild uses the
+  starts it empty again. **Destroy** takes the same copy first, and a **Stop**
+  takes one too when the workdir changed since the last copy — which is how
+  work done outside an agent (a `sed`, a `rm`, a script) is covered at all.
+  The detail view's **Workdir backups** row lists them and has a **Restore…**
+  action: it writes a copy back over the workdir (files it does not hold are
+  left alone) and keeps the work it replaced as a new backup first. Rebuild uses the
   **current** base image, so a project created before a tool was baked in (e.g.
   opencode) picks it up on rebuild.
 
@@ -1110,7 +1115,7 @@ go through one relay process per VM rather than a fresh process per connection.
 | `SADBOX_PERSISTENT_RELAY` | `1` | Carry forwards, routes and links through one relay process per VM (over the guest agent) instead of one process per connection. Set `0` to force the old `exec` bridge |
 | `SADBOX_PERSISTENT_RELAY_MAX` | `256` | Most connections the guest relay carries at once per VM (8–4096) |
 | `SADBOX_FORWARD_SCHEME` | `http` | Scheme the UI opens a port forward with. `http` matches the listener (it is plain HTTP); `auto` follows the UI's own scheme, for a reverse proxy that terminates TLS for the forward ports too; `https` forces it. `auto`/`https` want `SADBOX_FORWARD_HOST=127.0.0.1` so the proxy can own the public address and port |
-| `SADBOX_BACKUP_KEEP` | `3` | Workdir backups kept per project: every rebuild and destroy copies the VM's workdir to `<data dir>/backups/<project>/` first. `0` turns the copy off |
+| `SADBOX_BACKUP_KEEP` | `3` | Workdir backups kept per project: a rebuild and a destroy copy the VM's workdir to `<data dir>/backups/<project>/` first, and a stop copies it when something changed. `0` turns the copy off |
 | `SADBOX_KVM_OVERLAY` | `raw` | Linux/KVM only: `qcow2` would keep each project's disk as an overlay on the image's (needs `qemu-img`). Not usable yet: Cloud Hypervisor v54 rejects a qcow2 with a backing file — see `docs/TODO.md` |
 
 ### Network proxy and isolation
@@ -1308,6 +1313,8 @@ On a project's detail view these are three tabs of one **Access** card:
 | PUT/DELETE | `/api/projects/:id/sync-folder` | connect (`{path}`) / disconnect a local folder — for a project cloned from a git URL, or an empty one whose workdir is a repository |
 | PUT | `/api/projects/:id/git-remote` | add or change the workdir's `origin` (`{remote, token?}`); a token becomes a vault item, never enters the VM |
 | POST | `/api/projects/:id/git-init` | make an empty project's workdir a git repository (`git init` on `main`; nothing is committed) |
+| GET | `/api/projects/:id/backups` | the workdir copies kept on this machine (`{dir, backups: [{file, path, bytes, at}]}`), newest first |
+| POST | `/api/projects/:id/backups/:file/restore` | write one of them back over the VM's workdir (files it does not hold are left alone; the work in the VM is copied out first) |
 | GET/PUT | `/api/projects/:id/vault` | the items a project may use, with the placeholder its VM holds for each / set them (`{itemIds}`) |
 | GET/POST | `/api/vault` | list items (no secret values) / create (`{name, value, kind?: "secret"\|"variable", type?: "string"\|"number"\|"json", mode?: "proxy"\|"fetch", inEnv?, askOnFetch?, swapUrl?, swapBody?, bindings?, projectIds?}`) |
 | GET/PATCH/DELETE | `/api/vault/:id` | one item / change it (an empty `value` keeps the old one) / delete it |
