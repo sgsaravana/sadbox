@@ -85,6 +85,47 @@ export const branchFor = (name: string) => `sadbox/${name}`;
  *  the vault's tokens, through the git credential helper — net/guest.ts). */
 export const isEmptyProject = (p: Pick<ProjectRow, "empty">) => p.empty === 1;
 
+/** How a workdir came to be: a local folder, a clone of a remote at create, a
+ *  workdir that was given an origin later, or nothing yet. */
+export type SourceKind = "folder" | "clone" | "workdir" | "empty";
+export function sourceKindOf(p: Pick<ProjectRow, "source_path" | "git_remote" | "source_branch">): SourceKind {
+  if (p.source_path) return "folder";
+  if (!p.git_remote) return "empty";
+  // a clone records the remote's default branch as the base it started from
+  return p.source_branch ? "clone" : "workdir";
+}
+
+/** Repositories the guest probe found in the workdir — the ones cloned into a
+ *  workdir that is not a repository itself: dir, branch, origin. */
+export function reposFromProbe(guest: Record<string, string>): { dir: string; branch: string | null; remote: string | null }[] {
+  return (guest.git_repos ?? "").split("|").filter(Boolean).map((rec) => {
+    const [dir = "", branch = "", remote = ""] = rec.split("\t");
+    return { dir, branch: branch || null, remote: remote || null };
+  }).filter((r) => r.dir);
+}
+
+/** When this supervisor last set a workdir's origin or made it a repository.
+ *  A probe older than that describes the workdir before the change, so it must
+ *  not be read back as "the VM has no origin". */
+const remoteChangedAt = new Map<string, number>();
+
+/** What the VM says about the workdir's origin decides the project's record:
+ *  someone may have added or changed `origin` in the terminal, and that is what
+ *  the page, the vault's token binding and a Rebuild should follow. A workdir
+ *  repository with an origin is also something a Rebuild can come back from, so
+ *  the project is no longer "empty" once it has one. */
+export function remoteAdoption(
+  p: Pick<ProjectRow, "git_remote" | "empty" | "source_path">,
+  vm: { workdirRepo: boolean; origin: string | null },
+): { git_remote: string | null; empty: number } | null {
+  if (!vm.workdirRepo) return null;              // nothing to follow
+  if (vm.origin === p.git_remote) return null;   // the record already agrees
+  // without a folder and an origin there is no source a Rebuild can come back
+  // from, so the project is empty again
+  const empty = p.source_path ? p.empty : vm.origin ? 0 : 1;
+  return { git_remote: vm.origin, empty };
+}
+
 /** Host git is fast; a hook or a network filesystem can still hang it, so a
  *  call is given 60 s and killed rather than holding a request forever. */
 const HOST_GIT_TIMEOUT_MS = 60_000;
@@ -309,6 +350,21 @@ export function logOutput(projectId: string, source: string, text: string): void
   logEvents(projectId, rows);
 }
 
+/** What the workdir is, asked of the running VM: whether it is a repository of
+ *  its own, and the origin it carries. A workdir that is not one (an empty
+ *  project's, with repositories cloned into it) has nothing for the project's
+ *  remote, sync or push to work on. */
+async function workdirRepo(ref: string): Promise<{ repo: boolean; origin: string | null }> {
+  const r = await driver.exec(ref, ["sh", "-c",
+    `cd ${config.guestWorkdir} 2>/dev/null && ` +
+    `if [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ]; then ` +
+    `printf 'repo=1\\n'; printf 'origin=%s\\n' "$(git remote get-url origin 2>/dev/null)"; fi`,
+  ], { timeoutMs: QUERY_TIMEOUT_MS }).catch(() => null);
+  if (!r || r.exitCode !== 0) return { repo: false, origin: null };
+  const g = kv(r.stdout);
+  return { repo: g.repo === "1", origin: g.origin || null };
+}
+
 /** Point the workdir's `origin` at an external remote. Its token, if any, is a
  *  proxy vault item (core/gittoken.ts): git's credential helper signs in with
  *  the placeholder, and the real token never enters the VM. */
@@ -345,8 +401,8 @@ async function cloneIntoWorkdir(ref: string, url: string, name: string, projectI
     `cd ${wd}; ` +
     `git config user.name "sadbox project ${name}"; ` +
     `git config user.email "project@sadbox.local"; ` +
-    `defbr=$(git rev-parse --abbrev-ref HEAD); ` +
-    `base=$(git rev-parse HEAD); ` +
+    `defbr=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || git symbolic-ref --short HEAD 2>/dev/null || echo ""); ` +
+    `base=$(git rev-parse -q --verify HEAD || true); ` +
     `git checkout -q -b ${branchFor(name)}; ` +
     `echo "defbr=$defbr"; echo "base=$base"`;
   const r = await driver.exec(ref, ["sh", "-c", script], { timeoutMs: LONG_TASK_MS }).catch((e) => {
@@ -478,8 +534,10 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
     // clone straight into the workdir (a private repo signs in through the vault)
     const remote = p.git_remote;
     const info = await duringSetup(p.id, () => cloneIntoWorkdir(ref, remote, p.name, p.id));
+    // an empty remote has no commit to start from: the workdir is a repository
+    // with an unborn branch, and the first push makes it real
     db.query("UPDATE projects SET base_sha = ?, last_synced_sha = ?, source_branch = ? WHERE id = ?")
-      .run(info.base, info.base, info.branch, p.id);
+      .run(info.base || null, info.base || null, info.branch, p.id);
   } else {
     let loggedAt = 0;
     const src = await tarSource(p.source_path, (sent) => {
@@ -714,6 +772,17 @@ const GUEST_PROBE = [
   'echo "tmux_clients=$(tmux list-clients -t main 2>/dev/null | wc -l | tr -d \\ )"',
   'echo "uptime=$(cut -d. -f1 /proc/uptime)"',
   `cd ${config.guestWorkdir} 2>/dev/null && echo "git_branch=$(git branch --show-current 2>/dev/null)"`,
+  // the workdir's own repository and the origin it carries. An empty project
+  // gets one later (or clones repositories into the workdir), so what a create
+  // recorded is not the last word — the VM is (see remoteAdoption).
+  `cd ${config.guestWorkdir} 2>/dev/null && if [ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ]; then ` +
+  `printf 'git_root_repo=1\\n'; printf 'git_origin=%s\\n' "$(git remote get-url origin 2>/dev/null)"; fi`,
+  // repositories cloned into a workdir that is not one itself (an empty
+  // project's usual shape): dir, branch and origin each, for the page to show
+  `cd ${config.guestWorkdir} 2>/dev/null && { out=""; for g in */.git */*/.git */*/*/.git; do ` +
+  `[ -e "$g" ] || continue; d=\${g%/.git}; ` +
+  `out="$out|$d\t$(git -C "$d" branch --show-current 2>/dev/null)\t$(git -C "$d" remote get-url origin 2>/dev/null)"; ` +
+  `done; [ -n "$out" ] && printf 'git_repos=%s\\n' "\${out#|}"; }`,
   `echo "workdir_bytes=$(du -sb ${config.guestWorkdir} 2>/dev/null | cut -f1)"`,
   `cd ${config.guestWorkdir} 2>/dev/null && echo "git_dirty=$(git status --porcelain 2>/dev/null | wc -l | tr -d \\ )"`,
   optionalAppProbe(),
@@ -853,7 +922,7 @@ export function startResourceSampler(): void {
 }
 
 async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
-  const p = getProject(id);
+  let p = getProject(id);
   if (!p) throw new Error("project not found");
   const ref = refFor(p.name);
 
@@ -866,6 +935,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
   let guest: Record<string, string> = {};
   let toolchain: ToolInfo[] | null = null;
   let partial = false; // some readings are still on their way — ask again shortly
+  let probePending = false; // the cached probe is empty and one is being taken
   let probeIncomplete = false; // the probe was too slow, but the VM did answer a trivial command
   let unresponsive = false; // up as far as the runtime knows, but not answering
   let probeAgeMs: number | null = null;
@@ -897,7 +967,30 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     ({ stats, cpuPercent } = live);
     toolchain = tc.tools;
     partial = live.pending || tc.pending || probe.pending;
+    probePending = probe.pending;
   }
+
+  // The VM is the source of truth for the workdir's origin: someone may have
+  // added or changed it in the terminal. Record it on the project so the page,
+  // the vault's token binding and a Rebuild follow it (remoteAdoption decides).
+  // A reading taken before the last change made here describes the old workdir,
+  // so it is not allowed to undo that change.
+  const probedAt = probeAgeMs == null ? 0 : Date.now() - probeAgeMs;
+  if (running && !unresponsive && !probePending && Object.keys(guest).length &&
+      probedAt > (remoteChangedAt.get(id) ?? 0)) {
+    const adopted = remoteAdoption(p, {
+      workdirRepo: guest.git_root_repo === "1",
+      origin: guest.git_origin || null,
+    });
+    if (adopted) {
+      logEvent(p.id, "git.remote", `${p.git_remote ? `${p.git_remote} → ` : ""}${adopted.git_remote ?? "none"} (from the VM)`);
+      db.query("UPDATE projects SET git_remote = ?, empty = ? WHERE id = ?").run(adopted.git_remote, adopted.empty, p.id);
+      p = getProject(id)!;
+    }
+  }
+  // whether the guest could be asked at all: an unknown workdir is not "not a
+  // repository", it is a VM that is stopped
+  const gitKnown = running && !unresponsive && !probePending && Object.keys(guest).length > 0;
 
   const num = (v: string | undefined) => (v ? Number(v) : null);
   return {
@@ -911,6 +1004,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     sync_path_display: displayHostPath(p.sync_path ?? ""),
     sync_folder: syncFolderOf(p),     // where Sync back delivers ('' = nowhere yet)
     sync_folder_display: displayHostPath(syncFolderOf(p)),
+    source_kind: sourceKindOf(p),     // folder · clone · workdir · empty
     empty: isEmptyProject(p),         // no folder, no remote: repositories are cloned in the terminal
     source_branch: p.source_branch,
     workdir: config.guestWorkdir,
@@ -954,6 +1048,11 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     git: {
       dirty: num(guest.git_dirty),
       currentBranch: guest.git_branch || null,
+      // the workdir's own repository: null when the VM is not running (unknown)
+      repo: gitKnown ? guest.git_root_repo === "1" : null,
+      origin: gitKnown && guest.git_root_repo === "1" ? (guest.git_origin || null) : null,
+      // repositories cloned into a workdir that is not one itself
+      repos: gitKnown ? reposFromProbe(guest) : [],
     },
   };
 }
@@ -968,12 +1067,22 @@ export async function connectSyncFolder(id: string, path: string | null) {
   const p = getProject(id);
   if (!p || p.state === "destroyed") throw new Error("project not found");
   if (p.source_path) throw new Error("this project was created from a local folder and already syncs there");
-  if (isEmptyProject(p)) throw new Error("an empty project has no repository of its own to sync — push from the repositories you cloned in it");
   if (path == null || !String(path).trim()) {
     db.query("UPDATE projects SET sync_path = NULL WHERE id = ?").run(id);
     await rm(join(config.dataDir, "sync", `${id}.git`), { recursive: true, force: true });
     logEvent(id, "sync.disconnect", p.sync_path ?? "");
     return { sync_path: null, hasBase: null, isGitRepo: null };
+  }
+  // An empty project is empty only until someone works in it: a workdir that is
+  // a repository itself is the project, and its work can go into a folder like
+  // any other. Before that there is nothing git can record. Repositories
+  // cloned into a workdir that is not one stay their own projects.
+  if (isEmptyProject(p)) {
+    const ref = refFor(p.name);
+    if ((await driver.inspect(ref)).state !== "running") throw new Error("start the VM first — a folder receives its workdir's files");
+    if (!(await workdirRepo(ref)).repo) {
+      throw new Error("this VM's workdir is not a git repository yet — make it one on the project page, then connect a folder");
+    }
   }
   const given = normalizeHostPath(String(path));
   if (!existsSync(given)) throw new Error(`folder not found: ${given}`);
@@ -1005,19 +1114,56 @@ export async function setGitRemote(id: string, git: { remote?: string; token?: s
   if (!p || p.state === "destroyed") throw new Error("project not found");
   const remote = String(git.remote ?? "").trim();
   if (!/^https?:\/\//.test(remote)) throw new Error("git remote must be an http(s) URL");
-  // (it would also make a Rebuild clone this remote instead of starting empty)
-  if (isEmptyProject(p)) throw new Error("an empty project's workdir is not a repository — set the remote in the repository you cloned, from the terminal");
   const ref = refFor(p.name);
   if ((await driver.inspect(ref)).state !== "running") throw new Error("start the VM first — the remote is set inside it");
+  // a project created empty has no repository until one is cloned into it or
+  // made there (initWorkdirRepo); the remote goes on the workdir's own one
+  const wd = await workdirRepo(ref);
+  if (!wd.repo) {
+    throw new Error(isEmptyProject(p)
+      ? "this VM's workdir is not a git repository yet — make it one on the project page (or run git init in its terminal), then set the remote"
+      : "this VM's workdir is not a git repository — rebuild it, or clone into it from the terminal");
+  }
   const token = git.token?.trim();
   await migrateGitToken(p); // a token stored the old way: to the vault, out of the VM
   await configureGitRemote(ref, { ...p, git_remote: remote });
   // without a new token, whatever the vault has for the new remote's host signs git in
   if (token) await setProjectGitToken(id, remote, token);
-  db.query("UPDATE projects SET git_remote = ? WHERE id = ?").run(remote, id);
+  // with an origin the project has a source a Rebuild can clone again
+  db.query("UPDATE projects SET git_remote = ?, empty = 0 WHERE id = ?").run(remote, id);
+  remoteChangedAt.set(id, Date.now());
+  invalidateGuestProbe(ref);
+  const b = await driver.exec(ref, ["sh", "-c", `cd ${config.guestWorkdir} && git branch --show-current`]).catch(() => null);
+  if (b?.exitCode === 0 && b.stdout.trim()) noteBranch(id, b.stdout.trim());
   const after = getProject(id)!;
   logEvent(id, "git.remote", `${p.git_remote ? `${p.git_remote} → ` : ""}${remote}${token ? " (with token, kept in the vault)" : ""}`);
   return { git_remote: remote, has_git_token: hasGitToken(after) };
+}
+
+/** Make the workdir a git repository, for a project that was created empty (or
+ *  cloned repositories into it) and worked in before it had one: `git init` on
+ *  `main`. Nothing is committed — the files become uncommitted changes to
+ *  review and commit, in the Files tab or the terminal. Repositories already
+ *  cloned inside stay repositories of their own; git does not track their
+ *  contents from here. */
+export async function initWorkdirRepo(id: string) {
+  const p = getProject(id);
+  if (!p || p.state === "destroyed") throw new Error("project not found");
+  const ref = refFor(p.name);
+  if ((await driver.inspect(ref)).state !== "running") throw new Error("start the VM first — its workdir is inside it");
+  if ((await workdirRepo(ref)).repo) return { repo: true, created: false, branch: getProject(id)?.branch ?? null };
+  const r = await driver.exec(ref, ["sh", "-c",
+    `cd ${config.guestWorkdir} || exit 2; ` +
+    `git init -q -b main || exit 3; ` +
+    `echo "branch=$(git branch --show-current)"`,
+  ], { timeoutMs: LONG_TASK_MS });
+  if (r.exitCode !== 0) throw new Error(`could not make the workdir a repository: ${r.stderr.trim() || `exit ${r.exitCode}`}`);
+  const branch = /^branch=(\S+)$/m.exec(r.stdout)?.[1] || "main";
+  noteBranch(id, branch);
+  logEvent(id, "git.init", `workdir is now a repository on ${branch}`);
+  remoteChangedAt.set(id, Date.now());
+  invalidateGuestProbe(ref);
+  return { repo: true, created: true, branch };
 }
 
 // One app change at a time per project: apt holds a lock, and two installs
@@ -1448,6 +1594,7 @@ export async function projectsWithLiveState() {
     sync_folder: syncFolderOf(r),
     sync_folder_display: displayHostPath(syncFolderOf(r)),
     empty: isEmptyProject(r),
+    source_kind: sourceKindOf(r),
     source_branch: r.source_branch,
     git_remote: r.git_remote,
     has_git_token: tokens.get(r.id) ?? false,

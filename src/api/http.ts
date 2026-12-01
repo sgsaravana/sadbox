@@ -7,7 +7,7 @@ import { perfOn, perfSnapshot, perfTime, routeKey } from "../perf";
 import { getDriver } from "../driver";
 import type { TerminalHandle } from "../driver/types";
 import { addBinding, applyItem, createItem, deleteBinding, deleteItem, getItem, injectVault, listItems, projectVaultView, revealItem, revokeFetchGrant, setItemProjects, setProjectItems, updateItem } from "../core/vault";
-import { connectSyncFolder, listProjects, setGitRemote, createProject, destroyProject, getProject, projectDetails, projectEvents, projectResourceHistory, projectResources, refFor, projectsWithLiveState, rebuildProject, setProjectApp, setProjectCpus, setProjectMemory, startProject, stopProject } from "../core/projects";
+import { connectSyncFolder, initWorkdirRepo, listProjects, setGitRemote, createProject, destroyProject, getProject, projectDetails, projectEvents, projectResourceHistory, projectResources, refFor, projectsWithLiveState, rebuildProject, setProjectApp, setProjectCpus, setProjectMemory, startProject, stopProject } from "../core/projects";
 import { optionalAppCatalog } from "../core/apps";
 import { syncStatus, syncProject } from "../core/sync";
 import { pushProject } from "../core/push";
@@ -384,6 +384,10 @@ export function startServer() {
         if (m && req.method === "PUT") {            // add or change origin on an existing VM
           const b = await req.json();
           return json(await setGitRemote(m[1], { remote: b.remote, token: b.token ? String(b.token) : undefined }));
+        }
+        m = p.match(/^\/api\/projects\/([\w-]+)\/git-init$/);
+        if (m && req.method === "POST") {           // an empty project's workdir as a repository
+          return json(await initWorkdirRepo(m[1]));
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/sync\/status$/);
         if (m && req.method === "GET") return json(await syncStatus(m[1]));

@@ -374,3 +374,22 @@ describe("sync back into a plain folder", () => {
     expect(readdirSync(two).sort()).toEqual(["README.md", "app.js", "feature.js"]);
   });
 });
+
+describe("an empty project that became a repository", () => {
+  test("syncs its workdir into a connected folder", async () => {
+    // start over: an empty workdir made a repository, nothing committed yet
+    for (const e of readdirSync(WD)) rmSync(join(WD, e), { recursive: true, force: true });
+    git(WD, "init", "-q");
+    writeFileSync(join(WD, "app.js"), "v1\n");
+    db.query("UPDATE projects SET empty = 1, base_sha = NULL, last_synced_sha = NULL, source_branch = NULL, git_remote = NULL, sync_path = NULL WHERE id = ?").run(id);
+
+    const folder = dir(`empty-local-${n}`);
+    const connected = await connectSyncFolder(id, folder);
+    expect(connected).toMatchObject({ isGitRepo: false, hasBase: null });
+
+    const s = await syncProject(id);
+    expect(s.applied).toBe("copied");
+    expect(files(folder)).toEqual(["app.js"]);
+    expect(read(folder, "app.js")).toBe("v1\n");
+  });
+});

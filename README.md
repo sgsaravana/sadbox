@@ -745,6 +745,17 @@ over vsock instead.
   the VM — or you **connect a local folder** to it later (detail page → Folder
   & git → *Connect a folder…*) and use **Sync back** like any other project.
   The folder can be a git repository or any other folder.
+  or **(c) empty VM** — neither: the workdir starts empty and repositories are
+  cloned into it from the terminal (signed in by the vault). The page is not
+  stuck that way: it says whether the workdir itself is a repository yet, and
+  offers **Make it a repository…** (a `git init` on `main` — nothing is
+  committed), then **Connect a remote…** and **Connect a folder…** as for the
+  other modes. An `origin` added or changed in the terminal is adopted on the
+  next refresh, so the page, the vault's token binding and a Rebuild follow
+  the VM; a workdir with an origin counts as a source, and a Rebuild re-clones
+  it instead of starting empty. Repositories cloned into a workdir that is not
+  a repository itself are listed on its page with their branch and remote —
+  commit and push those from the terminal.
 - **Env files never enter a VM**: `.env` and `.env.*` (`.env.local`,
   `.env.production`, …) at any depth, and anything under a `.env` directory,
   are left out of every copy into a VM — create, rebuild and push. Put what
@@ -1015,7 +1026,10 @@ over vsock instead.
   counts and attached-terminal count, the branch the VM has checked out now
   and its dirty state (the projects list shows the live branch too; for a
   stopped VM it is the last one seen, kept in the database), and folder/remote
-  info — plus the live **Network** panel (below). The summary row also has a
+  info: where the workdir came from, whether it is a repository of its own
+  (with a way to make it one), its origin, a connected folder, and the
+  repositories cloned into it when it is not — plus the live **Network** panel
+  (below). The summary row also has a
   **Base image** card: the image name, the versions of the tools baked into it
   (Node, npm, nvm, git, ripgrep, jq, tmux) and the project's extra apt packages;
   these are display-only and refresh with the image (`sadbox update` / a
@@ -1269,7 +1283,9 @@ On a project's detail view these are three tabs of one **Access** card:
 | GET | `/api/projects/:id/sync/status` | count of uncommitted files in the VM |
 | PUT | `/api/projects/:id/memory` | `{memoryMB}` — change this VM's memory; a running VM is restarted to take it (disk kept) |
 | PUT | `/api/projects/:id/cpus` | `{cpus}` — change this VM's vCPUs; a running VM is restarted to take it (disk kept) |
-| PUT/DELETE | `/api/projects/:id/sync-folder` | connect (`{path}`) / disconnect a local folder for a project cloned from a git URL |
+| PUT/DELETE | `/api/projects/:id/sync-folder` | connect (`{path}`) / disconnect a local folder — for a project cloned from a git URL, or an empty one whose workdir is a repository |
+| PUT | `/api/projects/:id/git-remote` | add or change the workdir's `origin` (`{remote, token?}`); a token becomes a vault item, never enters the VM |
+| POST | `/api/projects/:id/git-init` | make an empty project's workdir a git repository (`git init` on `main`; nothing is committed) |
 | GET/PUT | `/api/projects/:id/vault` | the items a project may use, with the placeholder its VM holds for each / set them (`{itemIds}`) |
 | GET/POST | `/api/vault` | list items (no secret values) / create (`{name, value, kind?: "secret"\|"variable", type?: "string"\|"number"\|"json", mode?: "proxy"\|"fetch", inEnv?, askOnFetch?, swapUrl?, swapBody?, bindings?, projectIds?}`) |
 | GET/PATCH/DELETE | `/api/vault/:id` | one item / change it (an empty `value` keeps the old one) / delete it |
