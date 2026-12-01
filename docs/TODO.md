@@ -1,14 +1,17 @@
 # TODO
 
-What's left after **v0.7.6** (2026-12-01). Everything shipped through that
+What's left after **v0.7.8** (2026-12-01). Everything shipped through that
 release — macOS and Linux/KVM (v0.5.0), Intel Macs, Windows 11/WSL 2 (v0.6.0),
 vaults, the credential proxy, agent logins/history, network controls, named
 routes, self-update, the whole performance Phase 1–2 pass (Q-01–Q-10,
 S-01–S-06), A-01 (the fast guest agent), A-02 (the guest relay), the Phase 1
 leftovers, the Homebrew tap, the mobile terminal (touch scrolling and the key
-row) and attaching a remote or a folder to an empty project's workdir — is on
-`main`. A-04 (push telemetry) and the cheap half of A-03 (image/disk caching)
-have landed too. Most useful first.
+row), attaching a remote or a folder to an empty project's workdir, forward
+links that follow the scheme their listener serves, workdir backups before a
+rebuild or a destroy (with **Restore…** and a copy on every stop), and the guest
+knowing its own project name (`SADBOX_PROJECT`) — is on `main`. A-04 (push
+telemetry) and the cheap half of A-03 (image/disk caching) have landed too.
+Most useful first.
 
 ## Verify before the next release
 
@@ -233,8 +236,9 @@ Built and on `main` (host-based routes):
 - [x] **Homebrew tap (v0.7.3).** The release workflow publishes
       `packaging/homebrew/sadbox.rb` to `sgsaravana/homebrew-tap` with
       `scripts/publish-tap.sh` after `set-formula.sh`; the tap is live and
-      `brew install sgsaravana/tap/sadbox` works. `TAP_TOKEN` must be rotated
-      before it expires (the release log says when it is unset).
+      `brew install sgsaravana/tap/sadbox` works. `TAP_TOKEN` expires around
+      **early February 2027**: rotate it before then, since a release with it
+      unset skips publishing the tap (the release log says so).
 
 ## Never lose a workdir
 

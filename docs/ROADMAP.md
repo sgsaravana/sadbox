@@ -1,6 +1,6 @@
 # sadbox — Roadmap
 
-> **Status: v0.7.6 (2026-12-01).** Everything described here as shipped is on
+> **Status: v0.7.8 (2026-12-01).** Everything described here as shipped is on
 > `main`. What is still open — verification runs, the rest of the performance
 > pass and the feature backlog — is tracked with task-level detail in
 > [`TODO.md`](TODO.md).
@@ -13,12 +13,12 @@
 |---|---|
 | Isolation | Every project is a real microVM: Apple `container` on Apple silicon, `vfkit`/Virtualization.framework on Intel Macs and as an opt-in on Apple silicon with macOS 15, Cloud Hypervisor on Linux/KVM. One `ProjectDriver` boundary, three drivers. |
 | Supervisor | Bun + TypeScript single binary, SQLite, REST + WS API, PTY bridge, MITM egress proxy. macOS (launchd), Linux (systemd user unit) and docker compose. |
-| Projects | Create from a local git folder, a plain folder (committed in the VM), an empty workdir, or a git URL; rebuild; stop/start; idle timeouts; per-VM CPU/memory/disk; defaults in Settings. A rebuild and a destroy copy the VM's workdir to this machine first, so unsynced work survives them. A project can also be given a git remote or a local folder after it was created — including an empty one, once its workdir is made a repository. |
+| Projects | Create from a local git folder, a plain folder (committed in the VM), an empty workdir, or a git URL; rebuild; stop/start; idle timeouts; per-VM CPU/memory/disk; defaults in Settings. A rebuild and a destroy copy the VM's workdir to this machine first, a stop copies it when something changed, and **Restore…** puts one back. A project can also be given a git remote or a local folder after it was created — including an empty one, once its workdir is made a repository. |
 | Terminal | xterm.js ⇄ WS ⇄ PTY ⇄ guest `exec` ⇄ tmux, one browser tab per project, survives supervisor restarts; on a phone, swipes scroll (tmux copy mode) and a key row above the keyboard sends Esc, Tab, arrows, ^C and ^D. |
 | Editor | Browser editor with file tree, stage/commit/push/branch switch/stash/discard, conflict guards against the agent's edits. |
 | Sync | git-bundle sync-back to the source folder (uncommitted work included), connect a folder to a cloned project, push the folder into a running VM, env files never copied in. |
 | Secrets / vaults | AES-256-GCM at rest; variables and secrets, per-item project access; **proxy** items exist only as placeholders in the VM and are swapped by the proxy (headers, optionally URL/body; responses redacted); **fetch** items are read on demand (`sadbox-vault`); every reveal/fetch is logged. |
-| Agents | Claude Code login owned and refreshed by sadbox (VMs hold placeholders); omp/opencode API keys captured into the vault; per-project agent history kept across rebuild/destroy, returned to a new project of the same name. |
+| Agents | Claude Code login owned and refreshed by sadbox (VMs hold placeholders); omp/opencode API keys captured into the vault; per-project agent history kept across rebuild/destroy, returned to a new project of the same name. The guest's env file carries `SADBOX_PROJECT`, so an agent in the workdir knows the project's name. |
 | Network | VMs boot with no NIC; all egress goes through the proxy over a published unix socket. Block-by-default with time-boxed approvals; allow/block rules (global or per-project); header rewrites; persistent request log (7 days by default); one-click internet cutoff; rules derived from vault bindings. |
 | Ports and links | Port forwards (sign-in or open), named host routes `<name>.<domain>`, one-way project links `<name>.sadbox.internal:<port>` — all carried by one guest relay per VM, not a process per connection. Forward links follow the scheme the operator chose for them (`SADBOX_FORWARD_SCHEME`), since a forward port is plain HTTP of its own. |
 | UI / auth / ops | Home overview, live vitals and resource graphs (3m–12h), network panel (Activity/Rules/Header rules), vaults, agents, settings; password sign-in; `sadbox setup`/`doctor`/`service`; `sadbox update` with checksum verification. |
@@ -62,13 +62,16 @@
   `visualViewport`) and attaching a git remote or a local folder to a project
   after create (including an empty one, whose workdir can be made a repository
   from its page).
-- **next release:** forward links follow `SADBOX_FORWARD_SCHEME` instead of
-  assuming http — `http` by default, since a forward port is plain HTTP of its
-  own, with `auto`/`https` and a per-port Caddy recipe for TLS in front — and a
-  rebuild or a destroy copies the VM's workdir to this machine first
-  (`~/.sadbox/backups/`, the newest `SADBOX_BACKUP_KEEP` kept), refusing to go on
-  when that copy fails, a stop copies it too when something changed outside an
-  agent, and **Restore…** puts one back.
+- **v0.7.7:** forward links follow `SADBOX_FORWARD_SCHEME` instead of assuming
+  http — `http` by default, since a forward port is plain HTTP of its own, with
+  `auto`/`https` and a per-port Caddy recipe for TLS in front; a rebuild and a
+  destroy copy the VM's workdir to this machine first
+  (`~/.sadbox/backups/`, the newest `SADBOX_BACKUP_KEEP` kept) and refuse to go
+  on when that copy fails; `sadbox update` stopped recommending a rebuild; and
+  the guest learned its project's name.
+- **v0.7.8:** **Restore…** puts a workdir backup back into the VM (and keeps the
+  work it replaced), and a **stop** copies the workdir when anything in it is
+  newer than the last copy — the cover for changes made outside an agent.
 
 All of the older phase plans (L0–L7, the vault/credential phases, the Intel
 work) are complete and were removed from this file. Their designs and the
