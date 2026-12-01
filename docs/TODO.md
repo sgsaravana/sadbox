@@ -1,12 +1,14 @@
 # TODO
 
-What's left after **v0.7.3** (2026-11-30). Everything shipped through that
+What's left after **v0.7.6** (2026-12-01). Everything shipped through that
 release — macOS and Linux/KVM (v0.5.0), Intel Macs, Windows 11/WSL 2 (v0.6.0),
 vaults, the credential proxy, agent logins/history, network controls, named
 routes, self-update, the whole performance Phase 1–2 pass (Q-01–Q-10,
 S-01–S-06), A-01 (the fast guest agent), A-02 (the guest relay), the Phase 1
-leftovers and the Homebrew tap — is on `main`. A-04 (push telemetry) and the
-cheap half of A-03 (image/disk caching) land next. Most useful first.
+leftovers, the Homebrew tap, the mobile terminal (touch scrolling and the key
+row) and attaching a remote or a folder to an empty project's workdir — is on
+`main`. A-04 (push telemetry) and the cheap half of A-03 (image/disk caching)
+have landed too. Most useful first.
 
 ## Verify before the next release
 
@@ -198,14 +200,21 @@ Built and on `main` (host-based routes):
 - [x] **Vite host check.** Route creation/provisioning puts the route domain in
       the VM's `__VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS`, so a Vite dev server
       answers on `<name>.<domain>` without a `vite.config.js` edit.
+- [x] **Forward links behind TLS.** `/forwards/:id/open` builds the browser's
+      link, and a forward's own listener is plain HTTP — it has no certificate.
+      `SADBOX_FORWARD_SCHEME` now decides the scheme: `http` (the default, and
+      what the listener actually serves, so the link works from an https UI as a
+      top-level navigation), `auto` (follow the UI's `X-Forwarded-Proto`, for a
+      proxy that terminates TLS for the forward ports too) or `https`. The UI
+      sends *both* kinds of forward through that endpoint now, so an open
+      forward no longer builds `http://<host>:<port>` in the browser. The
+      reverse-proxy recipe (one block per port, `SADBOX_FORWARD_HOST=127.0.0.1`)
+      is Option C in [`packaging/caddy/Caddyfile.example`](../packaging/caddy/Caddyfile.example);
+      a named route stays the simpler way to TLS for an HTTP app.
 - [ ] **Decide the public shape.** Add `SADBOX_ROUTE_DOMAIN` and a wildcard
       DNS record + certificate; add the Caddy block from
       [`packaging/caddy/Caddyfile.example`](../packaging/caddy/Caddyfile.example).
       Without this the feature stays off and opens no port.
-- [ ] **Fix forward/route links behind TLS.** `/forwards/:id/open` still builds
-      `http://host:host_port`; use `X-Forwarded-Proto` so a forward behind
-      Caddy opens over HTTPS. The named-route path already uses the forwarded
-      scheme.
 - [ ] **Path form — deliberately not built.** `sadbox.domain.com/sample`
       breaks root-absolute URLs and puts the app on the UI's origin (it can
       call sadbox's API with your session). If wanted later, put path routes on

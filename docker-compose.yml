@@ -31,6 +31,7 @@ services:
       - SADBOX_PORT
       - SADBOX_PROXY_PORT
       - SADBOX_FORWARD_HOST
+      - SADBOX_FORWARD_SCHEME
       - SADBOX_APPROVAL_TIMEOUT_MS
     init: true # reaps what the VMs leave behind
     restart: unless-stopped

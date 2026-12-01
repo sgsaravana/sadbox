@@ -86,3 +86,33 @@ sadbox.internal.example.com {
 		flush_interval -1  # stream SSE (live network feed) without buffering
 	}
 }
+
+# --- Option C: a port forward over TLS ---------------------------------------
+# A port forward listens on the host port itself and speaks plain HTTP, so the
+# UI's link for it says http://… even when the UI is https://… — fine for a
+# top-level navigation, but a client with HSTS or "always use HTTPS" upgrades
+# and fails, and nothing on the https page can fetch the app.
+#
+# For an HTTP app, a named route (Option A2) is the simpler way to TLS: it has
+# its own hostname and the wildcard certificate already covers it, with no
+# per-port block. A forward needs Caddy to own the public address:port instead,
+# one block per port, with sadbox on loopback and linking the UI's scheme:
+#
+#   SADBOX_FORWARD_HOST=127.0.0.1     # sadbox keeps its listener on loopback
+#   SADBOX_FORWARD_SCHEME=auto        # links follow the UI's https
+#
+# The forward link is <UI host>:<host port>, so the public port must be the same
+# number as the forward's, and Caddy must bind an address other than 127.0.0.1
+# (the LAN or Tailscale address the name resolves to); otherwise both would
+# claim the same socket. Repeat for every forwarded port you want over TLS.
+#
+# https://sadbox.internal.example.com:8080 {
+#   tls { dns cloudflare {env.CLOUDFLARE_API_TOKEN} }
+#   bind 192.168.1.10          # the address the name resolves to, not 127.0.0.1
+#   reverse_proxy 127.0.0.1:8080 {
+#     flush_interval -1        # keep SSE and long-polling apps streaming
+#   }
+# }
+#
+# A forward is HTTP or raw TCP (a database, SSH); raw TCP needs Caddy's layer 4
+# support, which this example does not cover.
