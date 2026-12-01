@@ -119,7 +119,19 @@ jobs:
           SADBOX_DRIVER: vz
           SADBOX_VZ_IT: ${{ runner.temp }}/it
         run: |
-          SADBOX_VZ_IT_TIMINGS="$RUNNER_TEMP/timings.json" bun test src/driver/vz/vz.it.test.ts
+          set -o pipefail
+          SADBOX_VZ_IT_TIMINGS="$RUNNER_TEMP/timings.json" bun test src/driver/vz/vz.it.test.ts \
+            2>&1 | tee "$RUNNER_TEMP/vz-test.log"
+
+      - name: The tests really ran
+        # the suite skips itself when SADBOX_VZ_IT is unset, which would be a
+        # green job that tested nothing; the timings are written only when it ran
+        run: |
+          grep -Eq '[1-9][0-9]* pass' "$RUNNER_TEMP/vz-test.log" \
+            || { echo "::error::vz.it.test.ts did not run (no passing tests)"; tail -40 "$RUNNER_TEMP/vz-test.log"; exit 1; }
+          test -s "$RUNNER_TEMP/timings.json" \
+            || { echo "::error::no timings were written — the suite was skipped"; exit 1; }
+          jq -r '"tests ran; slowest: " + (to_entries | max_by(.value) | "\(.key) \(.value) ms")' "$RUNNER_TEMP/timings.json"
 
       - name: Summary
         if: always()
