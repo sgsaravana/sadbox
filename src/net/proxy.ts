@@ -663,7 +663,16 @@ export function closeProjectSocket(projectId: string): void {
 
 // ---- guest wiring: trust the CA + point tools at the proxy ----
 /** The VM's proxy environment (also the named-route export Vite reads). */
-function netEnvContent(info: { isolated?: boolean; gateway?: string }): string {
+/** The VM's identity as a shell variable pair: an agent started in the workdir
+ *  has no other way to know what the project is called (the hostname is
+ *  `sadbox-<name>`, the cwd is generic), so it invents one — "millrace" instead
+ *  of the project's own name. */
+export interface GuestProject {
+  id: string;
+  name: string;
+}
+
+export function netEnvContent(info: { isolated?: boolean; gateway?: string }, project?: GuestProject): string {
   // A network-less VM reaches the proxy through the relay on its own loopback;
   // a legacy VM on a real network dials the host's address on that network.
   let url: string, noProxy = "localhost,127.0.0.1,::1";
@@ -685,6 +694,10 @@ function netEnvContent(info: { isolated?: boolean; gateway?: string }): string {
     `export REQUESTS_CA_BUNDLE="${config.guestCaBundle}"`,
     `export SSL_CERT_FILE="${config.guestCaBundle}"`,
     `export GIT_SSL_CAINFO="${config.guestCaBundle}"`,
+    ...(project ? [
+      `export SADBOX_PROJECT=${JSON.stringify(project.name)}`,   // what an agent should call the work
+      `export SADBOX_PROJECT_ID=${JSON.stringify(project.id)}`,
+    ] : []),
     ...(routeHosts ? [routeHosts] : []),
     "",
   ].join("\n");
@@ -693,11 +706,11 @@ function netEnvContent(info: { isolated?: boolean; gateway?: string }): string {
 /** Trust the CA, install the guest tools (and relay), and write net.env — one
  *  guest round trip instead of four (S-03). None of it is secret: the CA is
  *  public and net.env holds proxy URLs only. */
-export async function installGuestProxy(ref: string): Promise<void> {
+export async function installGuestProxy(ref: string, project?: GuestProject): Promise<void> {
   if (!caReady()) throw new Error("proxy CA not initialized (is openssl installed?)");
   const ca = caCertPem();
   const info = await driver.inspect(ref);
-  const env = netEnvContent(info);
+  const env = netEnvContent(info, project);
   const caBlock = ca.endsWith("\n") ? ca : `${ca}\n`;
   const envBlock = env.endsWith("\n") ? env : `${env}\n`;
   const script = [
@@ -727,9 +740,9 @@ export async function installGuestProxy(ref: string): Promise<void> {
  *  reads). Also refreshed when a VM starts: the file is written at create, so
  *  a supervisor upgrade that adds a variable (PI_PROXY, say) would otherwise
  *  never reach a project created before it. */
-export async function writeGuestNetEnv(ref: string): Promise<void> {
+export async function writeGuestNetEnv(ref: string, project?: GuestProject): Promise<void> {
   const info = await driver.inspect(ref);
-  const env = netEnvContent(info);
+  const env = netEnvContent(info, project);
   const write = await repeatableGuestExec(
     ref,
     `mkdir -p $(dirname ${config.guestNetEnvFile}) && umask 077 && cat > ${config.guestNetEnvFile}`,
