@@ -2,14 +2,15 @@
 // machine first. For an empty project — no folder, no remote — that copy is the
 // only thing between a rebuild and losing everything.
 import { beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { config } from "../config";
+import { getDriver } from "../driver";
 import { db } from "../db";
 import { makeProject } from "../../test/helpers";
-import { backupWorkdir, backupsFor, listBackups } from "./backups";
-import { destroyProject, rebuildProject, refFor } from "./projects";
+import { backupWorkdir, backupsFor, listBackups, restoreBackup } from "./backups";
+import { destroyProject, rebuildProject, refFor, stopProject } from "./projects";
 
 const WD = process.env.SADBOX_TEST_WORKDIR!;
 const clean = () => { for (const e of readdirSync(WD)) rmSync(join(WD, e), { recursive: true, force: true }); };
@@ -112,5 +113,58 @@ describe("what a rebuild or a destroy keeps", () => {
 describe("where they live", () => {
   test("under the data dir, one folder per project", () => {
     expect(backupsFor("sample")).toBe(join(config.dataDir, "backups", "sample"));
+  });
+});
+
+describe("restoring one", () => {
+  test("writes the backup's files back, leaves what it does not hold, and keeps the work it replaced", async () => {
+    const p = project("bk-restore");
+    writeFileSync(join(WD, "keep.txt"), "v1\n");
+    const b = await backupOf(p);
+    writeFileSync(join(WD, "keep.txt"), "v2\n");
+    writeFileSync(join(WD, "later.txt"), "made after the backup\n");
+    await Bun.sleep(5);
+
+    const r = await restoreBackup({ projectId: p.id, name: p.name, ref: p.ref, file: b!.file });
+    expect(r.entries).toBeGreaterThan(0);
+    expect(readFileSync(join(WD, "keep.txt"), "utf8")).toBe("v1\n");
+    expect(readFileSync(join(WD, "later.txt"), "utf8")).toBe("made after the backup\n");
+    // the work that was in the VM is a backup of its own, taken before the restore
+    const kept = listBackups(p.name);
+    expect(kept).toHaveLength(2);
+    expect(unpack(kept[0].path).get("keep.txt")).toBe("v2\n");
+  });
+
+  test("refuses a name that is not a backup", async () => {
+    const p = project("bk-restore-bad");
+    await expect(restoreBackup({ projectId: p.id, name: p.name, ref: p.ref, file: "../etc/passwd" }))
+      .rejects.toThrow(/not a backup file name/);
+    await expect(restoreBackup({ projectId: p.id, name: p.name, ref: p.ref, file: "nope.tar" }))
+      .rejects.toThrow(/no such backup/);
+  });
+});
+
+describe("a stop", () => {
+  test("keeps the workdir when something is newer than the last copy", async () => {
+    const p = project("bk-stop");
+    writeFileSync(join(WD, "a.txt"), "1\n");
+
+    await stopProject(p.id); // no copy exists yet: one is taken
+    expect(listBackups(p.name)).toHaveLength(1);
+
+    await stopProject(p.id); // nothing changed since it
+    expect(listBackups(p.name)).toHaveLength(1);
+
+    // a change nothing journaled — the case the agent journal cannot cover.
+    // (the stub says "stopped" until the VM is started again, and a stopped
+    // VM's workdir cannot change, so start it before writing)
+    await getDriver().start(p.ref);
+    writeFileSync(join(WD, "a.txt"), "2\n");
+    const future = new Date(Date.now() + 5000);
+    utimesSync(join(WD, "a.txt"), future, future);
+    await stopProject(p.id);
+    const kept = listBackups(p.name);
+    expect(kept).toHaveLength(2);
+    expect(unpack(kept[0].path).get("a.txt")).toBe("2\n");
   });
 });

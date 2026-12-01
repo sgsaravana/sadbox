@@ -250,13 +250,21 @@ Built and on `main` (host-based routes):
       projects use the new image and that a rebuild replaces the VM's disk
       (copied out first) — the old line was what emptied an empty VM on
       2026-12-01.
-- [ ] **Restore from the UI.** The tars are readable (`tar -xf <backup>` into a
-      folder, then Push to VM), but a **Restore** button on the Workdir backups
-      row would be better: extract into a temp folder and push it, confirming
-      the overwrite first.
-- [ ] **A copy on the way in, too.** A change made outside an agent — `sed`,
-      `rm`, a bad script — has no journal. A periodic workdir snapshot (or one
-      on stop) would cover it, at the cost of disk.
+- [x] **Restore from the UI.** The **Workdir backups** row has **Restore…**:
+      it streams the chosen tar into the workdir (`tar -xf - -C` over
+      `execWithStdin`, so it never touches a host temp folder), leaves files the
+      backup does not hold, and copies the work it is about to replace out first
+      — so a restore can be undone too. API: `GET …/backups`,
+      `POST …/backups/:file/restore`.
+- [x] **A copy on the way in, too.** A stop copies the workdir when anything in
+      it is newer than the last copy (a marker file in the guest, since
+      `find -newermt @epoch` is not portable). That covers a `sed`, a `rm` or a
+      bad script, which no agent journal sees.
+- [ ] **A snapshot while running.** A VM that never stops — a long-lived one
+      left up for days — is only covered by the stop copy and the
+      rebuild/destroy copy. A periodic snapshot (say every hour, skipped when
+      nothing changed) would close that, at the cost of writing a tar of the
+      workdir while the VM is busy.
 
 ## Feature backlog
 

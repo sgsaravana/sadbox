@@ -67,7 +67,8 @@
   own, with `auto`/`https` and a per-port Caddy recipe for TLS in front — and a
   rebuild or a destroy copies the VM's workdir to this machine first
   (`~/.sadbox/backups/`, the newest `SADBOX_BACKUP_KEEP` kept), refusing to go on
-  when that copy fails.
+  when that copy fails, a stop copies it too when something changed outside an
+  agent, and **Restore…** puts one back.
 
 All of the older phase plans (L0–L7, the vault/credential phases, the Intel
 work) are complete and were removed from this file. Their designs and the

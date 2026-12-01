@@ -641,6 +641,23 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
     </form>
   </dialog>
 
+  <!-- Put one of the workdir copies this machine keeps back into the VM. -->
+  <dialog id="restore-backup">
+    <form method="dialog">
+      <div class="picker-head">
+        <strong>Restore a workdir backup</strong>
+        <button type="button" id="restore-close">✕</button>
+      </div>
+      <p class="hint" id="restore-hint"></p>
+      <label>Backup <select id="restore-list"></select></label>
+      <p class="hint">Its files are written over the VM's workdir; files it does not hold are left alone. A copy of what is there now is kept first, so this can be undone.</p>
+      <div class="row picker-foot">
+        <span id="restore-status" class="hint"></span>
+        <button type="button" id="restore-go" class="primary">Restore</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="gitremote">
     <form id="gitremote-form" method="dialog">
       <div class="picker-head">

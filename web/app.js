@@ -973,6 +973,8 @@ document.addEventListener("click", async (e) => {
         }
         if (location.hash === `#project/${id}`) await renderDetail(id);
       } finally { b.disabled = false; b.innerHTML = label; }
+    } else if (b.dataset.restore) {
+      await openRestoreBackup(b.dataset.restore);
     } else if (b.dataset.unlinkFolder) {
       if (confirm("Disconnect this folder? Nothing in it is changed; the project just stops syncing there.")) {
         setSyncFolder(b.dataset.unlinkFolder, null);
@@ -1028,6 +1030,46 @@ async function rebuildWithBackup(id, force) {
     await rebuildWithBackup(id, true);
   }
 }
+
+// ---- put a workdir backup back into its VM ----
+const restoreDlg = $("#restore-backup");
+let restoreFor = null;
+
+async function openRestoreBackup(id) {
+  const data = await api(`/api/projects/${id}/backups`).catch((e) => ({ error: e.message }));
+  if (data.error) return alert(data.error);
+  const list = data.backups || [];
+  if (!list.length) return alert("there are no workdir backups for this project yet — a rebuild, a destroy or a stop makes one");
+  restoreFor = id;
+  $("#restore-list").innerHTML = list.map((b) => {
+    const at = new Date(b.at).toLocaleString();
+    const mb = (b.bytes / 1048576).toFixed(b.bytes < 10485760 ? 1 : 0);
+    return `<option value="${escapeHtml(b.file)}">${escapeHtml(at)} — ${mb} MB</option>`;
+  }).join("");
+  $("#restore-hint").textContent = `From ${data.dir}`;
+  $("#restore-status").textContent = "";
+  $("#restore-go").disabled = false;
+  restoreDlg.showModal();
+}
+
+$("#restore-close").onclick = () => restoreDlg.close();
+$("#restore-go").onclick = async () => {
+  const id = restoreFor;
+  const file = $("#restore-list").value;
+  if (!id || !file) return;
+  const go = $("#restore-go");
+  go.disabled = true;
+  $("#restore-status").innerHTML = `<span class="spinner"></span> Restoring…`;
+  try {
+    const r = await api(`/api/projects/${id}/backups/${encodeURIComponent(file)}/restore`, { method: "POST", body: {} });
+    restoreDlg.close();
+    if (location.hash === `#project/${id}`) renderDetail(id);
+    alert(`Restored ${r.entries} entr${r.entries === 1 ? "y" : "ies"} from the backup.${r.kept ? " The work that was there is kept as a new backup." : ""}`);
+  } catch (e) {
+    $("#restore-status").textContent = e.message;
+    go.disabled = false;
+  }
+};
 
 // ---- a project's vault dialog: which items it may use ----
 const psec = $("#psec");
@@ -2513,7 +2555,8 @@ function backupsRowHtml(d) {
   const when = last ? new Date(last.at).toLocaleString() : "";
   const size = last ? `${(last.bytes / 1048576).toFixed(last.bytes < 10485760 ? 1 : 0)} MB` : "";
   return `<dt>Workdir backups</dt><dd>${d.backup_count} kept${last ? ` <span class="hint">· last ${escapeHtml(when)}, ${size}</span>` : ""}` +
-    ` <span class="hint">in <span class="mono">${escapeHtml(d.backup_dir || "")}</span> — <code>tar -xf</code> one into a folder to get its files back</span></dd>`;
+    ` <button class="link-del" data-restore="${d.id}" title="Write one of these back into the VM's workdir">↺ Restore…</button>` +
+    ` <span class="hint">a rebuild or a destroy makes one, a stop refreshes it; kept in <span class="mono">${escapeHtml(d.backup_dir || "")}</span></span></dd>`;
 }
 
 function sourceLabel(d) {

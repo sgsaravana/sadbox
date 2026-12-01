@@ -4,10 +4,13 @@
 // only on that disk. So both copy the workdir out first: a tar on the host,
 // the newest SADBOX_BACKUP_KEEP of them kept per project.
 //
-// Restoring one is the merge of two trees: `tar -xf <backup>` into the workdir
-// (or into a folder, and push it to the VM from the detail view).
+// A stop takes one too, when anything in the workdir is newer than the last copy
+// — that is the only cover for work done outside an agent (a `sed`, a `rm`).
+// Restoring one streams the tar back into the workdir (detail view → Workdir
+// backups → Restore…), which overwrites what the backup holds and leaves the
+// rest; the work it replaces is copied out first, so a restore can be undone.
 import { createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { config } from "../config";
 import { logEvent } from "../db";
 import { getDriver } from "../driver";
@@ -32,6 +35,9 @@ export const backupsFor = (name: string) => join(backupRoot(), name);
 
 // ISO, with the colons swapped for dashes: sorts as it reads
 const stamp = (d = new Date()) => d.toISOString().replace(/[:]/g, "-");
+/** The guest's mark of the last copy: `find -newer` against it is portable
+ *  (BSD and GNU both), where `-newermt @<epoch>` is not. */
+const marker = () => join(dirname(config.guestNetEnvFile), "last-backup");
 
 /** The project's backups, newest first. */
 export function listBackups(name: string): WorkdirBackup[] {
@@ -128,6 +134,61 @@ export async function backupWorkdir(o: BackupOptions): Promise<WorkdirBackup | n
     return null;
   }
   pruneBackups(o.name);
+  // what a stop compares against: anything in the workdir newer than this is
+  // work the last copy does not have
+  await driver.exec(o.ref, ["sh", "-c",
+    `mkdir -p ${dirname(marker())} && touch ${marker()}`], { timeoutMs: 10_000 }).catch(() => {});
   logEvent(o.projectId, "workdir.backup", `${entries.length} entr${entries.length === 1 ? "y" : "ies"}, ${Math.round(bytes / 1024)} KB → ${path}`);
   return { file, path, bytes, at: new Date().toISOString() };
+}
+
+export interface RestoreOptions extends BackupOptions {
+  /** file name inside the project's backup folder */
+  file: string;
+}
+
+/** Put a backup back into the VM's workdir. The tar's own paths decide what is
+ *  written; files the backup does not hold are left alone, and the work that is
+ *  there now is copied out first so a restore can be undone too. Needs the VM;
+ *  a stopped one is started. */
+export async function restoreBackup(o: RestoreOptions): Promise<{ entries: number; kept: WorkdirBackup | null }> {
+  const dir = backupsFor(o.name);
+  if (!/^[0-9A-Za-z][0-9A-Za-z.:_-]*\.tar$/.test(o.file)) throw new Error("not a backup file name");
+  const path = join(dir, o.file);
+  if (!existsSync(path)) throw new Error("no such backup");
+  const entries = tarEntries(path);
+  if (!entries) throw new Error("this backup cannot be read (a torn tar)");
+
+  const state = (await driver.inspect(o.ref)).state;
+  if (state === "unknown") throw new Error("this project's VM no longer exists — rebuild it before restoring into it");
+  if (state !== "running") await driver.start(o.ref);
+
+  // what is in the VM now is as worth keeping as what is going back
+  const kept = await backupWorkdir(o).catch((e) => {
+    logEvent(o.projectId, "workdir.backup.error", `before restore: ${e instanceof Error ? e.message : e}`);
+    return null;
+  });
+  const r = await driver.execWithStdin(
+    o.ref,
+    `tar -xf - -C ${config.guestWorkdir}`,
+    Bun.file(path),
+    { timeoutMs: LONG_TASK_MS },
+  );
+  if (r.exitCode !== 0) throw new Error(`could not unpack the backup in the VM: ${r.stderr.trim() || `exit ${r.exitCode}`}`);
+  logEvent(o.projectId, "workdir.restore", `${entries.length} entr${entries.length === 1 ? "y" : "ies"} from ${o.file}${kept ? ` (the work before it kept at ${kept.path})` : ""}`);
+  return { entries: entries.length, kept: kept ?? null };
+}
+
+/** A stop is a quiet moment: keep the workdir if anything changed since the last
+ *  copy. What an agent wrote is in its own journal; this catches the changes it
+ *  did not make — a `sed`, a `rm`, a script that wrote into the workdir. */
+export async function snapshotOnStop(o: BackupOptions): Promise<WorkdirBackup | null | undefined> {
+  if (config.backupKeep <= 0) return undefined;
+  const state = (await driver.inspect(o.ref)).state;
+  if (state !== "running") return undefined; // nothing to read (a stop path that already went down)
+  const r = await driver.exec(o.ref, ["sh", "-c",
+    `find ${config.guestWorkdir} -newer ${marker()} -print -quit 2>/dev/null`], { timeoutMs: 20_000 }).catch(() => null);
+  // only a clean "nothing is newer" answer skips the copy; a failed query does not
+  if (r && r.exitCode === 0 && !r.stdout.trim()) return null;
+  return await backupWorkdir(o);
 }
