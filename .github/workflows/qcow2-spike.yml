@@ -1,22 +1,12 @@
 # A-03 experiment: is a qcow2 overlay on the image's raw disk a working
-# replacement for the 2.3 GB per-project copy on ext4? It needs Cloud
-# Hypervisor to understand a qcow2 disk with a raw backing file, the guest to
-# write to it, and the writes to survive a stop/start. Not a gate on anything
-# yet: dispatch it (or push to the spike branch) to get the answer, then decide
-# whether SADBOX_KVM_OVERLAY=qcow2 becomes the default.
+# replacement for the 2.3 GB per-project copy on ext4? Answer as of Cloud
+# Hypervisor v54: no — it rejects a qcow2 disk with a backing file
+# ("Unsupported feature" / "Maximum disk nesting depth exceeded"). The workflow
+# stays so a future CH can be tested before the overlay becomes a default.
 name: qcow2 overlay (KVM)
 
 on:
   workflow_dispatch:
-  push:
-    # lets the experiment run from its own branch before it lands; remove this
-    # once the answer is in
-    branches: [perf/qcow2-overlay]
-    paths:
-      - ".github/workflows/qcow2-spike.yml"
-      - "src/driver/vm.ts"
-      - "src/driver/kvm/**"
-      - "images/**"
 
 permissions:
   contents: read

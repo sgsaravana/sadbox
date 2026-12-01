@@ -505,9 +505,10 @@ zero guest processes after warm-up; throughput ≥ the old path; auth unchanged.
 
 **Status: partly shipped.** The caches (4), the BuildKit cache mounts (3) and a
 `/api/perf` measurement of the clone are in. The qcow2 overlay (1) is
-implemented but off by default (`SADBOX_KVM_OVERLAY=qcow2`, needs `qemu-img`)
-and the `qcow2-spike` workflow proves it on a real KVM runner; snapshots (2)
-are not started, and the vz driver boots raw disks only.
+implemented but **fails on the pinned Cloud Hypervisor v54**, which rejects a
+qcow2 disk with a backing file ("Maximum disk nesting depth exceeded"); the
+`qcow2-spike` workflow keeps the experiment for a future CH. Snapshots (2) are
+the next attempt at the same goal, and the vz driver boots raw disks only.
 
 1. Detect reflink support; if unavailable, use a qcow2 overlay (Cloud
    Hypervisor) or a shared read-only base + overlay instead of a full copy.

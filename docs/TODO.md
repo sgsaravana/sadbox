@@ -159,17 +159,17 @@ Phase 0, Phase 1 and Phase 2's copy/push and editor work are on `main`.
         module cache, so a rebuild after adding a tool reuses the downloads.
   - [x] `/api/perf` reports `disk.clone` (ms) and whether a clone was a reflink
         or a full copy (`disk.clone.reflink` / `.copy`).
-  - [ ] **qcow2 overlay on ext4.** Each project still gets a full copy of the
-        disk (about 7 s on ext4). The driver now has the overlay path behind
-        `SADBOX_KVM_OVERLAY=qcow2` (`overlayDisk()` in `driver/vm.ts`; a VM
-        remembers its choice in `vm.json`), and the `qcow2-spike` workflow
-        proves it on a real KVM runner: a copy boots, an overlay on the image's
-        raw disk boots, the guest writes to it, the writes survive stop/start,
-        and the image disk is untouched. **It needs qemu-img (`qemu-utils`).**
-        If the run is green, flip the default for KVM (the vz driver boots raw
-        only, so it stays copy-based) and add `qemu-img` to the Linux
-        requirements/doctor. CH snapshot/restore then builds on the same
-        experiment.
+  - [ ] **Faster create on ext4 — the qcow2 overlay does not work.** The
+        experiment ran on a real KVM runner (the `qcow2-spike` workflow, which
+        stays for the next Cloud Hypervisor): CH **v54 rejects a qcow2 disk with
+        a backing file** — `Unsupported feature` / `Maximum disk nesting depth
+        exceeded` when it opens the overlay — so the overlay path is kept behind
+        `SADBOX_KVM_OVERLAY=qcow2` (needs `qemu-img`) as groundwork, not as a
+        default. The options left, in order of promise: CH snapshot/restore of a
+        booted VM (near-instant create, and v54 supports it for raw disks); a
+        filesystem with reflink (btrfs/xfs) as the documented recommendation; or
+        host-level device-mapper snapshots, which need root. The vz driver boots
+        raw only, so it stays copy-based either way.
 - [x] **Phase 3 — A-04, push telemetry.** One SSE stream per open project
       (`/api/projects/:id/live`): a resources sample on connect and every
       `SADBOX_STATS_MIN_MS` while someone listens, plus state changes the moment

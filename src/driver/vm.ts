@@ -85,7 +85,12 @@ export const qemuImg = () => process.env.SADBOX_QEMU_IMG || "qemu-img";
 /** A qcow2 overlay on the image's raw disk: nothing is copied until the guest
  *  writes, so a create does not move 2.3 GB on a filesystem without reflink
  *  (A-03). The backing file is the image store's disk and must not move while
- *  a VM uses it; qemu-img needs it absolute. */
+ *  a VM uses it; qemu-img needs it absolute.
+ *
+ *  Not usable on the pinned Cloud Hypervisor (v54): it rejects a qcow2 disk
+ *  with a backing file ("Maximum disk nesting depth exceeded"). Kept behind
+ *  SADBOX_KVM_OVERLAY=qcow2 as groundwork for a CH that supports it — the
+ *  qcow2-spike workflow re-tests it. */
 export async function overlayDisk(src: string, dest: string, sizeBytes: number) {
   const t0 = performance.now();
   const size = Math.max(sizeBytes, statSync(src).size);

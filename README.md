@@ -1079,7 +1079,7 @@ go through one relay process per VM rather than a fresh process per connection.
 | `SADBOX_FAST_EXEC` | `1` | Run guest commands through the agent in macOS `container` VMs; the CLI is the fallback for images without it. Set `0` to force the CLI |
 | `SADBOX_PERSISTENT_RELAY` | `1` | Carry forwards, routes and links through one relay process per VM (over the guest agent) instead of one process per connection. Set `0` to force the old `exec` bridge |
 | `SADBOX_PERSISTENT_RELAY_MAX` | `256` | Most connections the guest relay carries at once per VM (8–4096) |
-| `SADBOX_KVM_OVERLAY` | `raw` | Linux/KVM only: `qcow2` keeps each project's disk as an overlay on the image's (no 2.3 GB copy; needs `qemu-img`). Experimental — the `qcow2-spike` workflow is proving it |
+| `SADBOX_KVM_OVERLAY` | `raw` | Linux/KVM only: `qcow2` would keep each project's disk as an overlay on the image's (needs `qemu-img`). Not usable yet: Cloud Hypervisor v54 rejects a qcow2 with a backing file — see `docs/TODO.md` |
 
 ### Network proxy and isolation
 
