@@ -95,7 +95,7 @@ KVM, and on **Windows 11 x64 through WSL 2** (beta; see
 ## Releases
 
 <!-- LATEST_RELEASE:START -->
-**Latest release: [v0.7.6](https://github.com/sgsaravana/sadbox/releases/tag/v0.7.6)** · published 2026-12-01 · [release notes →](https://github.com/sgsaravana/sadbox/releases/tag/v0.7.6)
+**Latest release: [v0.7.7](https://github.com/sgsaravana/sadbox/releases/tag/v0.7.7)** · published 2026-12-01 · [release notes →](https://github.com/sgsaravana/sadbox/releases/tag/v0.7.7)
 <!-- LATEST_RELEASE:END -->
 
 Every release ships prebuilt binaries for macOS/Linux (arm64/x64), the Windows
