@@ -84,7 +84,7 @@ measured results remain in [`research/`](research/README.md),
   recorded as run.
 - Spike D round 2: real short-lived tokens and a real Claude login/refresh
   through the credential proxy.
-- `vz` driver CI on GitHub's Intel macOS runners; arm64 Linux on real KVM.
+- arm64 Linux on real KVM.
 - One driver contract suite for `container`, `kvm` and `vz`.
 - Agent-history round trip in `test/e2e-linux.ts`.
 - The guest relay (A-02) on a real VM: a 100-asset page and an HMR socket

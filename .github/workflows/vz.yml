@@ -1,0 +1,136 @@
+# The Intel Mac driver (src/driver/vz: vfkit over Virtualization.framework) on a
+# real VM. The disk and the guest kernel are built with Docker, and GitHub's
+# macOS runners have Virtualization.framework but no Docker, so a Linux x86_64
+# job builds both and hands them over: the KVM driver's own `sadbox setup` gives
+# the amd64 disk (the two drivers share the image pipeline), and images/kernel
+# gives vmlinuz + initrd.img for the same architecture. The macOS job boots
+# vz.it.test.ts against them.
+#
+# The disk is ~2.9 GB, so this runs weekly, on demand, and on the paths that can
+# change it — not on every push. Swap the runner label for `macos-15-intel` if
+# `macos-26-intel` is not offered to this repository.
+name: vz driver (Intel Mac)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * 1" # Mondays, 05:00 UTC
+  push:
+    paths:
+      - "src/driver/vz/**"
+      - "src/driver/vm.ts"
+      - "src/driver/diskimages.ts"
+      - "guest/agent/**"
+      - "images/**"
+      - "scripts/fetch-vfkit.ts"
+      - ".github/workflows/vz.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # Docker: the disk and the kernel. The macOS runner cannot do either.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: KVM for this user
+        # `sadbox setup` with the KVM driver wants /dev/kvm even though this job
+        # only needs the disk it builds; the udev rule is the same as kvm.yml.
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: guest/agent/go.mod
+          cache-dependency-path: guest/agent/go.sum
+      - run: bun install --frozen-lockfile
+
+      - name: Build the base image and its amd64 disk
+        run: SADBOX_DATA="$RUNNER_TEMP/sbx" bun run src/index.ts setup
+
+      - name: Lay out what the vz driver expects
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/vz"
+          mkdir -p "$out/vz/bin" "$out/vz/images"
+          # the two drivers share diskimages.ts: same ext4, different store
+          cp -a "$RUNNER_TEMP/sbx/kvm/images/." "$out/vz/images/"
+          docker build -o "type=local,dest=$out/vz/bin" images/kernel
+          ls -la "$out/vz/bin" "$out/vz/images"/*
+
+      - name: Pack it
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/vz"
+          tar -czf "$RUNNER_TEMP/vz-vm.tar.gz" vz
+          du -h "$RUNNER_TEMP/vz-vm.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vz-vm
+          path: ${{ runner.temp }}/vz-vm.tar.gz
+          retention-days: 3
+          compression-level: 0 # already gzipped
+
+  test:
+    needs: build
+    runs-on: macos-26-intel
+    timeout-minutes: 45
+    env:
+      SADBOX_DRIVER: vz
+      SADBOX_DATA: ${{ runner.temp }}/sbx
+      SADBOX_VZ_IT: ${{ runner.temp }}/it
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: vz-vm
+          path: ${{ runner.temp }}
+
+      - name: Unpack the disk and the kernel
+        run: |
+          set -euo pipefail
+          mkdir -p "$SADBOX_VZ_IT" "$SADBOX_DATA"
+          tar -xzf "$RUNNER_TEMP/vz-vm.tar.gz" -C "$SADBOX_VZ_IT"
+          ls -la "$SADBOX_VZ_IT/vz/bin" "$SADBOX_VZ_IT/vz/images"/*
+
+      - name: vfkit
+        # the pinned, signed download the driver uses — into the artifacts' bin
+        # dir, because the test links SADBOX_DATA/vz/{bin,images} to SADBOX_VZ_IT
+        run: bun run scripts/fetch-vfkit.ts "$SADBOX_VZ_IT/vz/bin"
+
+      - name: The vz driver on a real VM
+        run: |
+          SADBOX_VZ_IT_TIMINGS="$RUNNER_TEMP/timings.json" bun test src/driver/vz/vz.it.test.ts
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### vz driver — $(sw_vers -productVersion), $(uname -m)"
+            if [ -f "$RUNNER_TEMP/timings.json" ]; then
+              echo '| Step | ms |'; echo '|---|---|'
+              jq -r 'to_entries[] | "| \(.key) | \(.value) |"' "$RUNNER_TEMP/timings.json"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: VM logs
+        if: failure()
+        run: |
+          for f in $(find "$RUNNER_TEMP" /tmp -path '*vms/*' -name '*.log' 2>/dev/null); do
+            echo "--- $f"; tail -40 "$f"
+          done
