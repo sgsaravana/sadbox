@@ -26,6 +26,9 @@ export interface VmSpec {
   uid: number;
   gid: number;
   createdAt: string;
+  /** How the project's disk is kept: a full copy of the image's ("raw", the
+   *  default) or a qcow2 overlay on it (KVM only, A-03). */
+  disk?: "raw" | "qcow2";
 }
 
 /** The VM's spec, or null if there is none (or it is unreadable). */
@@ -75,6 +78,36 @@ export function detached(bin: string, args: string[], log: string): number {
 export async function waitFor(path: string, ms: number): Promise<boolean> {
   for (const until = Date.now() + ms; Date.now() < until; await Bun.sleep(20)) if (existsSync(path)) return true;
   return existsSync(path);
+}
+
+export const qemuImg = () => process.env.SADBOX_QEMU_IMG || "qemu-img";
+
+/** A qcow2 overlay on the image's raw disk: nothing is copied until the guest
+ *  writes, so a create does not move 2.3 GB on a filesystem without reflink
+ *  (A-03). The backing file is the image store's disk and must not move while
+ *  a VM uses it; qemu-img needs it absolute.
+ *
+ *  Not usable on the pinned Cloud Hypervisor (v54): it rejects a qcow2 disk
+ *  with a backing file ("Maximum disk nesting depth exceeded"). Kept behind
+ *  SADBOX_KVM_OVERLAY=qcow2 as groundwork for a CH that supports it — the
+ *  qcow2-spike workflow re-tests it. */
+export async function overlayDisk(src: string, dest: string, sizeBytes: number) {
+  const t0 = performance.now();
+  const size = Math.max(sizeBytes, statSync(src).size);
+  let proc;
+  try {
+    // no lazy_refcounts or other feature bits: the spike is about whether
+    // Cloud Hypervisor's qcow2 reader understands the format at all
+    proc = Bun.spawn([qemuImg(), "create", "-q", "-f", "qcow2", "-F", "raw",
+      "-b", src, dest, String(size)], { stderr: "pipe" });
+  } catch {
+    throw new Error(`qemu-img was not found (${qemuImg()}): install qemu-utils, or set SADBOX_KVM_OVERLAY=raw`);
+  }
+  if (await proc.exited !== 0) {
+    throw new Error(`could not create the qcow2 overlay: ${(await new Response(proc.stderr).text()).trim()}`);
+  }
+  perfTime("disk.overlay", performance.now() - t0);
+  perfCount("disk.overlay");
 }
 
 /** A project's disk: a copy-on-write clone of the image's where the filesystem

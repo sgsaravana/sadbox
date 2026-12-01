@@ -301,7 +301,9 @@ describe("gitStatus", () => {
     put("f.txt", "base\n"); git("add", "-A"); git("commit", "-qm", "base");
     git("checkout", "-q", "-b", "other"); put("f.txt", "theirs\n"); git("commit", "-qam", "theirs");
     git("checkout", "-q", "main"); put("f.txt", "ours\n"); git("commit", "-qam", "ours");
-    Bun.spawnSync(["git", "-C", WD, "merge", "-q", "other"]); // stops on the conflict
+    // with the identity given, as the git() helper does: without one, git
+    // refuses to start the merge on a machine that has no global identity
+    Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", WD, "merge", "-q", "other"]); // stops on the conflict
     expect((await gitStatus(P)).files).toEqual({ "f.txt": "conflict" });
   });
 });

@@ -504,9 +504,11 @@ zero guest processes after warm-up; throughput ≥ the old path; auth unchanged.
 ### A-03 — Disk and image costs
 
 **Status: partly shipped.** The caches (4), the BuildKit cache mounts (3) and a
-`/api/perf` measurement of the clone are in; the qcow2 overlay and snapshots (1,
-2) are not, because they need a real KVM host to prove and the vz driver boots
-raw disks only.
+`/api/perf` measurement of the clone are in. The qcow2 overlay (1) is
+implemented but **fails on the pinned Cloud Hypervisor v54**, which rejects a
+qcow2 disk with a backing file ("Maximum disk nesting depth exceeded"); the
+`qcow2-spike` workflow keeps the experiment for a future CH. Snapshots (2) are
+the next attempt at the same goal, and the vz driver boots raw disks only.
 
 1. Detect reflink support; if unavailable, use a qcow2 overlay (Cloud
    Hypervisor) or a shared read-only base + overlay instead of a full copy.

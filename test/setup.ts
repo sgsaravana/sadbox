@@ -15,6 +15,25 @@ mkdirSync(workdir);
 const guestTools = join(dir, "guest-tools"); // stands in for /usr/local/lib/sadbox in the VM
 const guestSadbox = join(dir, "sadbox-home"); // stands in for /home/agent/.sadbox in the VM
 mkdirSync(guestSadbox);
+const guestBin = join(dir, "guest-bin"); // stands in for /usr/local/bin in the VM
+mkdirSync(guestBin);
+// The guest tools install runs `git config --system`. A runner user cannot
+// write /etc/gitconfig, and Bun does not pass an env var set at preload time
+// to every spawned child, so a shim redirects just that one command to this
+// scratch file. `tmux` is a no-op for the same reason (the CLI runs on the host).
+const gitSystem = join(dir, "gitconfig-system");
+writeFileSync(gitSystem, "");
+const shim = join(dir, "shim.sh");
+writeFileSync(shim, `tmux() { :; }
+git() {
+  if [ "$1" = config ] && [ "$2" = --system ]; then
+    shift 2
+    command git config --file ${gitSystem} "$@"
+  else
+    command git "$@"
+  fi
+}
+`);
 const statsLog = join(dir, "stats.log");
 const containerData = join(dir, "container-data"); // the runtime's own files, per VM
 const bin = join(dir, "container");
@@ -64,7 +83,7 @@ case "$1" in
         case "$last" in *"/home/agent/workdir"*|*"/usr/local/lib/sadbox"*|*"/home/agent/.sadbox"*|true) ;; *) echo "stub: script does not target the workdir, guest tools or sadbox home" >&2; exit 97;; esac
         cd "${workdir}" || exit 98
         # tmux is stubbed out: the snippets must never reach a tmux on this machine
-        exec sh -c "tmux() { :; }; $(printf %s "$last" | sed -e "s#/home/agent/workdir#${workdir}#g" -e "s#/usr/local/lib/sadbox#${guestTools}#g" -e "s#/home/agent/.sadbox#${guestSadbox}#g" -e "s#/home/agent/.bun/bin/bun#${process.execPath}#g")";;
+        exec sh -c ". ${shim}; $(printf %s "$last" | sed -e "s#/home/agent/workdir#${workdir}#g" -e "s#/usr/local/lib/sadbox#${guestTools}#g" -e "s#/usr/local/bin#${guestBin}#g" -e "s#/home/agent/.sadbox#${guestSadbox}#g" -e "s#/home/agent/.bun/bin/bun#${process.execPath}#g")";;
   *) exit 1;;
 esac
 `);

@@ -6,7 +6,8 @@
 // A VM is a folder, so it outlives the supervisor:
 //
 //   ~/.sadbox/kvm/vms/<ref>/vm.json         what it is (image, size, socket, mounts)
-//                         /disk.ext4        its disk
+//                         /disk.ext4        its disk (a copy of the image's)
+//                         /disk.qcow2       …or a qcow2 overlay on it (A-03)
 //                         /ch.pid, *.log, console.log
 //   ~/.sadbox/run/kvm/<id>/api.sock         CH's REST API — answers while the VM is up
 //                         /vsock.sock       the guest's vsock; _1025 gets the agent's "ready"
@@ -24,7 +25,7 @@ import { runDir } from "../../config";
 import { agentClient, awaitAnnouncement, hybridVsock, waitForAgent, type AgentClient } from "../agent";
 import type { ProjectDriver, ProjectInfo, ProjectStats, ServiceStatus } from "../types";
 import {
-  MAX_SOCK_PATH, cloneDisk, detached, exitedWithin, pidAlive, pidOf as pidOfAt, planMounts, readSpec as readSpecAt,
+  MAX_SOCK_PATH, cloneDisk, overlayDisk, detached, exitedWithin, pidAlive, pidOf as pidOfAt, planMounts, readSpec as readSpecAt,
   socketBridges, tail, waitFor, writeSpec as writeSpecAt, type Share, type VmSpec,
 } from "../vm";
 import { diskMeta, diskPath, kvmImages } from "./images";
@@ -41,6 +42,14 @@ const DEFAULT_MEMORY_MB = 2048;
  *  sparse, so only what is written takes space. */
 const DEFAULT_FREE_GB = 32;
 const GiB = 1024 ** 3;
+
+/** Which disk a new VM gets: a full copy of the image's ("raw") or a qcow2
+ *  overlay on it. Raw is the default until the overlay is proven on a KVM host
+ *  (the qcow2 spike workflow); SADBOX_KVM_OVERLAY=qcow2 turns it on, =raw or =0
+ *  forces a copy. A VM keeps the choice it was created with (vm.json). */
+function diskKind(): "raw" | "qcow2" {
+  return (process.env.SADBOX_KVM_OVERLAY || "").toLowerCase() === "qcow2" ? "qcow2" : "raw";
+}
 
 const vmsDir = () => join(kvmDir(), "vms");
 const vmDir = (ref: string) => join(vmsDir(), ref);
@@ -120,7 +129,9 @@ export function chArgs(ref: string, spec: VmSpec, fsSockets: { tag: string; sock
     "--api-socket", `path=${sock(ref, "api.sock")}`,
     "--kernel", kernelPath(),
     "--cmdline", `console=hvc0 root=/dev/vda rw init=/sbin/sadbox-agent sadbox.hostname=${ref} sadbox.announce=${ANNOUNCE_PORT} quiet`,
-    "--disk", `path=${file(ref, "disk.ext4")},image_type=raw`,
+    "--disk", spec.disk === "qcow2"
+      ? `path=${file(ref, "disk.qcow2")},image_type=qcow2`
+      : `path=${file(ref, "disk.ext4")},image_type=raw`,
     "--cpus", `boot=${spec.cpus}`,
     // shared memory: virtiofsd reads the guest's buffers directly
     "--memory", `size=${spec.memoryMB}M${fsSockets.length ? ",shared=on" : ""}`,
@@ -245,6 +256,7 @@ export const kvmDriver: ProjectDriver = {
     if (longest.length > MAX_SOCK_PATH) throw new Error(`the VM's socket paths are too long for a unix socket (${longest}) — set SADBOX_KVM_RUN to a shorter folder`);
     rmSync(vmDir(ref), { recursive: true, force: true });
     mkdirSync(vmDir(ref), { recursive: true, mode: 0o700 });
+    const disk = diskKind();
     const spec: VmSpec = {
       ref, image,
       cpus: opts?.cpus ?? DEFAULT_CPUS,
@@ -253,9 +265,12 @@ export const kvmDriver: ProjectDriver = {
       mounts: opts?.mounts ?? [],
       uid: meta.uid, gid: meta.gid,
       createdAt: new Date().toISOString(),
+      disk,
     };
     try {
-      await cloneDisk(diskPath(image), file(ref, "disk.ext4"), meta.sizeBytes + (opts?.diskGB ?? DEFAULT_FREE_GB) * GiB);
+      const sizeBytes = meta.sizeBytes + (opts?.diskGB ?? DEFAULT_FREE_GB) * GiB;
+      if (disk === "qcow2") await overlayDisk(diskPath(image), file(ref, "disk.qcow2"), sizeBytes);
+      else await cloneDisk(diskPath(image), file(ref, "disk.ext4"), sizeBytes);
       writeSpec(ref, spec);
       if (spec.socket) openBridge(ref, spec.socket);
       await boot(ref);

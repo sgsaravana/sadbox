@@ -241,7 +241,11 @@ export function startServer() {
         if (!f) return new Response("no such port forward", { status: 404 });
         let hostname = "localhost";
         try { hostname = new URL(`http://${uiHost}`).hostname; } catch {}
-        const base = `http://${hostname}:${f.host_port}`;
+        // behind Caddy/TLS the UI is https, and the forward is served on the
+        // same hostname, so open it over the scheme the browser used (the same
+        // X-Forwarded-Proto rule as a named route)
+        const scheme = req.headers.get("x-forwarded-proto") === "https" ? "https" : url.protocol.slice(0, -1);
+        const base = `${scheme}://${hostname}:${f.host_port}`;
         const next = safeNext(url.searchParams.get("next"));
         const location = f.access === "open" ? base + next
           : `${base}${AUTH_PATH}?t=${forwardTicket(req, f.id)}&next=${encodeURIComponent(next)}`;

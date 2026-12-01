@@ -63,7 +63,9 @@ describe("proxy with the network cut off", () => {
     let buf = "";
     s.on("data", (d) => { buf += d; if (buf.includes("\r\n")) { s.destroy(); resolve(buf.split("\r\n")[0]); } });
     s.on("error", reject);
-    setTimeout(() => { s.destroy(); resolve(buf.split("\r\n")[0] || "(no answer)"); }, 3000);
+    // 8 s, not 3: where openssl cannot backdate a leaf (Ubuntu's 3.0, macOS's
+    // LibreSSL) the proxy holds the first HTTPS host until the cert is 5 s old
+    setTimeout(() => { s.destroy(); resolve(buf.split("\r\n")[0] || "(no answer)"); }, 8000);
   });
 
   test("CONNECT is refused before any tunnel opens, and logged", async () => {

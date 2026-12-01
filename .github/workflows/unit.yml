@@ -1,0 +1,69 @@
+# The whole unit suite, on a plain Linux runner. The KVM workflow builds real
+# VMs but runs only src/driver/ (and one wsl test); this covers core, api, net
+# and the app's helpers. The test preload stubs the `container` CLI, so no
+# hypervisor is needed.
+name: Unit tests
+
+on:
+  push:
+    paths:
+      - "src/**"
+      - "web/**"
+      - "test/**"
+      - "bunfig.toml"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/unit.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "web/**"
+      - "test/**"
+      - "bunfig.toml"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/unit.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # the agent and the driver stand-in tests build guest/agent, whose go.mod
+      # asks for a newer Go than the runner image ships; without this they fail
+      # instead of skipping
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: guest/agent/go.mod
+          cache-dependency-path: guest/agent/go.sum
+
+      - name: openssl (the proxy CA and TLS tests use it)
+        run: openssl version
+
+      # a test that runs `git merge` needs an identity; the developer's Mac has
+      # one, a fresh runner does not (the tests that commit set their own)
+      - name: git identity for the tests
+        run: |
+          git config --global user.name "sadbox ci"
+          git config --global user.email "ci@sadbox.invalid"
+
+      - run: bun install --frozen-lockfile
+
+      - name: bun test
+        # a loaded runner is several times slower than a developer's Mac; the
+        # default 5 s per test turned ordinary integration-ish tests into
+        # timeouts there (bunfig has no timeout setting, so it is a flag)
+        run: bun test --timeout 15000
