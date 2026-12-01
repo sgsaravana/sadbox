@@ -201,8 +201,10 @@
             <p class="hint">The VM starts with an empty workdir. Open its terminal and clone one or more
               repositories into it — <code>git clone https://github.com/you/repo.git</code> signs in with the
               vault item bound to that host (tick a <code>GITHUB_TOKEN</code> proxy item below); the VM only ever
-              holds its placeholder. Commit and <code>git push</code> from each repository. A Rebuild starts
-              empty again.</p>
+              holds its placeholder. Commit and <code>git push</code> from each repository. Or work in the
+              workdir itself: its page can make it a repository (<code>git init</code> on <code>main</code>),
+              connect a git remote and a local folder later. A Rebuild starts empty again, or re-clones the
+              origin once one is set.</p>
           </div>
 
           <fieldset id="create-toolchain-fs">

@@ -1,7 +1,8 @@
 // An empty project: no folder, no git remote — repositories are cloned into
 // its workdir from the terminal, signed in by the vault (git credential helper).
 import { beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import type { ServerResponse } from "node:http";
 import { db } from "../db";
@@ -9,7 +10,7 @@ import { makeProject } from "../../test/helpers";
 import { gitCredentialFor } from "../net/credentials";
 import { serveVault } from "../net/vaultfetch";
 import { fileIndex } from "./files";
-import { connectSyncFolder, createProject, getProject, rebuildProject, setGitRemote } from "./projects";
+import { connectSyncFolder, createProject, getProject, initWorkdirRepo, rebuildProject, setGitRemote } from "./projects";
 import { placeholderFor } from "./placeholders";
 import { addBinding, createItem } from "./vault";
 
@@ -37,12 +38,36 @@ describe("create", () => {
   });
 });
 
-describe("what an empty project refuses", () => {
-  test("a git remote of its own, and a folder to sync into", async () => {
+describe("an empty project's workdir, once it is a repository", () => {
+  const git = (...args: string[]) => Bun.spawnSync(["git", "-C", WD, ...args]).stdout.toString().trim();
+
+  test("nothing to attach while it is not one", async () => {
     const id = empty("e-ref");
-    await expect(setGitRemote(id, { remote: "https://github.com/o/r.git" })).rejects.toThrow(/not a repository/);
-    await expect(connectSyncFolder(id, WD)).rejects.toThrow(/no repository of its own/);
-    expect(getProject(id)).toMatchObject({ git_remote: null, sync_path: null });
+    await expect(setGitRemote(id, { remote: "https://github.com/o/r.git" })).rejects.toThrow(/not a git repository/);
+    await expect(connectSyncFolder(id, WD)).rejects.toThrow(/not a git repository/);
+    expect(getProject(id)).toMatchObject({ git_remote: null, sync_path: null, empty: 1 });
+  });
+
+  test("git init on main, then a remote and a folder", async () => {
+    const id = empty("e-mk");
+    expect(await initWorkdirRepo(id)).toEqual({ repo: true, created: true, branch: "main" });
+    expect(git("rev-parse", "--is-inside-work-tree")).toBe("true");
+    expect(git("branch", "--show-current")).toBe("main");
+    expect(await initWorkdirRepo(id)).toMatchObject({ repo: true, created: false });
+    // still empty as a *source* until it has an origin
+    expect(getProject(id)!.empty).toBe(1);
+
+    expect(await setGitRemote(id, { remote: "https://github.com/o/r.git" }))
+      .toMatchObject({ git_remote: "https://github.com/o/r.git" });
+    expect(git("remote", "get-url", "origin")).toBe("https://github.com/o/r.git");
+    expect(getProject(id)).toMatchObject({ empty: 0, git_remote: "https://github.com/o/r.git" });
+
+    const folder = mkdtempSync(join(tmpdir(), "sadbox-folder-"));
+    try {
+      const r = await connectSyncFolder(id, folder);
+      expect(r.sync_path).toBe(realpathSync(folder));
+      expect(getProject(id)!.sync_path).toBe(realpathSync(folder));
+    } finally { rmSync(folder, { recursive: true, force: true }); }
   });
 
   test("a Rebuild does not ask for a source", async () => {

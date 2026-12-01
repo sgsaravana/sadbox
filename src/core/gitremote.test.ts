@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { makeProject } from "../../test/helpers";
-import { getProject, refFor, setGitRemote } from "./projects";
+import { getProject, refFor, remoteAdoption, reposFromProbe, setGitRemote, sourceKindOf } from "./projects";
 
 const WD = process.env.SADBOX_TEST_WORKDIR!;
 const git = (...args: string[]) => Bun.spawnSync(["git", "-C", WD, ...args]).stdout.toString().trim();
@@ -36,5 +36,44 @@ describe("setGitRemote", () => {
       await expect(setGitRemote(id, { remote: "https://github.com/o/r.git" })).rejects.toThrow(/start the VM first/);
     } finally { rmSync(stopped(id), { force: true }); }
     expect(getProject(id)!.git_remote).toBeNull();
+  });
+});
+
+describe("a remote set in the terminal", () => {
+  test("is adopted once the workdir is a repository, and the project stops being empty", () => {
+    const p = { git_remote: null, empty: 1, source_path: "" };
+    expect(remoteAdoption(p, { workdirRepo: false, origin: "https://github.com/o/r.git" })).toBeNull();
+    expect(remoteAdoption(p, { workdirRepo: true, origin: null })).toBeNull();
+    expect(remoteAdoption(p, { workdirRepo: true, origin: "https://github.com/o/r.git" }))
+      .toEqual({ git_remote: "https://github.com/o/r.git", empty: 0 });
+  });
+
+  test("follows a change or a removal, and an agreeing record is left alone", () => {
+    const p = { git_remote: "https://github.com/o/r.git", empty: 0, source_path: "" };
+    expect(remoteAdoption(p, { workdirRepo: true, origin: "https://github.com/o/r.git" })).toBeNull();
+    expect(remoteAdoption(p, { workdirRepo: true, origin: "https://github.com/o/other.git" }))
+      .toEqual({ git_remote: "https://github.com/o/other.git", empty: 0 });
+    // no origin and no folder: nothing left to rebuild from
+    expect(remoteAdoption(p, { workdirRepo: true, origin: null })).toEqual({ git_remote: null, empty: 1 });
+    // a project created from a folder keeps its source either way
+    expect(remoteAdoption({ ...p, source_path: "/tmp/x" }, { workdirRepo: true, origin: null }))
+      .toEqual({ git_remote: null, empty: 0 });
+  });
+});
+
+describe("what the page reads from the guest probe", () => {
+  test("repositories cloned into a workdir that is not one itself", () => {
+    expect(reposFromProbe({})).toEqual([]);
+    expect(reposFromProbe({ git_repos: "app\tmain\thttps://github.com/o/app.git|libs/core\t\t" })).toEqual([
+      { dir: "app", branch: "main", remote: "https://github.com/o/app.git" },
+      { dir: "libs/core", branch: null, remote: null },
+    ]);
+  });
+
+  test("how a workdir was sourced", () => {
+    expect(sourceKindOf({ source_path: "/tmp/x", git_remote: null, source_branch: null })).toBe("folder");
+    expect(sourceKindOf({ source_path: "", git_remote: "https://github.com/o/r.git", source_branch: "main" })).toBe("clone");
+    expect(sourceKindOf({ source_path: "", git_remote: "https://github.com/o/r.git", source_branch: null })).toBe("workdir");
+    expect(sourceKindOf({ source_path: "", git_remote: null, source_branch: null })).toBe("empty");
   });
 });

@@ -736,7 +736,7 @@ async function refreshProjects() {
   el.innerHTML = projects.map((p) => {
     const state = p.state;
     const gitLine = p.git_remote
-      ? `<br>${p.source_path ? "remote" : "cloned from"} ${escapeHtml(p.git_remote)}${p.has_git_token ? " 🔑" : ""}`
+      ? `<br>${p.source_path ? "remote" : p.source_kind === "workdir" ? "origin" : "cloned from"} ${escapeHtml(p.git_remote)}${p.has_git_token ? " 🔑" : ""}`
       : "";
     return `
     <div class="card" data-id="${p.id}">
@@ -958,6 +958,21 @@ document.addEventListener("click", async (e) => {
       loadDir(b.dataset.current || null).catch(() => loadDir(null));
     } else if (b.dataset.gitRemote) {
       openGitRemote(b.dataset);
+    } else if (b.dataset.gitInit) {
+      // an empty project's workdir: git init, nothing committed
+      const id = b.dataset.gitInit;
+      const label = b.innerHTML;
+      b.disabled = true; b.innerHTML = `<span class="spinner"></span> Making it a repository…`;
+      try {
+        const r = await api(`/api/projects/${id}/git-init`, { method: "POST" });
+        // the probe is being re-read: show what just happened until it lands
+        if (lastDetail?.id === id) {
+          lastDetail.git = { ...lastDetail.git, repo: true };
+          if (r.branch) lastDetail.branch = r.branch;
+          paintDetail(lastDetail);
+        }
+        if (location.hash === `#project/${id}`) await renderDetail(id);
+      } finally { b.disabled = false; b.innerHTML = label; }
     } else if (b.dataset.unlinkFolder) {
       if (confirm("Disconnect this folder? Nothing in it is changed; the project just stops syncing there.")) {
         setSyncFolder(b.dataset.unlinkFolder, null);
@@ -2445,6 +2460,74 @@ function toolsAndAppsHtml(d) {
   </div>`;
 }
 
+/** The workdir's own repository: unknown while the VM is stopped, not there
+ *  yet (offer to make one), or its branch, changes and remote. */
+function gitRowsHtml(d, state) {
+  if (d.git.repo === null) {
+    return `<dt>Workdir repository</dt><dd class="dim">${state === "running"
+      ? "reading…"
+      : "start the VM to see whether its workdir is a repository"}</dd>`;
+  }
+  if (d.git.repo === false) {
+    return `<dt>Workdir repository</dt><dd><span class="dim">not a git repository yet</span>
+      <button class="mini" data-git-init="${d.id}"${state === "running" ? "" : ` disabled title="Start the VM to make its workdir a repository"`}>Make it a repository…</button>
+      <br><span class="hint">git init on main; nothing is committed — review and commit in the Files tab. Repositories already cloned inside stay separate.</span></dd>`;
+  }
+  return `<dt>Work branch</dt><dd class="mono">${escapeHtml(d.branch || "—")}</dd>
+    <dt>Uncommitted</dt><dd>${d.git.dirty == null ? `<span class="dim">reading…</span>` : `${d.git.dirty} file(s)`}</dd>
+    <dt>Git remote</dt><dd>${d.git_remote
+      ? `<span class="mono">${escapeHtml(d.git_remote)}${d.has_git_token ? " 🔑" : ""}</span>`
+      : `<span class="dim">none</span>`}
+      <button class="mini" data-git-remote="${d.id}" data-name="${escapeHtml(d.name)}" data-current="${escapeHtml(d.git_remote || "")}"
+        data-token="${d.has_git_token ? 1 : 0}" data-cloned="${d.source_path ? 0 : 1}"
+        ${state === "running" ? "" : `disabled title="Start the VM to change its git remote"`}>${d.git_remote ? "Change" : "Connect a remote…"}</button></dd>`;
+}
+
+/** Where the workdir came from, in words. */
+function sourceLabel(d) {
+  if (d.source_path) return escapeHtml(d.source_path_display || d.source_path);
+  if (d.source_kind === "clone") return "git clone";
+  if (d.source_kind === "workdir") return "workdir — origin attached";
+  return "none — empty VM";
+}
+
+/** Connect a local folder to anything not created from one, once its workdir is
+ *  a repository: a sync records the workdir through git, so before that there is
+ *  nothing to write into a folder. */
+function folderRowHtml(d, state) {
+  if (d.source_path) return "";
+  if (d.git.repo === false) {
+    return `<dt>Local folder</dt><dd class="dim">make the workdir a repository first (above), then connect a folder to sync into</dd>`;
+  }
+  if (folderPending?.id === d.id) {
+    return `<dt>Local folder</dt><dd><span class="spinner"></span> <span class="dim">${folderPending.label}</span></dd>`;
+  }
+  if (d.sync_path) {
+    return `<dt>Local folder</dt><dd><span class="mono">${escapeHtml(d.sync_path_display || d.sync_path)}</span>
+      <button class="mini" data-link-folder="${d.id}" data-current="${escapeHtml(d.sync_path)}" title="Sync into a different folder">Change</button>
+      <button class="mini" data-unlink-folder="${d.id}">Disconnect</button></dd>`;
+  }
+  const stopped = d.empty && d.git.repo === null && state !== "running";
+  return `<dt>Local folder</dt><dd><span class="dim">not connected</span>
+    <button class="mini" data-link-folder="${d.id}"${stopped
+      ? ` disabled title="Start the VM to connect a folder"`
+      : ` title="Pick a local folder (a git repository or any other folder) to sync this project's work into"`}>Connect a folder…</button></dd>`;
+}
+
+/** Repositories cloned into a workdir that is not one itself (an empty
+ *  project's usual shape): each is its own project, pushed from the terminal. */
+function workdirReposHtml(d) {
+  if (d.git.repo !== false) return "";
+  if (!d.git.repos.length) {
+    return `<dt>Repositories</dt><dd class="dim">cloned in the terminal; the vault's tokens sign git in</dd>`;
+  }
+  const rows = d.git.repos.map((r) => {
+    const remote = r.remote ? escapeHtml(r.remote.replace(/^https?:\/\//, "")) : `<span class="dim">no remote</span>`;
+    return `<span class="mono">${escapeHtml(r.dir)}</span> <span class="dim">${escapeHtml(r.branch || "detached")} →</span> ${remote}`;
+  }).join("<br>");
+  return `<dt>Repositories</dt><dd>${rows}<br><span class="hint">each one commits and pushes from the terminal</span></dd>`;
+}
+
 function paintDetail(d) {
   const stats = $("#detail-stats") || $("#detail-body");
   $("#detail-name").textContent = d.name;
@@ -2487,25 +2570,11 @@ function paintDetail(d) {
       <div class="panel stat">
         <h3>Folder & git</h3>
         <dl>
-          <dt>Source</dt><dd class="mono">${d.source_path ? escapeHtml(d.source_path_display || d.source_path) : d.empty ? "none — empty VM" : "git clone"}</dd>
-          ${d.empty ? `<dt>Repositories</dt><dd class="dim">cloned in the terminal; the vault's tokens sign git in</dd>` : ""}
-          ${d.source_path || d.empty ? "" : `<dt>Local folder</dt><dd>${folderPending?.id === d.id
-            ? `<span class="spinner"></span> <span class="dim">${folderPending.label}</span>`
-            : d.sync_path
-            ? `<span class="mono">${escapeHtml(d.sync_path_display || d.sync_path)}</span>
-               <button class="mini" data-link-folder="${d.id}" data-current="${escapeHtml(d.sync_path)}" title="Sync into a different folder">Change</button>
-               <button class="mini" data-unlink-folder="${d.id}">Disconnect</button>`
-            : `<span class="dim">not connected</span>
-               <button class="mini" data-link-folder="${d.id}" title="Pick a local folder (a git repository or any other folder) to sync this project's work into">Connect a folder…</button>`}</dd>`}
+          <dt>Source</dt><dd class="mono">${sourceLabel(d)}</dd>
+          ${gitRowsHtml(d, state)}
+          ${folderRowHtml(d, state)}
           <dt>Workdir (in VM)</dt><dd class="mono">${escapeHtml(d.workdir)}</dd>
-          ${d.empty ? "" : `<dt>Work branch</dt><dd class="mono">${escapeHtml(d.branch)}</dd>
-          <dt>Uncommitted</dt><dd>${d.git.dirty == null ? `<span class="dim">reading…</span>` : `${d.git.dirty} file(s)`}</dd>
-          <dt>Git remote</dt><dd>${d.git_remote
-            ? `<span class="mono">${escapeHtml(d.git_remote)}${d.has_git_token ? " 🔑" : ""}</span>`
-            : `<span class="dim">none</span>`}
-            <button class="mini" data-git-remote="${d.id}" data-name="${escapeHtml(d.name)}" data-current="${escapeHtml(d.git_remote || "")}"
-              data-token="${d.has_git_token ? 1 : 0}" data-cloned="${d.source_path ? 0 : 1}"
-              ${state === "running" ? "" : `disabled title="Start the VM to change its git remote"`}>${d.git_remote ? "Change" : "Connect a remote…"}</button></dd>`}
+          ${workdirReposHtml(d)}
         </dl>
       </div>
       ${baseImageHtml(d)}
