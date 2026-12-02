@@ -1,7 +1,7 @@
 import { join } from "path";
 import { homedir } from "os";
 
-export const VERSION = "0.7.8";
+export const VERSION = "0.7.9";
 
 /** A number from the environment, kept inside `[lo, hi]` (default otherwise). */
 const envInt = (name: string, fallback: number, lo: number, hi: number): number => {
