@@ -35,11 +35,14 @@ Most useful first.
       remaining verification is real short-lived tokens and a real Claude
       `/login` + refresh through the proxy. Procedure:
       [`spikes/d-credential-proxy/`](../spikes/d-credential-proxy/README.md#vm-experiments-round-2-real-tokens).
-- [ ] **CI for the vz driver.** GitHub's `macos-26-intel` runners have
-      Virtualization.framework but no Docker, so the Linux x86_64 job should
-      build the amd64 disk (`sadbox setup` with the kvm driver, then move/copy
-      `images/`) and the kernel (`docker build -o ... images/kernel`) and pass
-      them to a macOS Intel job that runs `vz.it.test.ts`.
+- [x] **CI for the vz driver.** `.github/workflows/vz.yml`: an Ubuntu job runs
+      `sadbox setup` (the kvm store and the vz one come from the same
+      `diskimages.ts`) and builds `images/kernel`, packs both in the layout the
+      driver expects (~1 GB, gzipped) and hands them to a `macos-26-intel` job
+      that runs `vz.it.test.ts` on a real VM. `scripts/fetch-vfkit.ts` fetches
+      the pinned vfkit from the version and checksum in the driver. Weekly, on
+      demand, and on changes to the driver, the guest agent or the images. The
+      label can be `macos-15-intel` if `macos-26-intel` is not offered.
 - [ ] **Test agent history directly.** Add a check to `test/e2e-linux.ts`:
       history written in the VM appears on the host, and a new project with the
       same name gets it back. Today the compose run only shows the mounts

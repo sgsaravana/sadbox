@@ -132,7 +132,7 @@ Linux. The rest (the proxy, vaults, agents, the UI) is the same everywhere.
 | **Linux x86_64 with KVM** (bare metal, a home server, a cloud VM with nested virtualization) | ✅ **Supported, new** | Cloud Hypervisor microVMs. Tested on Ubuntu 24.04 in CI on real VMs. Runs natively or [in docker compose](#linux-with-docker-compose). |
 | Linux arm64 with KVM (e.g. Graviton `.metal`) | ⚠️ Untested | Built for it, but not yet run on an arm64 KVM host. |
 | Linux without `/dev/kvm` | ❌ | No hardware virtualization: see [EC2 and other clouds](#ec2-and-other-clouds). |
-| **Mac, Intel (2018+, macOS 15+)** | ✅ **Supported, new in 0.5.0** | Virtualization.framework through `vfkit`, so `container` is not needed; Docker is. Tested by hand on an Intel Mac with v0.5.0. |
+| **Mac, Intel (2018+, macOS 15+)** | ✅ **Supported, new in 0.5.0** | Virtualization.framework through `vfkit`, so `container` is not needed; Docker is. `vz.it.test.ts` boots a real VM in CI on GitHub's Intel macOS runners (the disk and kernel are built on a Linux runner, since those runners have no Docker). |
 | Mac, Apple silicon, macOS 15 | ⚠️ Opt-in | Apple's `container` CLI needs macOS 26; `SADBOX_DRIVER=vz` uses the same vfkit driver as Intel (arm64 guest), with Docker. |
 | Mac, macOS 14 or earlier | ❌ | Below vfkit's supported macOS floor (15) and Apple `container`'s (26). |
 | Docker on a Mac | ❌ | A container there cannot reach the Mac's hypervisor; run sadbox natively. See [Deploying](#deploying). |
