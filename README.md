@@ -1070,7 +1070,14 @@ over vsock instead.
   work done outside an agent (a `sed`, a `rm`, a script) is covered at all.
   The detail view's **Workdir backups** row lists them and has a **Restore…**
   action: it writes a copy back over the workdir (files it does not hold are
-  left alone) and keeps the work it replaced as a new backup first. Rebuild uses the
+  left alone) and keeps the work it replaced as a new backup first. A project
+  that keeps **running** is covered too: every `SADBOX_BACKUP_EVERY_MIN`
+  minutes (60) its workdir is copied if anything in it changed. The
+  supervisor's **own database** gets the same treatment — `VACUUM INTO` at boot
+  and every `SADBOX_DB_BACKUP_HOURS` (24) to `<data dir>/backups/db/`, the
+  newest `SADBOX_DB_BACKUP_KEEP` (7) kept — so a bad migration or a corrupt
+  file does not take projects, vault items and rules with it (`sadbox doctor`
+  shows the last one). Rebuild uses the
   **current** base image, so a project created before a tool was baked in (e.g.
   opencode) picks it up on rebuild.
 
@@ -1116,6 +1123,9 @@ go through one relay process per VM rather than a fresh process per connection.
 | `SADBOX_PERSISTENT_RELAY_MAX` | `256` | Most connections the guest relay carries at once per VM (8–4096) |
 | `SADBOX_FORWARD_SCHEME` | `http` | Scheme the UI opens a port forward with. `http` matches the listener (it is plain HTTP); `auto` follows the UI's own scheme, for a reverse proxy that terminates TLS for the forward ports too; `https` forces it. `auto`/`https` want `SADBOX_FORWARD_HOST=127.0.0.1` so the proxy can own the public address and port |
 | `SADBOX_BACKUP_KEEP` | `3` | Workdir backups kept per project: a rebuild and a destroy copy the VM's workdir to `<data dir>/backups/<project>/` first, and a stop copies it when something changed. `0` turns the copy off |
+| `SADBOX_BACKUP_EVERY_MIN` | `60` | Also copy the workdir of each **running** project this often, when it changed since the last copy (0–1440; `0` turns it off) |
+| `SADBOX_DB_BACKUP_HOURS` | `24` | Copy the supervisor's own SQLite database to `<data dir>/backups/db/` this often, and at boot (`0` turns it off) |
+| `SADBOX_DB_BACKUP_KEEP` | `7` | Database copies kept (0–100; `0` turns the copy off) |
 | `SADBOX_KVM_OVERLAY` | `raw` | Linux/KVM only: `qcow2` would keep each project's disk as an overlay on the image's (needs `qemu-img`). Not usable yet: Cloud Hypervisor v54 rejects a qcow2 with a backing file — see `docs/TODO.md` |
 
 ### Network proxy and isolation

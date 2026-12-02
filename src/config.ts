@@ -73,6 +73,14 @@ export const config = {
   // workdir to <data dir>/backups/<project>/ first (core/backups.ts), and only
   // the newest few are kept. 0 turns the copy off.
   backupKeep: envInt("SADBOX_BACKUP_KEEP", 3, 0, 50),
+  // A workdir copy nobody asked for, every this many minutes, for the running
+  // projects whose workdir changed since the last one (core/backups.ts). This
+  // is what covers a VM that never stops; 0 turns it off.
+  backupEveryMin: envInt("SADBOX_BACKUP_EVERY_MIN", 60, 0, 1440),
+  // The supervisor's own SQLite file, copied at boot and every this many hours
+  // (core/dbbackup.ts), the newest SADBOX_DB_BACKUP_KEEP kept. 0 turns it off.
+  dbBackupHours: envInt("SADBOX_DB_BACKUP_HOURS", 24, 0, 720),
+  dbBackupKeep: envInt("SADBOX_DB_BACKUP_KEEP", 7, 0, 100),
   forwardScheme: (() => {
     const v = (process.env.SADBOX_FORWARD_SCHEME ?? "http").toLowerCase();
     return v === "auto" || v === "https" ? v : "http";

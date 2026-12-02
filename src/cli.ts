@@ -17,6 +17,11 @@ function sharingNote(): string {
 import { startServer } from "./api/http";
 import { startProxy } from "./net/proxy";
 import { startLoginLoop } from "./core/logins";
+import { join } from "path";
+import { startSnapshotLoop } from "./core/backups";
+import { dbBackupDir, listDbBackups, startDatabaseBackupLoop } from "./core/dbbackup";
+import { refFor } from "./core/projects";
+import { db } from "./db";
 import { startClaudeRefresher } from "./net/claudeoauth";
 import { migrateGitTokens } from "./core/gittoken";
 import { startResourceSampler } from "./core/projects";
@@ -192,6 +197,19 @@ async function doctor() {
   console.log(`proxy port:   ${config.proxyPort}`);
   console.log(namedRoutesLine());
   console.log(guestRelayLine(driver.name));
+  console.log(backupsLine());
+}
+
+function backupsLine(): string {
+  const dbs = listDbBackups();
+  const last = dbs[0];
+  const dbPart = config.dbBackupKeep <= 0
+    ? "db backups:    off (SADBOX_DB_BACKUP_KEEP=0)"
+    : `db backups:    ${dbs.length} in ${dbBackupDir()}${last ? ` (last ${last.at.slice(0, 16).replace("T", " ")} UTC)` : " — none yet"}`;
+  const workdir = config.backupKeep <= 0
+    ? "workdir copies: off (SADBOX_BACKUP_KEEP=0)"
+    : `workdir copies: up to ${config.backupKeep} per project${config.backupEveryMin > 0 ? `, every ${config.backupEveryMin} min` : ""} in ${join(config.dataDir, "backups")}`;
+  return `${dbPart}\n${workdir}`;
 }
 
 function namedRoutesLine(): string {
@@ -290,6 +308,12 @@ export async function main(argv: string[]) {
       startResourceSampler();
       // progress events are kept for SADBOX_EVENTS_DAYS (default 30), pruned hourly
       startEventRetention();
+      // a workdir copy for every running project that changed (SADBOX_BACKUP_EVERY_MIN),
+      // and the supervisor's own database (SADBOX_DB_BACKUP_HOURS)
+      startSnapshotLoop(() => db.query<{ id: string; name: string }, []>(
+        "SELECT id, name FROM projects WHERE state = 'running'").all()
+        .map((r) => ({ ...r, ref: refFor(r.name) })));
+      startDatabaseBackupLoop();
       // git remote tokens stored the old way (real, in the VM) move to the vault
       migrateGitTokens().catch((e) => console.error(`⚠ git token migration: ${e instanceof Error ? e.message : e}`));
       break;

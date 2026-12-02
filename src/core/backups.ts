@@ -36,8 +36,9 @@ export const backupsFor = (name: string) => join(backupRoot(), name);
 // ISO, with the colons swapped for dashes: sorts as it reads
 const stamp = (d = new Date()) => d.toISOString().replace(/[:]/g, "-");
 /** The guest's mark of the last copy: `find -newer` against it is portable
- *  (BSD and GNU both), where `-newermt @<epoch>` is not. */
-const marker = () => join(dirname(config.guestNetEnvFile), "last-backup");
+ *  (BSD and GNU both), where `-newermt @<epoch>` is not. One per project — a
+ *  shared one would compare a project's workdir against another's copy. */
+const marker = (name: string) => join(dirname(config.guestNetEnvFile), `last-backup-${name}`);
 
 /** The project's backups, newest first. */
 export function listBackups(name: string): WorkdirBackup[] {
@@ -137,7 +138,7 @@ export async function backupWorkdir(o: BackupOptions): Promise<WorkdirBackup | n
   // what a stop compares against: anything in the workdir newer than this is
   // work the last copy does not have
   await driver.exec(o.ref, ["sh", "-c",
-    `mkdir -p ${dirname(marker())} && touch ${marker()}`], { timeoutMs: 10_000 }).catch(() => {});
+    `mkdir -p ${dirname(marker(o.name))} && touch ${marker(o.name)}`], { timeoutMs: 10_000 }).catch(() => {});
   logEvent(o.projectId, "workdir.backup", `${entries.length} entr${entries.length === 1 ? "y" : "ies"}, ${Math.round(bytes / 1024)} KB → ${path}`);
   return { file, path, bytes, at: new Date().toISOString() };
 }
@@ -179,16 +180,59 @@ export async function restoreBackup(o: RestoreOptions): Promise<{ entries: numbe
   return { entries: entries.length, kept: kept ?? null };
 }
 
-/** A stop is a quiet moment: keep the workdir if anything changed since the last
- *  copy. What an agent wrote is in its own journal; this catches the changes it
- *  did not make — a `sed`, a `rm`, a script that wrote into the workdir. */
+// projects a copy is being taken of right now: the stop path and the periodic
+// loop can both reach for the same one, and one copy is enough
+const copying = new Set<string>();
+
+/** A stop (or the periodic pass) is a quiet moment: keep the workdir if anything
+ *  changed since the last copy. What an agent wrote is in its own journal; this
+ *  catches the changes it did not make — a `sed`, a `rm`, a script that wrote
+ *  into the workdir. */
 export async function snapshotOnStop(o: BackupOptions): Promise<WorkdirBackup | null | undefined> {
   if (config.backupKeep <= 0) return undefined;
-  const state = (await driver.inspect(o.ref)).state;
-  if (state !== "running") return undefined; // nothing to read (a stop path that already went down)
-  const r = await driver.exec(o.ref, ["sh", "-c",
-    `find ${config.guestWorkdir} -newer ${marker()} -print -quit 2>/dev/null`], { timeoutMs: 20_000 }).catch(() => null);
-  // only a clean "nothing is newer" answer skips the copy; a failed query does not
-  if (r && r.exitCode === 0 && !r.stdout.trim()) return null;
-  return await backupWorkdir(o);
+  if (copying.has(o.projectId)) return null;
+  copying.add(o.projectId);
+  try {
+    const state = (await driver.inspect(o.ref)).state;
+    if (state !== "running") return undefined; // nothing to read (a stop path that already went down)
+    const r = await driver.exec(o.ref, ["sh", "-c",
+      `find ${config.guestWorkdir} -newer ${marker(o.name)} -print -quit 2>/dev/null`], { timeoutMs: 20_000 }).catch(() => null);
+    // only a clean "nothing is newer" answer skips the copy; a failed query does not
+    if (r && r.exitCode === 0 && !r.stdout.trim()) return null;
+    return await backupWorkdir(o);
+  } finally { copying.delete(o.projectId); }
+}
+
+/** One pass of the periodic snapshot: the running projects whose workdir
+ *  changed since its last copy get one. Returns how many copies were made. */
+export async function snapshotPass(targets: { id: string; name: string; ref: string }[]): Promise<number> {
+  let made = 0;
+  for (const t of targets) {
+    try {
+      if (await snapshotOnStop({ projectId: t.id, name: t.name, ref: t.ref })) made++;
+    } catch (e) {
+      logEvent(t.id, "workdir.backup.error", `periodic snapshot: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+  return made;
+}
+
+let timer: ReturnType<typeof setTimeout> | null = null;
+/** Every SADBOX_BACKUP_EVERY_MIN minutes, copy the workdir of each running
+ *  project that changed. `targets` is read at each pass, so a project created,
+ *  stopped or destroyed meanwhile is simply not in it. */
+export function startSnapshotLoop(targets: () => { id: string; name: string; ref: string }[]): void {
+  if (timer || config.backupEveryMin <= 0) return;
+  const every = config.backupEveryMin * 60_000;
+  let busy = false;
+  const tick = () => {
+    if (!busy) {
+      busy = true;
+      snapshotPass(targets())
+        .catch(() => {})
+        .finally(() => { busy = false; });
+    }
+    timer = setTimeout(tick, every);
+  };
+  timer = setTimeout(tick, 60_000); // a minute after boot, not during it
 }

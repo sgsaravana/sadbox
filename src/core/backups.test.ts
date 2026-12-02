@@ -9,7 +9,7 @@ import { config } from "../config";
 import { getDriver } from "../driver";
 import { db } from "../db";
 import { makeProject } from "../../test/helpers";
-import { backupWorkdir, backupsFor, listBackups, restoreBackup } from "./backups";
+import { backupWorkdir, backupsFor, listBackups, restoreBackup, snapshotPass } from "./backups";
 import { destroyProject, rebuildProject, refFor, stopProject } from "./projects";
 
 const WD = process.env.SADBOX_TEST_WORKDIR!;
@@ -166,5 +166,33 @@ describe("a stop", () => {
     const kept = listBackups(p.name);
     expect(kept).toHaveLength(2);
     expect(unpack(kept[0].path).get("a.txt")).toBe("2\n");
+  });
+});
+
+describe("the periodic pass", () => {
+  test("copies a running project whose workdir changed, and only when it changed", async () => {
+    const a = project("bk-pass-a");
+    writeFileSync(join(WD, "pass.txt"), "a\n");
+
+    expect(await snapshotPass([a])).toBe(1);
+    expect(listBackups(a.name)).toHaveLength(1);
+
+    // nothing changed since: a second pass writes nothing
+    expect(await snapshotPass([a])).toBe(0);
+    expect(listBackups(a.name)).toHaveLength(1);
+
+    // a stopped VM is skipped: its workdir cannot have changed
+    await getDriver().stop(a.ref);
+    expect(await snapshotPass([a])).toBe(0);
+  });
+
+  test("one project's copy does not mark another's work as copied", async () => {
+    const a = project("bk-mark-a");
+    const b = project("bk-mark-b");
+    writeFileSync(join(WD, "shared.txt"), "x\n");
+    expect(await snapshotPass([a])).toBe(1);
+    // each project has its own mark, so b's first pass still copies
+    expect(await snapshotPass([b])).toBe(1);
+    expect(listBackups(b.name)).toHaveLength(1);
   });
 });
