@@ -1,17 +1,18 @@
 # TODO
 
-What's left after **v0.7.8** (2026-12-01). Everything shipped through that
-release — macOS and Linux/KVM (v0.5.0), Intel Macs, Windows 11/WSL 2 (v0.6.0),
-vaults, the credential proxy, agent logins/history, network controls, named
-routes, self-update, the whole performance Phase 1–2 pass (Q-01–Q-10,
-S-01–S-06), A-01 (the fast guest agent), A-02 (the guest relay), the Phase 1
-leftovers, the Homebrew tap, the mobile terminal (touch scrolling and the key
-row), attaching a remote or a folder to an empty project's workdir, forward
-links that follow the scheme their listener serves, workdir backups before a
-rebuild or a destroy (with **Restore…** and a copy on every stop), and the guest
-knowing its own project name (`SADBOX_PROJECT`) — is on `main`. A-04 (push
-telemetry) and the cheap half of A-03 (image/disk caching) have landed too.
-Most useful first.
+What's left after **v0.7.8** (2026-12-01).
+
+That line is the only thing a release rewrites here (`scripts/set-version.sh`,
+run by `release.yml`); the summary below is written by hand when it changes.
+
+What is on `main` so far: macOS and Linux/KVM (v0.5.0), Intel Macs, Windows
+11/WSL 2 (v0.6.0), vaults, the credential proxy, agent logins/history, network
+controls, named routes, self-update, the performance Phase 1–3 work (Q-01–Q-10,
+S-01–S-06, A-01, A-02, A-04, the cheap half of A-03), the Homebrew tap, the
+mobile terminal, attaching a remote or a folder to an empty workdir, forward
+links that follow their listener's scheme, workdir backups with **Restore…**
+and a copy on every stop, the guest knowing its project name, and workdir and
+database copies on a timer. The sections below are ordered most useful first.
 
 ## Verify before the next release
 

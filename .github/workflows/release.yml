@@ -250,13 +250,13 @@ jobs:
             ./scripts/set-readme-release.sh "$TAG" \
               "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}" "$release_name" "$published"
           fi
-          if git diff --quiet -- src/config.ts package.json README.md packaging/homebrew/sadbox.rb; then
+          if git diff --quiet -- src/config.ts package.json README.md packaging/homebrew/sadbox.rb docs/TODO.md docs/ROADMAP.md; then
             echo "main already says $new — nothing to do."
             exit 0
           fi
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src/config.ts package.json README.md packaging/homebrew/sadbox.rb
+          git add src/config.ts package.json README.md packaging/homebrew/sadbox.rb docs/TODO.md docs/ROADMAP.md
           git commit -m "chore: version $new [skip ci]"
           # the README workflow may push to main at the same moment
           for _ in 1 2 3; do
