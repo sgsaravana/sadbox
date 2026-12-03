@@ -119,7 +119,7 @@ describe("git signs in with the vault", () => {
       return { status, text };
     };
     expect(await ask("/git/credential?host=github.com")).toEqual({ status: 200, text: `username=x-access-token\npassword=${ph}\n` });
-    expect(ph).not.toContain("xxxx");
+    expect(ph).not.toContain("x".repeat(36)); // the tail is random, not the value
     expect((await ask("/git/credential?host=gitlab.com")).status).toBe(404);
     expect((await ask("/git/credential?host=a%20b")).status).toBe(400);
     expect((await ask("/git/credential")).status).toBe(400);

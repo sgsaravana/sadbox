@@ -62,7 +62,10 @@ describe("a /login in a VM", () => {
     expect(r.status).toBe(200);
     expect(r.json).toMatchObject({ access_token: ph.access, refresh_token: ph.refresh, account: { uuid: "acc" }, scope: "user:inference user:profile" });
     expect(r.json.expires_in).toBeGreaterThan(5 * 365 * 86400);
-    expect(r.text).not.toContain("NNNN");
+    // the real tokens are not in the answer; a placeholder may legitimately
+    // contain any short run of their characters, so compare the whole value
+    expect(r.text).not.toContain(kept.accessToken);
+    expect(r.text).not.toContain(kept.refreshToken);
     expect(ph.access).toStartWith("sk-ant-oat01-sbx");
     expect(db.query("SELECT from_project FROM agent_logins").get()).toEqual({ from_project: A });
   });
@@ -171,6 +174,7 @@ describe("through the proxy", () => {
     const o = vmOauth(A)!;
     expect(o).toMatchObject({ accessToken: claudePlaceholders(A)!.access, scopes: ["user:inference"] });
     expect(o.expiresAt as number).toBeGreaterThan(Date.now() + 5 * 365 * 864e5);
-    expect(JSON.stringify(o)).not.toContain("AAAA");
+    expect(JSON.stringify(o)).not.toContain(REAL_A);
+    expect(JSON.stringify(o)).not.toContain(REAL_R);
   });
 });

@@ -172,7 +172,8 @@ describe("Claude's login", () => {
     const file = json(homeOf(A), ".claude/.credentials.json");
     expect(file.claudeAiOauth).toMatchObject({ accessToken: ph.access, refreshToken: ph.refresh, subscriptionType: "max" });
     expect(file.mcpOAuth).toEqual({ keep: "me" }); // the rest of the file stays
-    expect(JSON.stringify(file)).not.toContain("QQQQ");
+    expect(JSON.stringify(file)).not.toContain(REAL.accessToken);
+    expect(JSON.stringify(file)).not.toContain(REAL.refreshToken);
     expect(statSync(join(homeOf(A), ".claude/.credentials.json")).mode & 0o777).toBe(0o600);
     // next look: as sadbox left it
     expect(await captureLogins(A)).toEqual({ captured: [], replaceClaude: false });
