@@ -9,6 +9,12 @@ The feature is **off by default**. A project needs the host capability (enabled
 in **Settings → Features**), a per-project grant, and a `ws` rule per
 destination. Only `wss://` (TLS) is accepted.
 
+> **v0.7.11 vs the next build.** v0.7.11 predates the Settings switch: on that
+> build set `SADBOX_WS_EGRESS=1` in the launchd job (or the service
+> environment) and restart, then skip to §2. The Settings toggle arrives with
+> the next release (it is on `feature/websocket-flag-ui`); when that is
+> installed, §1 below is the way, and the environment is only a veto/force.
+
 ## 0. Before you start: the update
 
 The WebSocket feature lives in the supervisor, not in the guest image. Update
@@ -48,6 +54,12 @@ If the VM is in the middle of something network-sensitive, wait until it is idle
 or use `--no-restart` and restart when convenient.
 
 ## 1. Enable the capability
+
+> **On v0.7.11:** there is no Settings toggle yet. Add
+> `SADBOX_WS_EGRESS=1` to `~/Library/LaunchAgents/dev.sadbox.supervisor.plist`
+> under `EnvironmentVariables`, `launchctl kickstart -k gui/$(id -u)/dev.sadbox.supervisor`,
+> and skip to §2. The steps below are for the build that includes the Settings
+> switch.
 
 Update the supervisor first (the feature is supervisor-side):
 
