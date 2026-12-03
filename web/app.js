@@ -1042,9 +1042,7 @@ async function openRestoreBackup(id) {
   if (!list.length) return alert("there are no workdir backups for this project yet — a rebuild, a destroy or a stop makes one");
   restoreFor = id;
   $("#restore-list").innerHTML = list.map((b) => {
-    const at = new Date(b.at).toLocaleString();
-    const mb = (b.bytes / 1048576).toFixed(b.bytes < 10485760 ? 1 : 0);
-    return `<option value="${escapeHtml(b.file)}">${escapeHtml(at)} — ${mb} MB</option>`;
+    return `<option value="${escapeHtml(b.file)}">${escapeHtml(fmtWhen(b.at))} — ${fmtBytes(b.bytes)}</option>`;
   }).join("");
   $("#restore-hint").textContent = `From ${data.dir}`;
   $("#restore-status").textContent = "";
@@ -2552,11 +2550,18 @@ function gitRowsHtml(d, state) {
 function backupsRowHtml(d) {
   if (!d.backup_count) return "";
   const last = d.backups?.[0];
-  const when = last ? new Date(last.at).toLocaleString() : "";
-  const size = last ? `${(last.bytes / 1048576).toFixed(last.bytes < 10485760 ? 1 : 0)} MB` : "";
-  return `<dt>Workdir backups</dt><dd>${d.backup_count} kept${last ? ` <span class="hint">· last ${escapeHtml(when)}, ${size}</span>` : ""}` +
-    ` <button class="link-del" data-restore="${d.id}" title="Write one of these back into the VM's workdir">↺ Restore…</button>` +
-    ` <span class="hint">a rebuild or a destroy makes one, a stop refreshes it; kept in <span class="mono">${escapeHtml(d.backup_dir || "")}</span></span></dd>`;
+  const when = last ? fmtWhen(last.at) : "";
+  const size = last ? fmtBytes(last.bytes) : "";
+  const copies = `${d.backup_count} ${d.backup_count === 1 ? "copy" : "copies"}`;
+  const how = "A rebuild or a destroy copies the workdir here first; a stop refreshes it when something changed.";
+  return `<dt title="${how}">Workdir backups</dt>
+    <dd class="backups">
+      <div class="bk-line"><span class="bk-count">${copies}</span>
+        ${last ? `<span class="hint">latest ${escapeHtml(when)} · ${size}</span>` : ""}
+        <button class="mini" data-restore="${d.id}" title="Write one of these back into the VM's workdir">↺ Restore…</button>
+      </div>
+      ${d.backup_dir ? `<div class="hint mono bk-dir" title="${escapeHtml(d.backup_dir)}">${escapeHtml(d.backup_dir)}</div>` : ""}
+    </dd>`;
 }
 
 function sourceLabel(d) {
@@ -2606,6 +2611,7 @@ function workdirReposHtml(d) {
 function paintDetail(d) {
   const stats = $("#detail-stats") || $("#detail-body");
   $("#detail-name").textContent = d.name;
+  $("#detail-name").title = d.name;
   const state = d.state;
   const r = d.resources;
   const term = d.tmux.clients > 0

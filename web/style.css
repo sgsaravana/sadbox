@@ -38,6 +38,15 @@ h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 1px; color: var
 .view { animation: fade 0.15s ease; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 .section-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+/* The detail header has more controls than fit beside a long name: the title
+   keeps one line (the name ellipsises) and the buttons get their own row on a
+   narrower screen. */
+#view-detail .crumb { flex-wrap: nowrap; min-width: 0; }
+#view-detail #detail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1100px) {
+  #view-detail .section-head { flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+  #view-detail .section-head > .row { width: 100%; margin-top: 0; justify-content: flex-start; }
+}
 .create-panel { margin-bottom: 20px; max-width: 620px; }
 .hint { color: var(--dim); font-size: 12px; }
 
@@ -336,6 +345,12 @@ button.mini.eye { margin-left: 0; }
 .panel.stat dt { color: var(--dim); font-size: 12px; }
 .panel.stat dd { margin: 0; font-size: 13px; text-align: right; word-break: break-all; }
 .panel.stat dd.mono { font-family: ui-monospace, monospace; font-size: 12px; }
+/* workdir backups: a compact summary, the action, and the folder on its own
+   line (ellipsised; the title carries the full path) */
+.panel.stat dd.backups { text-align: left; word-break: normal; display: grid; gap: 4px; }
+.backups .bk-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.backups .bk-count { font-weight: 600; }
+.backups .bk-dir { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel.stat dd.metered { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .bar { width: 70px; height: 6px; background: #0e0e15; border-radius: 4px; overflow: hidden; border: 1px solid var(--border); }
 .bar-fill { height: 100%; background: var(--accent); }
