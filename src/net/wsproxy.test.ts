@@ -8,6 +8,7 @@ import { makeProject } from "../../test/helpers";
 import { checkHandshake, startProxy, stopProxy } from "./proxy";
 import { recentRequests } from "./events";
 import { setWsGrant } from "./wsgrant";
+import { setFlag } from "../core/flags";
 
 /** A request-shaped object for the pure handshake check. */
 function req(headers: Record<string, string | string[]>, over: Partial<IncomingMessage> = {}): IncomingMessage {
@@ -76,12 +77,12 @@ describe("the proxy refuses a plaintext ws handshake, and says why", () => {
     ]);
     config.proxyPort = 20000 + Math.floor(Math.random() * 20000);
     config.proxyHost = "127.0.0.1";
-    config.wsEgress = true;
+    setFlag("wsEgress", true);
     await startProxy();
     setWsGrant(P, 15);
     await Bun.sleep(250);
   });
-  afterAll(() => { list.mockRestore(); config.wsEgress = false; stopProxy(); });
+  afterAll(() => { list.mockRestore(); setFlag("wsEgress", false); stopProxy(); });
 
   test("a ws:// upgrade is 403 wss (TLS) and is logged with protocol ws", async () => {
     const status = await new Promise<string>((resolve, reject) => {

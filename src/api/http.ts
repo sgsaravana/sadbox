@@ -15,6 +15,7 @@ import { pushProject } from "../core/push";
 import { invalidateGuestProbe } from "../core/probecache";
 import { terminalLinks } from "../core/links";
 import { getSettings, updateSettings } from "../core/settings";
+import { flagsView, setFlag, wsEgressEnabled } from "../core/flags";
 import { baseImageToolchain } from "../core/toolchain";
 import { latestToolVersions, updateTool } from "../core/toolupdates";
 import { deleteHistory, listHistory } from "../core/history";
@@ -88,7 +89,7 @@ function netStream(projectId: string): Response {
         rules: listRules(projectId),
         headerRules: listHeaderRules(projectId),
         cutoff: isCutOff(projectId),
-        ws: { available: config.wsEgress, until: wsGrantUntil(projectId) },
+        ws: { available: wsEgressEnabled(), until: wsGrantUntil(projectId) },
       });
       unsub = subscribe(projectId, send);
       hb = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch {} }, 25_000);
@@ -483,7 +484,7 @@ export function startServer() {
         m = p.match(/^\/api\/projects\/([\w-]+)\/ws$/);
         if (m && req.method === "GET") {
           return json({
-            available: config.wsEgress,
+            available: wsEgressEnabled(),
             until: wsGrantUntil(m[1]),
             sockets: socketsOf(m[1]).map((h) => ({
               id: h.id, host: h.host, path: h.path, ruleId: h.ruleId, openedAt: h.openedAt,
@@ -711,12 +712,22 @@ export function startServer() {
           return json(await latestToolVersions(url.searchParams.get("refresh") === "1"));
         }
 
-        if (p === "/api/settings" && req.method === "GET") return json(getSettings());
+        if (p === "/api/settings" && req.method === "GET") {
+          return json({ ...getSettings(), flags: flagsView() });
+        }
         if (p === "/api/settings" && req.method === "PUT") {
           const b = await req.json();
-          return json(updateSettings({
+          // flags first: a refusal (environment-managed or unknown) must not
+          // leave half of the form saved
+          if (b.flags && typeof b.flags === "object") {
+            for (const [key, value] of Object.entries(b.flags)) {
+              if (typeof value === "boolean") setFlag(key, value);
+            }
+          }
+          const next = updateSettings({
             defaultCpus: b.defaultCpus, defaultMemoryMB: b.defaultMemoryMB, defaultDiskGB: b.defaultDiskGB,
-          }));
+          });
+          return json({ ...next, flags: flagsView() });
         }
 
         // ---- vault ----

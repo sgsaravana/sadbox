@@ -40,6 +40,7 @@ import { serveVault, VAULT_HOST } from "./vaultfetch";
 import { answerTokenRequest, CLAUDE_LOGIN_NAME, isClaudeTokenRequest } from "./claudeoauth";
 import { carryLink, linkTarget } from "./links";
 import { viteAllowedHostsEnv } from "./routes";
+import { wsEgressEnabled } from "../core/flags";
 import { wsGrantActive } from "./wsgrant";
 import { redactUrl, type RedactedUrl } from "./wsurl";
 import { registerSocket, countSockets, allSockets } from "./wsregistry";
@@ -631,9 +632,14 @@ function logWs(
 let wsSweeper: ReturnType<typeof setInterval> | null = null;
 
 function startWsSweeper(): void {
-  if (!config.wsEgress || wsSweeper) return;
+  if (wsSweeper) return;
   wsSweeper = setInterval(() => {
     const now = Date.now();
+    // the capability can be switched off in Settings while sockets are open
+    if (!wsEgressEnabled()) {
+      for (const h of allSockets()) h.close("disabled");
+      return;
+    }
     for (const h of allSockets()) {
       if (!wsGrantActive(h.projectId, now)) { h.close("grant-expired"); continue; }
       const v = evaluate(h.projectId, { host: h.host, path: h.path, method: "GET", protocol: "ws" });
@@ -673,7 +679,7 @@ function makeUpgradeHandler(scheme: "http" | "https") {
 
     if (!projectId) return refuse(403, "no project owns this connection");
     if (scheme !== "https") return refuse(403, "outbound WebSockets need wss (TLS)");
-    if (!config.wsEgress) return refuse(403, "outbound WebSockets are not enabled on this host");
+    if (!wsEgressEnabled()) return refuse(403, "outbound WebSockets are not enabled on this host (Settings → Features)");
     if (inSetup(projectId)) return refuse(403, "this project is still being provisioned");
     if (!wsGrantActive(projectId)) return refuse(403, "outbound WebSockets are off for this project");
     if (config.wsUrlCredentials === "block" && red.params.length) {

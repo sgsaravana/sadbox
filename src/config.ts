@@ -85,11 +85,9 @@ export const config = {
     const v = (process.env.SADBOX_FORWARD_SCHEME ?? "http").toLowerCase();
     return v === "auto" || v === "https" ? v : "http";
   })(),
-  // Outbound WebSockets (docs/WEBSOCKET-EGRESS-PLAN.md). Off unless the
-  // deployment opts in with SADBOX_WS_EGRESS=1; a project then needs its own
-  // grant and a protocol 'ws' rule per destination. There is no way to turn it
-  // on from inside a VM.
-  wsEgress: process.env.SADBOX_WS_EGRESS === "1",
+  // Outbound WebSockets (docs/WEBSOCKET-EGRESS-PLAN.md): the capability itself
+  // is a host setting (core/flags.ts), off by default, with
+  // SADBOX_WS_EGRESS=0/1 as a deployment veto/force. These are its bounds.
   // the longest a project grant may last, and the cap on a WS rule
   wsMaxMin: envInt("SADBOX_WS_MAX_MIN", 60, 5, 1_440),
   // sockets per project (each holds one guest carrier for its life)

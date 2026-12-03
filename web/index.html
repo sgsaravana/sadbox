@@ -504,6 +504,14 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
         </div>
 
         <div class="panel" style="margin-top:16px">
+          <h2>Features</h2>
+          <p class="hint">Capabilities that change what a VM is allowed to do. A project still needs its own
+            timed grant and rules before it can use one.</p>
+          <div id="settings-flags"></div>
+          <span id="settings-flags-status" class="hint"></span>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
           <h2>Network allow / deny list</h2>
           <p class="hint">Global egress rules applied to every VM. Block wins over allow; a host
             with no matching rule prompts for approval on first use. Per-project rules and header
