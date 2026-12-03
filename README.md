@@ -1074,9 +1074,10 @@ over vsock instead.
   starts it empty again. **Destroy** takes the same copy first, and a **Stop**
   takes one too when the workdir changed since the last copy — which is how
   work done outside an agent (a `sed`, a `rm`, a script) is covered at all.
-  The detail view's **Workdir backups** row lists them and has a **Restore…**
-  action: it writes a copy back over the workdir (files it does not hold are
-  left alone) and keeps the work it replaced as a new backup first. A project
+  The detail view's **Workdir backups** row shows how many are kept; hover the
+  count for the latest time, its size and where the copies live, and use
+  **Restore…** to write one back over the workdir (files it does not hold are
+  left alone) — the work it replaced is kept as a new backup first. A project
   that keeps **running** is covered too: every `SADBOX_BACKUP_EVERY_MIN`
   minutes (60) its workdir is copied if anything in it changed. The
   supervisor's **own database** gets the same treatment — `VACUUM INTO` at boot
