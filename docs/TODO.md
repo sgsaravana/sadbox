@@ -1,6 +1,6 @@
 # TODO
 
-What's left after **v0.7.9** (2026-12-02).
+What's left after **v0.7.10** (2026-12-03).
 
 That line is the only thing a release rewrites here (`scripts/set-version.sh`,
 run by `release.yml`); the summary below is written by hand when it changes.
