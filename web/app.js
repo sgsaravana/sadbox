@@ -1601,15 +1601,60 @@ $("#git-toggle").onchange = (e) => { $("#git-fields").hidden = !e.target.checked
 $("#src-mode").addEventListener("change", syncSrcMode);
 
 // ---- settings ----
+let settingsFlags = [];
+
+function renderFlags() {
+  const el = $("#settings-flags");
+  if (!el) return;
+  el.innerHTML = settingsFlags.map((f) => {
+    const source = f.source === "environment" ? `set by ${escapeHtml(f.env)}`
+      : f.source === "setting" ? "saved" : "default";
+    return `<label class="flag-row${f.editable ? "" : " locked"}">
+      <input type="checkbox" data-flag="${escapeHtml(f.key)}"${f.value ? " checked" : ""}${f.editable ? "" : " disabled"}>
+      <span class="flag-body">
+        <b>${escapeHtml(f.label)}</b>
+        <span class="hint">${escapeHtml(f.help)}</span>
+        <span class="flag-src">${source}</span>
+      </span>
+    </label>`;
+  }).join("");
+}
+
 async function loadSettings() {
   const s = await api("/api/settings");
   const f = $("#settings-form");
   f.defaultCpus.value = s.defaultCpus;
   f.defaultMemoryMB.value = s.defaultMemoryMB;
   f.defaultDiskGB.value = s.defaultDiskGB;
+  settingsFlags = s.flags || [];
+  renderFlags();
   $("#settings-status").textContent = "";
+  $("#settings-flags-status").textContent = "";
   loadGlobalRules();
 }
+
+$("#settings-flags").addEventListener("change", async (e) => {
+  const cb = e.target.closest("[data-flag]");
+  if (!cb) return;
+  const flag = settingsFlags.find((f) => f.key === cb.dataset.flag);
+  if (!flag) return;
+  if (cb.checked && flag.confirm && !confirm(`Enable ${flag.label} on this host?\n\n${flag.help}`)) {
+    cb.checked = false;
+    return;
+  }
+  const st = $("#settings-flags-status");
+  try {
+    const s = await api("/api/settings", { method: "PUT", body: { flags: { [flag.key]: cb.checked } } });
+    settingsFlags = s.flags || settingsFlags;
+    renderFlags();
+    st.textContent = "saved";
+    st.style.color = "var(--ok)";
+  } catch (err) {
+    cb.checked = flag.value;
+    st.textContent = err.message;
+    st.style.color = "var(--bad)";
+  }
+});
 
 // ---- global network allow / deny list (Settings page) ----
 async function loadGlobalRules() {
@@ -3120,8 +3165,9 @@ function renderWs() {
   if (!el) return;
   const ws = netModel.ws || {};
   if (!ws.available) {
-    el.innerHTML = `<span class="hint">Outbound WebSockets are not enabled on this host. An operator can set
-      <code>SADBOX_WS_EGRESS=1</code>; a project still needs a grant and a WebSocket rule per host.</span>`;
+    el.innerHTML = `<span class="hint">Outbound WebSockets are not enabled on this host. Enable them in
+      <a href="#settings">Settings → Features</a>; a project still needs its own grant and a WebSocket rule
+      per host.</span>`;
     return;
   }
   const until = ws.until && ws.until > Date.now() ? ws.until : null;

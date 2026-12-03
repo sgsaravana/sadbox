@@ -2,25 +2,25 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { config } from "../config";
 import { makeProject } from "../../test/helpers";
 import { setWsGrant, wsGrantActive, wsGrantUntil } from "./wsgrant";
+import { setFlag } from "../core/flags";
 
-const original = config.wsEgress;
 const originalMax = config.wsMaxMin;
 afterEach(() => {
-  config.wsEgress = original;
+  setFlag("wsEgress", false);
   config.wsMaxMin = originalMax;
 });
 
 describe("the per-project WebSocket grant", () => {
   test("is refused when the deployment has not enabled the feature", () => {
-    config.wsEgress = false;
+    setFlag("wsEgress", false);
     const A = makeProject("wsgrant-off");
-    expect(() => setWsGrant(A, 15)).toThrow(/SADBOX_WS_EGRESS/);
+    expect(() => setWsGrant(A, 15)).toThrow(/not enabled/);
     expect(wsGrantActive(A)).toBe(false);
     expect(wsGrantUntil(A)).toBeNull();
   });
 
   test("is absolute, clamped to the cap, and revocable", () => {
-    config.wsEgress = true;
+    setFlag("wsEgress", true);
     config.wsMaxMin = 60;
     const A = makeProject("wsgrant-on");
     const until = setWsGrant(A, 120)!;

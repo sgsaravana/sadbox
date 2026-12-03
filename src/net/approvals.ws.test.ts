@@ -5,18 +5,18 @@ import { makeProject } from "../../test/helpers";
 import { clearProjectApprovals, listPending, requestApproval, resolveApproval } from "./approvals";
 import { listRules } from "./rules";
 import { setWsGrant, wsGrantUntil } from "./wsgrant";
+import { setFlag } from "../core/flags";
 
-const original = config.wsEgress;
 const originalMax = config.wsMaxMin;
 afterEach(() => {
-  config.wsEgress = original;
+  setFlag("wsEgress", false);
   config.wsMaxMin = originalMax;
   db.run("DELETE FROM net_rules");
 });
 
 describe("WebSocket approvals", () => {
   test("are keyed by protocol, so an HTTP approval cannot answer one", async () => {
-    config.wsEgress = true;
+    setFlag("wsEgress", true);
     config.wsMaxMin = 60;
     const P = makeProject("ws-appr-keys");
     setWsGrant(P, 30);
@@ -40,7 +40,7 @@ describe("WebSocket approvals", () => {
   });
 
   test("a WS allow always creates a rule, and it never outlives the grant", async () => {
-    config.wsEgress = true;
+    setFlag("wsEgress", true);
     config.wsMaxMin = 60;
     const P = makeProject("ws-appr-rule");
     const until = setWsGrant(P, 30)!;
@@ -57,7 +57,7 @@ describe("WebSocket approvals", () => {
   });
 
   test("with no grant, allowing is refused rather than making a standing rule", async () => {
-    config.wsEgress = true;
+    setFlag("wsEgress", true);
     const P = makeProject("ws-appr-nogrant");
     setWsGrant(P, 0);
 

@@ -1,9 +1,9 @@
 # Outbound WebSockets — design and plan
 
-**Status: implemented on `feature/websocket-egress`, unreleased.** Off by
-default (`SADBOX_WS_EGRESS` unset): the backend, proxy, API, UI and tests are in
-place; the next release is the first one that can turn it on. The design below is
-the reviewed one; §10 records the decisions taken along the way.
+**Status: implemented and released in v0.7.11; off by default.** The host
+capability is a setting in **Settings → Features**, with `SADBOX_WS_EGRESS=0/1`
+as a deployment veto/force (see §4.1). The backend, proxy, API, UI and tests are
+in place; the design below is the reviewed one; §10 records the decisions.
 
 ## 1. The problem
 
@@ -37,8 +37,8 @@ no approvals, no cutoff and no log.
 2. Authorization is **per destination and per protocol**: an HTTP allow does not
    authorize a socket; a socket allow does not authorize HTTP.
 3. No socket outlives the rule or the project grant that opened it.
-4. Off by default at the deployment and project levels, with an explicit refusal
-   — never a silent reset — when it is off.
+4. Off by default (a host setting, with an env veto/force), with an explicit
+   refusal — never a silent reset — when it is off.
 5. Observable and revocable: every handshake logged, open sockets visible in the
    UI, one action closes them.
 6. An agent inside the VM cannot expand its own access. Enabling the feature is
@@ -83,11 +83,12 @@ did not write). The proxy is the boundary.
 ### 4.1 Control stack
 
 ```
-SADBOX_WS_EGRESS=1          deployment — may this host carry WS at all?   env only, default off
-  └─ ws_egress_until        project    — may this VM, until this instant? DB, capped, revocable
-       └─ rule.protocol     destination — this host/path, for ws?        per-rule, expiring
-            └─ approval     the user said yes to this host                normal flow
-                 └─ caps    socket count + idle timeout                   runtime
+SADBOX_WS_EGRESS=0/1        deployment — hard veto / forced on            env, optional
+  └─ Settings → Features    host       — may this host carry WS at all?  setting, default off
+       └─ ws_egress_until   project    — may this VM, until this instant? DB, capped, revocable
+            └─ rule.protocol destination — this host/path, for ws?        per-rule, expiring
+                 └─ approval the user said yes to this host               normal flow
+                      └─ caps socket count + idle timeout                 runtime
 ```
 
 The project grant is deliberately kept even though rules are protocol-scoped:
@@ -132,9 +133,10 @@ written before WS existed) can produce a WS grant by accident. The grant permits
   `cutoff`), with `{ wsMinutes }` (`0` revokes, absent means unchanged). Clamped
   by `SADBOX_WS_MAX_MIN` (default 60 = 1 h), so a forgotten grant closes itself
   within the hour; a session that outlives it re-enables WebSockets. The
-  capability itself is `process.env.SADBOX_WS_EGRESS === "1"` — not `!== "0"` —
-  so a stray value cannot enable it, and the API refuses to set a grant while it
-  is off, logging the refusal.
+  capability itself is a host setting (**Settings → Features**, default off):
+  `SADBOX_WS_EGRESS=0` is a hard off the UI cannot override, `SADBOX_WS_EGRESS=1`
+  forces it on, and any other value is ignored. The API refuses to set a grant
+  while the capability is off, logging the refusal.
 - Stored absolutely, so a supervisor restart neither resets nor extends it.
 - Enabling and revoking are logged as events (`net.ws.enable` / `net.ws.disable`);
   revoking also publishes an event, like the cutoff switch does, so the project's
@@ -180,7 +182,8 @@ Refactor, then splice.
    project exactly as the request handler does: the ctx map that `toLoopback`
    fills (it carries `knownProject` for a network-less VM), falling back to the
    IP map for a legacy NAT VM; if neither identifies a project, refuse.
-3. **Refuse early, with a log entry**, when: `SADBOX_WS_EGRESS` is off; the project
+3. **Refuse early, with a log entry**, when: the host capability is off (env
+   veto or Settings); the project
    is still provisioning (`inSetup`, where there is nobody to answer a prompt); the
    project grant is absent/expired; the request is plaintext `ws`; the per-project
    socket cap is reached (`429`); or the request fails the handshake checks in
@@ -323,8 +326,9 @@ tick.** That is the property the tests assert.
 
 - **Network panel**, next to the cutoff switch: *Outbound WebSockets — Off · On
   for 15 m / 30 m / 1 h · on until 14:32 (2 open)*, with **Stop now**. Enabling
-  explains what is and is not protected (handshake scrubbed, frames not).
-  Hidden or disabled, with a hint, when `SADBOX_WS_EGRESS` is off.
+  explains what is and is not protected (handshake scrubbed, frames not). When
+  the host capability is off, the row links to **Settings → Features** instead of
+  naming an environment variable.
 - **Open sockets** list: host, path, rule, age, bytes in/out, **Kill**.
 - **Rules**: protocol badge on each row; selector in the rule editor, which
   requires an expiry for a WS allow and disables the selector for blocks; approval
@@ -504,7 +508,7 @@ Unit:
   every parameter name, flags the credential-like ones, and fingerprints the
   masked values with the install key; the approval display uses it.
 - Approval keys include the protocol; an HTTP approval cannot resolve a WS one.
-- Grant clamp and refusal when `SADBOX_WS_EGRESS` is off.
+- Grant clamp and refusal when the host capability is off (env veto or Settings).
 - `NetRule` migration: a pre-existing block becomes `any`, an allow stays `http`.
 - The sweeper decision function (`revalidate(now)`) returns the right close reason
   for expiry, delete, change, grant expiry, cutoff.
@@ -552,7 +556,7 @@ Integration (a real proxy over TCP, following `src/net/cutoff.test.ts`):
   fresh `startProxy()`, and one that has expired does not; open sockets are lost
   with the process.
 
-Tests set `config.wsEgress`, `config.wsMaxMin`, `config.wsMaxSockets`,
+Tests set the `wsEgress` flag (via `setFlag`) and `config.wsMaxMin`, `config.wsMaxSockets`,
 `config.wsIdleMs`, `config.wsRateKbps` and `config.wsUrlCredentials` directly and
 restore them afterwards, the way the proxy tests already set `config.proxyPort`
 (the env is read when `src/config.ts` loads).
@@ -572,7 +576,7 @@ approval/rule shape deliberately grew).
    unit tests. Still no data plane.
 3. **`feature/websocket-egress`** — classification extraction, upgrade path, grant
    table/API/UI, approvals, sweeper, logging/metrics, socket list, integration
-   tests, docs. Gated by `SADBOX_WS_EGRESS`, unset in this cut.
+   tests, docs. Host capability in Settings (default off), env veto/force.
 4. **Docs** — README egress/limitations, this plan, `TODO.md` item, `ROADMAP.md`
    backlog line.
 
@@ -582,7 +586,8 @@ PRs) so the rule-engine change is reviewed on its own.
 ## 9. Rollout
 
 - Merge 1 and cut a patch release; the only visible change is a clear refusal.
-- 2 and 3 land with `SADBOX_WS_EGRESS` unset; the code is unreachable by default.
+- 2 and 3 land with the capability off in Settings by default; the code is
+  unreachable until an operator enables it.
 - Enable it on one machine, exercise the test matrix above (including the manual
   Linux/KVM run in `TODO.md`), then document how to turn it on.
 - Decide later whether the flag should default on once it has a release of soak
@@ -595,7 +600,7 @@ Taken while designing this, before the draft:
 
 | Decision | Choice |
 |---|---|
-| Default state | Off by default at the deployment and project levels; each destination is opt-in per rule. |
+| Default state | Off by default (host setting in Settings → Features; env 0/1 veto/force); each destination is opt-in per rule. |
 | Granularity | A `protocol` on rules (host, path, expiry), not a project-wide bypass. |
 | Project grant | Kept, as the second gate and the one control an agent cannot trigger. |
 | Socket lifetime | Continuous re-authorization; a socket is closed within one sweeper tick of losing its rule or grant. |
@@ -605,7 +610,7 @@ Taken while designing this, before the draft:
 | Secrets | Never proxy-injected on a WS handshake; a vault or secret-backed header refuses with `secrets-need-fetch`; use a fetch grant. |
 | URL credentials | Redacted in logs and approvals, fingerprinted, flagged; `SADBOX_WS_URL_CREDENTIALS=warn` by default, `block` optional. |
 | Sockets | 8 per project by default, one guest carrier each, with a byte-rate and a 512 MB total cap. |
-| Enabling | Host UI/API only. A WS handshake never prompts while the project grant is off. |
+| Enabling | Host UI (Settings → Features) or API only, with env veto/force. A WS handshake never prompts while the project grant is off. |
 | Plaintext | `ws://` refused in this cut. |
 
 Still open:

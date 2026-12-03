@@ -5,9 +5,9 @@ import { config } from "../config";
 import { makeProject } from "../../test/helpers";
 import { purgeProjectNet } from "../net/rules";
 import { startServer } from "./http";
+import { setFlag } from "../core/flags";
 
 const A = makeProject("wsapi-a");
-const original = config.wsEgress;
 const originalMax = config.wsMaxMin;
 let server: ReturnType<typeof startServer>;
 let base = "";
@@ -16,7 +16,7 @@ let cookie = "";
 beforeAll(async () => {
   config.port = 0;
   config.password = "ws-api-test-password";
-  config.wsEgress = true;
+  setFlag("wsEgress", true);
   config.wsMaxMin = 60;
   server = startServer();
   base = `http://localhost:${server.port}`;
@@ -29,7 +29,7 @@ beforeAll(async () => {
 afterEach(() => { purgeProjectNet(A); });
 afterAll(() => {
   purgeProjectNet(A);
-  config.wsEgress = original;
+  setFlag("wsEgress", false);
   config.wsMaxMin = originalMax;
   server.stop(true);
 });
@@ -95,13 +95,38 @@ describe("the WebSocket grant API", () => {
     expect((await http.json()).protocol).toBe("http");
   });
 
-  test("with the deployment flag off, a grant is refused", async () => {
-    config.wsEgress = false;
+  test("the capability is a host setting, and a grant is refused while it is off", async () => {
+    const off = await call(`/api/settings`, {
+      method: "PUT", body: JSON.stringify({ flags: { wsEgress: false } }),
+    });
+    expect(off.status).toBe(200);
+    expect((await off.json()).flags.find((f: { key: string }) => f.key === "wsEgress").value).toBe(false);
+
     const r = await call(`/api/projects/${A}/network`, {
       method: "PUT", body: JSON.stringify({ wsMinutes: 15 }),
     });
     expect(r.status).toBe(400);
-    expect((await r.json()).error).toContain("SADBOX_WS_EGRESS");
-    config.wsEgress = true;
+    expect((await r.json()).error).toContain("Settings");
+
+    const on = await call(`/api/settings`, {
+      method: "PUT", body: JSON.stringify({ flags: { wsEgress: true } }),
+    });
+    expect(on.status).toBe(200);
+  });
+
+  test("an environment veto is shown and cannot be overridden", async () => {
+    process.env.SADBOX_WS_EGRESS = "0";
+    try {
+      const got = await (await call(`/api/settings`)).json();
+      const view = got.flags.find((f: { key: string }) => f.key === "wsEgress");
+      expect(view).toMatchObject({ value: false, source: "environment", editable: false });
+      const r = await call(`/api/settings`, {
+        method: "PUT", body: JSON.stringify({ flags: { wsEgress: true } }),
+      });
+      expect(r.status).toBe(400);
+    } finally {
+      delete process.env.SADBOX_WS_EGRESS;
+      setFlag("wsEgress", true);
+    }
   });
 });

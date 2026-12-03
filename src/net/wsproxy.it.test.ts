@@ -17,6 +17,7 @@ import { createRule, deleteRule } from "./rules";
 import { startProxy, stopProxy } from "./proxy";
 import { recentRequests } from "./events";
 import { setWsGrant } from "./wsgrant";
+import { setFlag } from "../core/flags";
 
 const lanIp = Object.values(networkInterfaces()).flat()
   .find((i) => i && i.family === "IPv4" && !i.internal)?.address;
@@ -78,7 +79,7 @@ describe.skipIf(!lanIp)("an allowed WebSocket, end to end", () => {
     ]);
     config.proxyPort = 20000 + Math.floor(Math.random() * 20000);
     config.proxyHost = "127.0.0.1";
-    config.wsEgress = true;
+    setFlag("wsEgress", true);
     config.wsMaxMin = 60;
     await startProxy();
     setWsGrant(P, 15);
@@ -93,7 +94,7 @@ describe.skipIf(!lanIp)("an allowed WebSocket, end to end", () => {
     try { upstream?.stop(true); } catch {}
     list?.mockRestore();
     config.wsUpstreamCa = undefined;
-    config.wsEgress = false;
+    setFlag("wsEgress", false);
     stopProxy();
     try { rmSync(dir, { recursive: true, force: true }); } catch {}
   });

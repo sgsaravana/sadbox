@@ -6,6 +6,7 @@ import { db, logEvent, logEvents } from "../db";
 import { getDriver } from "../driver";
 import { LONG_TASK_MS, type ProjectInfo, type ProjectStats } from "../driver/types";
 import { injectVault, setProjectItems, purgeProjectVault } from "./vault";
+import { wsEgressEnabled } from "./flags";
 import { repeatableGuestExec } from "./guestops";
 import { recordResourceSample, resourceSamples, RESOURCE_RANGE_MS } from "./resources";
 import { publishState } from "./live";
@@ -1023,7 +1024,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     has_git_token: hasGitToken(p),
     net_cutoff: p.net_cutoff === 1,
     ws_egress_until: p.ws_egress_until ?? null,
-    ws_available: config.wsEgress,
+    ws_available: wsEgressEnabled(),
     cpus: p.cpus,                       // what the project is set to (the running VM may still report the old count)
     error: p.error,
     created_at: p.created_at,

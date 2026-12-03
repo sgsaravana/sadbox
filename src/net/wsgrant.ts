@@ -3,6 +3,7 @@
 // restart neither resets nor extends it, capped, and only settable through the
 // host API/UI — a VM has no route to it.
 import { config } from "../config";
+import { wsEgressEnabled } from "../core/flags";
 import { db, logEvent } from "../db";
 import { publish } from "./events";
 
@@ -13,7 +14,7 @@ export function wsGrantUntil(projectId: string): number | null {
 }
 
 export function wsGrantActive(projectId: string, now = Date.now()): boolean {
-  if (!config.wsEgress) return false;
+  if (!wsEgressEnabled()) return false;
   const until = wsGrantUntil(projectId);
   return !!until && until > now;
 }
@@ -22,8 +23,8 @@ export function wsGrantActive(projectId: string, now = Date.now()): boolean {
  *  `ws_egress_until`, or null when it is off. Refuses when the deployment has
  *  not enabled the feature. */
 export function setWsGrant(projectId: string, minutes: number): number | null {
-  if (!config.wsEgress) {
-    throw new Error("outbound WebSockets are not enabled on this host (set SADBOX_WS_EGRESS=1)");
+  if (!wsEgressEnabled()) {
+    throw new Error("outbound WebSockets are not enabled on this host (enable them in Settings → Features)");
   }
   const m = Math.max(0, Math.min(Math.round(minutes), config.wsMaxMin));
   const until = m ? Date.now() + m * 60_000 : null;
