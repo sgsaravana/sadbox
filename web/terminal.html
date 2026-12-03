@@ -7,6 +7,15 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="stylesheet" href="/vendor/xterm.css">
+<script>
+  /* Applied before paint so a hidden key row does not flash on load. The
+     preference is per browser, not per project. */
+  try {
+    if (localStorage.getItem("sadbox.term.keys") === "hidden") {
+      document.documentElement.classList.add("keys-hidden");
+    }
+  } catch {}
+</script>
 <style>
   html, body { height: 100%; margin: 0; background: #0b0b0f; }
   body { display: flex; flex-direction: column; height: 100dvh; overscroll-behavior: none; }
@@ -44,9 +53,16 @@
   #keys::-webkit-scrollbar { display: none; }
   #keys .tbtn { flex: 0 0 auto; min-width: 36px; min-height: 34px; padding: 6px 6px; font-size: 13px; }
   #keys .ksep { flex: 0 0 auto; align-self: stretch; width: 1px; margin: 3px 1px; background: #2a2a35; }
+  /* the toggle lives in the toolbar so the row can be brought back after it
+     is hidden; neither exists on a fine-pointer desktop */
+  #keys-toggle { display: none; }
   @media (any-pointer: coarse) {
     #keys { display: flex; }
+    #keys-toggle { display: inline-flex; align-items: center; gap: 4px; }
+    #keys-toggle.on { border-color: #5b8cff; color: #fff; }
     #toast { bottom: calc(56px + env(safe-area-inset-bottom)); }
+    html.keys-hidden #keys { display: none !important; }
+    html.keys-hidden #toast { bottom: calc(12px + env(safe-area-inset-bottom)); }
   }
 
   /* links found on the terminal screen — open or copy without selecting text */
@@ -84,6 +100,8 @@
     <span id="hint"><kbd>⌥</kbd>-drag select · <kbd>⌘</kbd>C copy · <kbd>⌘</kbd>V paste</span>
     <button class="tbtn" id="reconnect">reconnect</button>
     <button class="tbtn" id="startvm" style="display:none">start VM</button>
+    <button class="tbtn" id="keys-toggle" type="button" aria-controls="keys" aria-expanded="true"
+            title="Show or hide the extra keys (Esc, Tab, arrows…)">⌨ Keys</button>
   </div>
   <div id="term"></div>
   <!-- Esc, Tab, control keys and arrows: a phone keyboard has no way to send
@@ -387,6 +405,22 @@
       if (b) sendKeys(fromHex(b.dataset.k));
       else if (e.target.closest("#kbd")) term.focus();
     });
+    // An iPad with a hardware keyboard does not need the on-screen key row; a
+    // phone does. Remember the choice per browser.
+    const keysToggle = document.getElementById("keys-toggle");
+    function noteKeysState() {
+      const shown = !document.documentElement.classList.contains("keys-hidden");
+      keysToggle.setAttribute("aria-expanded", String(shown));
+      keysToggle.classList.toggle("on", shown);
+    }
+    keysToggle.addEventListener("click", () => {
+      const hide = !document.documentElement.classList.contains("keys-hidden");
+      document.documentElement.classList.toggle("keys-hidden", hide);
+      try { localStorage.setItem("sadbox.term.keys", hide ? "hidden" : "shown"); } catch {}
+      noteKeysState();
+      term.focus();
+    });
+    noteKeysState();
     // A tap on a toolbar button must not move focus off the terminal: on a phone
     // that closes the keyboard, and the key row is only useful with it open. The
     // click still follows a prevented pointerdown.
