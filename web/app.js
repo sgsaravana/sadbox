@@ -820,11 +820,12 @@ const ICON = {
   start: svg(`<polygon points="7 5 19 12 7 19" fill="currentColor"/>`),
   edit: svg(`<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>`),
   destroy: svg(`<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>`),
+  chevron: svg(`<polyline points="6 9 12 15 18 9"/>`),
 };
 
 // Stop / Start for a project's VM, by its state
 const powerBusy = new Map(); // project id -> label, while a request is out
-const caret = `<span class="caret">▾</span>`;
+const caret = `<span class="caret" aria-hidden="true">${ICON.chevron}</span>`;
 
 /** Sync back / Push to VM, grouped: both move work between the folder on this
  *  machine and the VM's workdir, so they share one button. */
@@ -2708,13 +2709,17 @@ function backupsRowHtml(d) {
   const size = last ? fmtBytes(last.bytes) : "";
   const copies = `${d.backup_count} ${d.backup_count === 1 ? "copy" : "copies"}`;
   const how = "A rebuild or a destroy copies the workdir here first; a stop refreshes it when something changed.";
+  // the row stays compact: hover the count for when, how big and where
+  const detail = [
+    last ? `Last backup: ${when} (${size})` : "No backup details yet",
+    d.backup_dir ? `Location: ${d.backup_dir}` : "",
+    how,
+  ].filter(Boolean).join("\n");
   return `<dt title="${how}">Workdir backups</dt>
     <dd class="backups">
-      <div class="bk-line"><span class="bk-count">${copies}</span>
-        ${last ? `<span class="hint">latest ${escapeHtml(when)} · ${size}</span>` : ""}
+      <div class="bk-line"><span class="bk-count" title="${escapeHtml(detail)}">${copies}</span>
         <button class="mini tone-restore" data-restore="${d.id}" title="Write one of these back into the VM's workdir">↺ Restore…</button>
       </div>
-      ${d.backup_dir ? `<div class="hint mono bk-dir" title="${escapeHtml(d.backup_dir)}">${escapeHtml(d.backup_dir)}</div>` : ""}
     </dd>`;
 }
 

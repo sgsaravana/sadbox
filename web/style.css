@@ -38,13 +38,18 @@ h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 1px; color: var
 .view { animation: fade 0.15s ease; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 .section-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-/* The detail header: the breadcrumb owns the first row and the actions the
-   second, right-aligned, at every width (the detail page has many controls).
-   The name ellipsises; its full value is the title attribute. */
-#view-detail .section-head { flex-wrap: wrap; align-items: flex-start; gap: 10px; }
-#view-detail .section-head > .row { width: 100%; margin-top: 0; justify-content: flex-end; }
-#view-detail .crumb { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; }
+/* The detail header: the title on the left and the grouped actions on the
+   right of the same row. Narrow screens wrap the actions below it, still
+   right-aligned. The name ellipsises; its full value is the title attribute. */
+#view-detail .section-head { flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+#view-detail .section-head > .row { flex: 0 1 auto; margin-top: 0; margin-left: auto; justify-content: flex-end; }
+#view-detail .crumb { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; }
 #view-detail #detail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Below a wide desktop the grouped actions get their own row again rather than
+   being squeezed next to a long project name. */
+@media (max-width: 1100px) {
+  #view-detail .section-head > .row { flex: 1 1 100%; width: 100%; }
+}
 .create-panel { margin-bottom: 20px; max-width: 620px; }
 .hint { color: var(--dim); font-size: 12px; }
 
@@ -93,9 +98,11 @@ h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 1px; color: var
 .card {
   background: var(--panel); border: 1px solid var(--border);
   border-radius: 10px; padding: 12px 16px;
+  transition: border-color .15s ease;
   display: grid; grid-template-columns: 1fr auto; column-gap: 20px; align-items: center;
   grid-template-areas: "head actions" "meta actions" "sync sync";
 }
+.card:hover, .panel:hover { border-color: #3e4a68; }
 .card > h3 { grid-area: head; }
 .card > .meta { grid-area: meta; margin-bottom: 0; }
 .card > .row { grid-area: actions; margin-top: 0; justify-content: flex-end; }
@@ -127,6 +134,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .panel {
   background: var(--panel); border: 1px solid var(--border);
   border-radius: 10px; padding: 16px 18px;
+  transition: border-color .15s ease;
 }
 label { display: block; margin-bottom: 10px; color: var(--dim); font-size: 13px; }
 input {
@@ -343,12 +351,11 @@ button.mini.eye { margin-left: 0; }
 .panel.stat dt { color: var(--dim); font-size: 12px; }
 .panel.stat dd { margin: 0; font-size: 13px; text-align: right; word-break: break-all; }
 .panel.stat dd.mono { font-family: ui-monospace, monospace; font-size: 12px; }
-/* workdir backups: a compact summary, the action, and the folder on its own
-   line (ellipsised; the title carries the full path) */
-.panel.stat dd.backups { text-align: left; word-break: normal; display: grid; gap: 4px; }
+/* workdir backups: the copy count and the action; hover the count for the
+   latest time, size and where the copies are kept */
+.panel.stat dd.backups { text-align: left; word-break: normal; }
 .backups .bk-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.backups .bk-count { font-weight: 600; }
-.backups .bk-dir { font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.backups .bk-count { font-weight: 600; cursor: help; border-bottom: 1px dotted var(--dim); }
 .panel.stat dd.metered { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .bar { width: 70px; height: 6px; background: #0e0e15; border-radius: 4px; overflow: hidden; border: 1px solid var(--border); }
 .bar-fill { height: 100%; background: var(--accent); }
@@ -513,8 +520,15 @@ dd .spinner { display: inline-block; vertical-align: -3px; margin-right: 4px; }
 
 /* grouped actions: a button that opens a small menu */
 .menu-wrap { position: relative; display: inline-flex; }
-.menu-wrap > button[data-menu-toggle] { display: inline-flex; align-items: center; gap: 5px; }
-.menu-wrap > button[data-menu-toggle] .caret { font-size: 10px; opacity: .75; }
+.menu-wrap > button[data-menu-toggle] { display: inline-flex; align-items: center; gap: 6px; padding-right: 8px; }
+.menu-wrap > button[data-menu-toggle] .caret {
+  display: inline-flex; align-items: center; justify-content: center;
+  margin-left: 1px; padding-left: 7px; border-left: 1px solid var(--border);
+  color: var(--dim); transition: transform .15s ease, color .15s ease;
+}
+.menu-wrap > button[data-menu-toggle] .caret svg { display: block; }
+.menu-wrap.open > button[data-menu-toggle] { border-color: var(--accent); }
+.menu-wrap.open > button[data-menu-toggle] .caret { transform: rotate(180deg); color: var(--accent); }
 .menu-wrap > .menu {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 40;
   min-width: 210px; padding: 5px; display: none;
@@ -801,6 +815,8 @@ table.net-log tr:hover td.rowact .mini, table.net-log td.rowact .mini:focus-visi
   input, select, textarea { font-size: 16px !important; }
   .section-head { flex-wrap: wrap; align-items: flex-start; gap: 10px; }
   .section-head > .row { width: 100%; margin-top: 0; justify-content: flex-start; }
+  #view-detail .section-head > .row { width: 100%; justify-content: flex-end; }
+  #view-detail .crumb { flex: 1 1 100%; }
   .crumb { flex-wrap: wrap; font-size: 14px; }
   #detail-name { overflow-wrap: anywhere; }
 
