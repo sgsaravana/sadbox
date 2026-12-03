@@ -1122,6 +1122,14 @@ go through one relay process per VM rather than a fresh process per connection.
 | `SADBOX_PERSISTENT_RELAY` | `1` | Carry forwards, routes and links through one relay process per VM (over the guest agent) instead of one process per connection. Set `0` to force the old `exec` bridge |
 | `SADBOX_PERSISTENT_RELAY_MAX` | `256` | Most connections the guest relay carries at once per VM (8–4096) |
 | `SADBOX_FORWARD_SCHEME` | `http` | Scheme the UI opens a port forward with. `http` matches the listener (it is plain HTTP); `auto` follows the UI's own scheme, for a reverse proxy that terminates TLS for the forward ports too; `https` forces it. `auto`/`https` want `SADBOX_FORWARD_HOST=127.0.0.1` so the proxy can own the public address and port |
+| `SADBOX_WS_EGRESS` | unset | Set `1` to let a project open outbound **WebSocket** (`wss://`) connections. A project also needs a grant from its Network panel (expires, 1 h cap) and a `ws` rule per host; only `wss` is accepted |
+| `SADBOX_WS_MAX_MIN` | `60` | Longest a project's WebSocket grant (and a `ws` rule) may last |
+| `SADBOX_WS_MAX_SOCKETS` | `8` | Open WebSocket connections per project (each holds one guest carrier for its life) |
+| `SADBOX_WS_IDLE_MS` | `1800000` | Close a WebSocket with no bytes either way for this long |
+| `SADBOX_WS_RATE_KBPS` | `2048` | Sustained bytes/s per socket (KB/s); above it the socket is closed |
+| `SADBOX_WS_MAX_MB` | `512` | Total bytes each way per socket before it is closed |
+| `SADBOX_WS_URL_CREDENTIALS` | `warn` | `warn` (default) or `block` a WebSocket URL whose query/path carries a credential-like value. Values are masked in the log either way |
+| `SADBOX_WS_UPSTREAM_CA` | unset | Extra CA (PEM path) trusted for the upstream side of a WebSocket, on top of the system roots — for a private CA in front of a realtime service. Verification is never disabled |
 | `SADBOX_BACKUP_KEEP` | `3` | Workdir backups kept per project: a rebuild and a destroy copy the VM's workdir to `<data dir>/backups/<project>/` first, and a stop copies it when something changed. `0` turns the copy off |
 | `SADBOX_BACKUP_EVERY_MIN` | `60` | Also copy the workdir of each **running** project this often, when it changed since the last copy (0–1440; `0` turns it off) |
 | `SADBOX_DB_BACKUP_HOURS` | `24` | Copy the supervisor's own SQLite database to `<data dir>/backups/db/` this often, and at boot (`0` turns it off) |
@@ -1723,13 +1731,18 @@ Notes:
   applies wherever that item is used.
 - A fetched value is in the VM once read — that is the point — so give fetch
   mode only to what a program must have locally, and leave secrets asking.
-- Egress is HTTP(S)-only, through the proxy; tools find it via
-  `HTTP(S)_PROXY` (curl, git, bun, pip do; Node's built-in `fetch` does with
-  `NODE_USE_ENV_PROXY=1`, which is set). A program that ignores those variables
-  has no network at all. WebSockets *out of* a VM are not supported by the
-  proxy. On a Mac, projects created before isolation stay on the NAT network
-  until rebuilt. Proxy env + CA reach new shells only (same env-file semantics as
-  env-file items).
+- Egress is HTTP(S) through the proxy; tools find it via `HTTP(S)_PROXY` (curl,
+  git, bun, pip do; Node's built-in `fetch` does with `NODE_USE_ENV_PROXY=1`,
+  which is set). A program that ignores those variables has no network at all.
+  WebSockets *out of* a VM are **off by default**: on a host started with
+  `SADBOX_WS_EGRESS=1`, a project needs a grant from its Network panel (expires,
+  1 h cap) and a `ws` rule per destination, and only `wss://` is accepted. The
+  handshake is classified like HTTPS (rules, approvals, self/LAN), a
+  proxy-injected secret is refused — put it in the VM with a fetch grant if the
+  app must hold it — and frames are not inspected or redacted. Query values in a
+  WebSocket URL are masked in the log (a fingerprint is kept). On a Mac, projects
+  created before isolation stay on the NAT network until rebuilt. Proxy env + CA
+  reach new shells only (same env-file semantics as env-file items).
 - VMs must be started by sadbox. On a Mac, one started by hand with
   `container start` comes up without its proxy relay; sadbox restarts the relay
   within about half a minute while the supervisor is running.

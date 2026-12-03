@@ -8,9 +8,11 @@ import { db } from "../db";
 
 export type NetEvent =
   | { type: "request"; entry: RequestEntry }
+  | { type: "request-end"; id: string; reqBytes: number; respBytes: number; durationMs: number; error?: string }
   | { type: "pending"; pending: PendingView }
   | { type: "pending-resolved"; id: string; action: string; reason?: string }
-  | { type: "cutoff"; on: boolean };
+  | { type: "cutoff"; on: boolean }
+  | { type: "ws"; until: number | null };
 
 export interface RequestEntry {
   id: string;
@@ -29,10 +31,14 @@ export interface RequestEntry {
   credentials?: string[];     // proxy secrets swapped into this request (names, never values)
   redacted?: string[];        // proxy secrets whose real value was scrubbed from the response headers
   credentialInUrl?: string[]; // placeholders seen in the URL (never swapped)
+  protocol?: "http" | "ws";   // ws for an upgraded handshake
+  urlFp?: string;             // keyed fingerprint of a redacted WS URL
+  urlSecretParams?: string[]; // names (or "path") that looked credential-like
 }
 
 export interface PendingView {
   id: string; projectId: string; host: string; method: string; scheme: string; path: string; ts: number;
+  protocol: "http" | "ws";        // ws: an outbound WebSocket handshake
   expiresAt: number; // when the held request is denied if nobody answers
   credential?: { name: string }; // set when the question is "send this secret to this host?"
   fetch?: { name: string };      // set when the question is "may this VM read this vault item?"
@@ -96,8 +102,9 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
 const insertRow = db.query(
   `INSERT INTO net_requests (rid, project_id, ts, method, scheme, host, path, status, decision, rule_id,
-     req_bytes, resp_bytes, duration_ms, error, credentials, redacted, credential_in_url)
-   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     req_bytes, resp_bytes, duration_ms, error, credentials, redacted, credential_in_url,
+     protocol, url_fp, url_secret_params)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 );
 const list = (a?: string[]) => (a && a.length ? JSON.stringify(a) : null);
 
@@ -111,7 +118,8 @@ export function flushRequests(): void {
     db.transaction(() => {
       for (const [pid, e] of batch) {
         insertRow.run(e.id, pid, e.ts, e.method, e.scheme, e.host, e.path, e.status, e.decision, e.ruleId ?? null,
-          e.reqBytes, e.respBytes, e.durationMs, e.error ?? null, list(e.credentials), list(e.redacted), list(e.credentialInUrl));
+          e.reqBytes, e.respBytes, e.durationMs, e.error ?? null, list(e.credentials), list(e.redacted), list(e.credentialInUrl),
+          e.protocol ?? null, e.urlFp ?? null, list(e.urlSecretParams));
       }
     })();
   } catch (err) {
@@ -123,6 +131,7 @@ interface Row {
   rid: string; ts: number; method: string; scheme: string; host: string; path: string; status: number | null;
   decision: "allowed" | "blocked"; rule_id: string | null; req_bytes: number; resp_bytes: number; duration_ms: number;
   error: string | null; credentials: string | null; redacted: string | null; credential_in_url: string | null;
+  protocol: "http" | "ws" | null; url_fp: string | null; url_secret_params: string | null;
 }
 
 function toEntry(r: Row): RequestEntry {
@@ -134,7 +143,38 @@ function toEntry(r: Row): RequestEntry {
   if (r.credentials) e.credentials = JSON.parse(r.credentials);
   if (r.redacted) e.redacted = JSON.parse(r.redacted);
   if (r.credential_in_url) e.credentialInUrl = JSON.parse(r.credential_in_url);
+  if (r.protocol) e.protocol = r.protocol;
+  if (r.url_fp) e.urlFp = r.url_fp;
+  if (r.url_secret_params) e.urlSecretParams = JSON.parse(r.url_secret_params);
   return e;
+}
+
+/** Settle a row that was inserted when a WebSocket opened (bytes, duration,
+ *  close reason), in the ring, the live feed and the database. */
+export function finishRequest(
+  projectId: string, id: string,
+  p: { reqBytes: number; respBytes: number; durationMs: number; error?: string },
+): void {
+  const entry = ring.get(projectId)?.find((e) => e.id === id);
+  if (entry) {
+    entry.reqBytes = p.reqBytes;
+    entry.respBytes = p.respBytes;
+    entry.durationMs = p.durationMs;
+    if (p.error) entry.error = p.error;
+  }
+  flushRequests(); // the handshake row may still be queued
+  try {
+    db.query(
+      `UPDATE net_requests SET req_bytes=?, resp_bytes=?, duration_ms=?, error=COALESCE(?, error)
+       WHERE rid=? AND project_id=?`,
+    ).run(p.reqBytes, p.respBytes, p.durationMs, p.error ?? null, id, projectId);
+  } catch (err) {
+    console.error(`⚠ network log: could not settle ${id}: ${(err as Error).message}`);
+  }
+  publish(projectId, {
+    type: "request-end", id, reqBytes: p.reqBytes, respBytes: p.respBytes, durationMs: p.durationMs,
+    ...(p.error ? { error: p.error } : {}),
+  });
 }
 
 /** Up to `limit` requests made before `beforeTs`, oldest first (for paging back). */

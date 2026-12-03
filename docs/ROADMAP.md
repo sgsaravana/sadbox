@@ -127,7 +127,8 @@ the loop is hot.
 
 ### Feature backlog
 
-1. Outbound WebSockets through the proxy.
+1. Verify the outbound WebSocket path on a real VM (built behind
+   `SADBOX_WS_EGRESS`, off by default): grant, `ws` rule, echo, revoke.
 2. Vault KEK in Keychain (macOS) / compose secret (Linux), replacing keyfiles.
 3. Live env-file and proxy-env rotation; a workdir `.env` writer.
 4. Database backup (Litestream or periodic snapshots).

@@ -22,7 +22,9 @@ import { applyToRunning, forgetLogin, listLogins } from "../core/logins";
 import { claudeLogin, refreshClaude } from "../net/claudeoauth";
 import { createRule, deleteRule, isVaultRule, listRules, moveRule, createHeaderRule, deleteHeaderRule, listHeaderRules } from "../net/rules";
 import { isCutOff, setCutoff } from "../net/cutoff";
-import { resolveApproval, listPending, pendingCounts } from "../net/approvals";
+import { setWsGrant, wsGrantUntil } from "../net/wsgrant";
+import { closeProjectSockets, socketsOf } from "../net/wsregistry";
+import { clearProjectApprovals, resolveApproval, listPending, pendingCounts } from "../net/approvals";
 import { hostSummary, recentRequests, requestsBefore, subscribe } from "../net/events";
 import { liveSubscribers, publishLive, subscribeLive } from "../core/live";
 import { caCertPem } from "../net/ca";
@@ -86,6 +88,7 @@ function netStream(projectId: string): Response {
         rules: listRules(projectId),
         headerRules: listHeaderRules(projectId),
         cutoff: isCutOff(projectId),
+        ws: { available: config.wsEgress, until: wsGrantUntil(projectId) },
       });
       unsub = subscribe(projectId, send);
       hb = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch {} }, 25_000);
@@ -444,7 +447,7 @@ export function startServer() {
         if (m && req.method === "GET") return json(listRules(m[1]));
         if (m && req.method === "POST") {
           const b = await req.json();
-          return json(createRule({ scope: "project", projectId: m[1], action: b.action, host: b.host, path: b.path, method: b.method, note: b.note }), 201);
+          return json(createRule({ scope: "project", projectId: m[1], action: b.action, host: b.host, path: b.path, method: b.method, protocol: b.protocol, expiresAt: b.expiresAt, note: b.note }), 201);
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/net\/rules\/([\w-]+)$/);
         // an allow that comes from a vault item goes with the item's binding or the project's access
@@ -460,11 +463,44 @@ export function startServer() {
           if (!listRules(m[1]).some((r) => r.id === m![2])) return err("rule not found", 404);
           return json(moveRule(m[2], b.scope, m[1]));
         }
-        // one-click internet cutoff: {cutoff: true | false}
+        // one-click internet cutoff ({cutoff}) and the outbound-WebSocket grant
+        // ({wsMinutes}; 0 revokes)
         m = p.match(/^\/api\/projects\/([\w-]+)\/network$/);
         if (m && req.method === "PUT") {
           const b = await req.json();
-          return json({ cutoff: setCutoff(m[1], b.cutoff === true) });
+          const out: Record<string, unknown> = {};
+          if (typeof b.cutoff === "boolean") out.cutoff = setCutoff(m[1], b.cutoff);
+          if (typeof b.wsMinutes === "number") {
+            out.wsUntil = setWsGrant(m[1], b.wsMinutes);
+            if (!out.wsUntil) {
+              closeProjectSockets(m[1], "grant-revoked");
+              clearProjectApprovals(m[1], "WebSockets turned off", "ws");
+            }
+          }
+          return json(out);
+        }
+        // open outbound WebSocket sockets, and a way to close one (all of them)
+        m = p.match(/^\/api\/projects\/([\w-]+)\/ws$/);
+        if (m && req.method === "GET") {
+          return json({
+            available: config.wsEgress,
+            until: wsGrantUntil(m[1]),
+            sockets: socketsOf(m[1]).map((h) => ({
+              id: h.id, host: h.host, path: h.path, ruleId: h.ruleId, openedAt: h.openedAt,
+              bytesIn: h.bytesIn, bytesOut: h.bytesOut,
+            })),
+          });
+        }
+        if (m && req.method === "DELETE") {
+          closeProjectSockets(m[1], "revoked");
+          return json({ ok: true });
+        }
+        m = p.match(/^\/api\/projects\/([\w-]+)\/ws\/([\w-]+)$/);
+        if (m && req.method === "DELETE") {
+          const h = socketsOf(m[1]).find((x) => x.id === m![2]);
+          if (!h) return err("socket not found", 404);
+          h.close("revoked");
+          return json({ ok: true });
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/net\/headers$/);
         if (m && req.method === "GET") return json(listHeaderRules(m[1]));
@@ -581,7 +617,7 @@ export function startServer() {
         if (p === "/api/net/rules" && req.method === "GET") return json(listRules());
         if (p === "/api/net/rules" && req.method === "POST") {
           const b = await req.json();
-          return json(createRule({ scope: "global", action: b.action, host: b.host, path: b.path, method: b.method, note: b.note }), 201);
+          return json(createRule({ scope: "global", action: b.action, host: b.host, path: b.path, method: b.method, protocol: b.protocol, expiresAt: b.expiresAt, note: b.note }), 201);
         }
         m = p.match(/^\/api\/net\/rules\/([\w-]+)$/);
         if (m && req.method === "DELETE") { deleteRule(m[1]); return json({ ok: true }); }

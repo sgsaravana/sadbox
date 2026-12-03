@@ -7,7 +7,7 @@ import { makeProject } from "../../test/helpers";
 import { isCutOff, setCutoff } from "./cutoff";
 import { listPending, requestApproval } from "./approvals";
 import { recentRequests, subscribe } from "./events";
-import { startProxy } from "./proxy";
+import { startProxy, stopProxy } from "./proxy";
 
 const A = makeProject("cut-a");
 
@@ -55,7 +55,7 @@ describe("proxy with the network cut off", () => {
     await startProxy();
     await Bun.sleep(200);
   });
-  afterAll(() => { list.mockRestore(); setCutoff(P, false); });
+  afterAll(() => { list.mockRestore(); setCutoff(P, false); stopProxy(); });
 
   /** Send one raw request head to the proxy, return the status line it answers with. */
   const ask = (head: string) => new Promise<string>((resolve, reject) => {

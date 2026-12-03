@@ -2910,19 +2910,25 @@ async function renderLinks(id) {
 // ---- network activity panel (per-project egress proxy) ----
 let netES = null;
 let netId = null;
-let netModel = { requests: [], pending: [], rules: [], headerRules: [], cutoff: false, isolated: null, older: [], noOlder: false, summary: null };
+let netModel = { requests: [], pending: [], rules: [], headerRules: [], cutoff: false, isolated: null, older: [], noOlder: false, summary: null,
+  ws: { available: false, until: null, sockets: [] } };
+let wsTimer = null;
 const DUR_OPTS = [["once", "once"], ["1m", "1 min"], ["5m", "5 min"], ["30m", "30 min"], ["60m", "60 min"], ["forever", "forever"]];
 
 function openNet(id) {
   closeNet();
   netId = id;
-  netModel = { requests: [], pending: [], rules: [], headerRules: [], cutoff: false, isolated: null, older: [], noOlder: false, summary: null };
+  netModel = { requests: [], pending: [], rules: [], headerRules: [], cutoff: false, isolated: null, older: [], noOlder: false, summary: null,
+    ws: { available: false, until: null, sockets: [] } };
   const el = $("#detail-net");
   if (!el) return;
   el.innerHTML = netShellHtml();
   bindNetHandlers(el);
-  renderPending(); renderLog(); renderRules(); renderHeaders(); renderCutoff();
+  renderPending(); renderLog(); renderRules(); renderHeaders(); renderCutoff(); renderWs();
   connectNetStream(id);
+  refreshWs().catch(() => {});
+  if (wsTimer) clearInterval(wsTimer);
+  wsTimer = setInterval(() => { refreshWs().catch(() => {}); }, 5000);
   // vault items available as header values
   refreshVault().catch(() => {}).then(() => { if (netId === id) syncHeaderForm(); });
 }
@@ -2949,6 +2955,7 @@ function headerSecretOptions(scope) {
 
 function closeNet() {
   if (netES) { try { netES.close(); } catch {} netES = null; }
+  if (wsTimer) { clearInterval(wsTimer); wsTimer = null; }
   netId = null;
 }
 
@@ -2967,12 +2974,23 @@ function connectNetStream(id) {
       netModel.rules = ev.rules || [];
       netModel.headerRules = ev.headerRules || [];
       netModel.cutoff = !!ev.cutoff;
-      renderPending(); renderLog(); renderRules(); renderHeaders(); renderCutoff();
+      if (ev.ws) netModel.ws = { ...netModel.ws, ...ev.ws };
+      renderPending(); renderLog(); renderRules(); renderHeaders(); renderCutoff(); renderWs();
     } else if (ev.type === "request") {
       netModel.requests.push(ev.entry);
       if (netModel.requests.length > 500) netModel.requests.shift();
       summaryStale();
       renderLog();
+    } else if (ev.type === "request-end") {
+      const e = netModel.requests.find((r) => r.id === ev.id);
+      if (e) {
+        e.reqBytes = ev.reqBytes; e.respBytes = ev.respBytes; e.durationMs = ev.durationMs;
+        if (ev.error) e.error = ev.error;
+        renderLog();
+      }
+    } else if (ev.type === "ws") {
+      netModel.ws.until = ev.until;
+      renderWs(); refreshWs().catch(() => {});
     } else if (ev.type === "pending") {
       if (!netModel.pending.some((p) => p.id === ev.pending.id)) netModel.pending.push(ev.pending);
       renderPending();
@@ -3033,6 +3051,7 @@ function netShellHtml() {
       This VM still has a direct network route (created before isolation), so the switch can't stop all of its
       traffic. <b>Rebuild</b> it to put it behind the proxy.
     </div>
+    <div id="net-ws" class="net-ws"></div>
     <div id="net-pending"></div>
     <div class="net-tabs seg-tabs" role="tablist">
       ${tab("activity", "Activity")}${tab("rules", "Rules")}${tab("headers", "Header rules")}
@@ -3061,9 +3080,15 @@ function netShellHtml() {
     <div class="net-pane" data-pane="rules"${netUi.tab === "rules" ? "" : " hidden"}>
       <form id="net-rule-add" class="net-form">
         <select name="action"><option value="allow">allow</option><option value="block">block</option></select>
+        <select name="protocol" title="what this rule authorises">
+          <option value="http">http</option><option value="ws">WebSockets</option><option value="any">both</option>
+        </select>
         <input name="host" placeholder="host — api.github.com, *.github.com, *" required>
         <input name="path" placeholder="path glob (optional)">
         <select name="scope"><option value="project">this project</option><option value="global">all projects</option></select>
+        <select name="expiresIn" title="a WebSocket allow must expire">
+          <option value="">permanent</option><option value="5">5 min</option><option value="30">30 min</option><option value="60">60 min</option>
+        </select>
         <button class="primary" type="submit">Add rule</button>
       </form>
       <p class="hint net-howto">Block wins over allow. A host no rule covers waits for your approval.</p>
@@ -3087,6 +3112,55 @@ function netShellHtml() {
       <div id="net-headers"></div>
     </div>
   </div>`;
+}
+
+// ---- outbound WebSockets (per-project grant + open sockets) ----
+function renderWs() {
+  const el = $("#net-ws");
+  if (!el) return;
+  const ws = netModel.ws || {};
+  if (!ws.available) {
+    el.innerHTML = `<span class="hint">Outbound WebSockets are not enabled on this host. An operator can set
+      <code>SADBOX_WS_EGRESS=1</code>; a project still needs a grant and a WebSocket rule per host.</span>`;
+    return;
+  }
+  const until = ws.until && ws.until > Date.now() ? ws.until : null;
+  const open = (ws.sockets || []).length;
+  const state = until ? `on until ${fmtClock(until)}${open ? ` · ${open} open` : ""}` : "off";
+  const buttons = until
+    ? `<button type="button" class="mini" data-ws-min="15" title="Extend for 15 minutes">+15m</button>
+       <button type="button" class="mini" data-ws-min="30" title="Extend for 30 minutes">+30m</button>
+       <button type="button" class="mini" data-ws-min="60" title="Extend for 60 minutes">+60m</button>
+       <button type="button" class="danger mini" data-ws-off title="Turn WebSockets off and close every socket">Stop now</button>`
+    : `<button type="button" class="mini" data-ws-min="15" title="Allow outbound WebSockets for 15 minutes">15m</button>
+       <button type="button" class="mini" data-ws-min="30" title="Allow outbound WebSockets for 30 minutes">30m</button>
+       <button type="button" class="mini" data-ws-min="60" title="Allow outbound WebSockets for 60 minutes">60m</button>`;
+  const list = (ws.sockets || []).length
+    ? `<div class="net-ws-list">${ws.sockets.map((h) => `<div class="net-ws-row">
+        <span class="host">${escapeHtml(h.host)}</span><span class="path">${escapeHtml(h.path)}</span>
+        <span class="hint">${fmtBytes((h.bytesIn || 0) + (h.bytesOut || 0))}</span>
+        <button type="button" class="link-del" data-ws-kill="${h.id}" title="close this socket">✕</button>
+      </div>`).join("")}</div>`
+    : "";
+  el.innerHTML = `<b>Outbound WebSockets</b> <span class="hint">${state}</span> ${buttons}
+    <div class="hint">Each socket needs its own <b>ws</b> rule; the handshake is checked, the frames are not.</div>${list}`;
+}
+
+async function refreshWs() {
+  if (!netId) return;
+  try {
+    const r = await api(`/api/projects/${netId}/ws`);
+    if (netId) { netModel.ws = { available: r.available, until: r.until, sockets: r.sockets || [] }; renderWs(); }
+  } catch {}
+}
+
+async function setWsGrant(minutes) {
+  try {
+    const r = await api(`/api/projects/${netId}/network`, { method: "PUT", body: { wsMinutes: minutes } });
+    netModel.ws.until = r.wsUntil;
+    if (!minutes) netModel.ws.sockets = [];
+    renderWs(); refreshWs().catch(() => {});
+  } catch (err) { alert(err.message); }
 }
 
 // ---- cutoff switch ----
@@ -3141,7 +3215,8 @@ function pendingHtml() {
   return netModel.pending.map((p) => {
     // clicking a duration is the answer itself; "forever" would bind a
     // credential to the host for good, so it is not offered for one
-    const opts = DUR_OPTS.filter(([v]) => !(p.credential && v === "forever"))
+    const opts = DUR_OPTS
+      .filter(([v]) => p.protocol === "ws" ? ["5m", "30m", "60m"].includes(v) : !(p.credential && v === "forever"))
       .map(([v, l]) => `<button class="durbtn" data-approve-duration="${v}" title="Allow for ${l}">${l}</button>`).join("");
     // a credential ask: send this proxy secret to a host none of its bindings name?
     const cred = p.fetch
@@ -3151,7 +3226,7 @@ function pendingHtml() {
       : "";
     return `<div class="approval${p.credential || p.fetch ? " cred" : ""}" data-aid="${p.id}">${cred}
       <div class="approval-req">
-        <span class="badge">${p.scheme}</span>
+        <span class="badge">${p.scheme}</span>${p.protocol === "ws" ? ` <span class="badge">ws</span>` : ""}
         <b>${escapeHtml(p.method)}</b>
         <span class="host">${escapeHtml(p.host)}</span><span class="path">${escapeHtml(p.path)}</span>
       </div>
@@ -3180,7 +3255,8 @@ function hostCovers(pattern, host) {
 }
 /** How a host is treated by rules alone (host-wide rules; path/method rules don't count). */
 function hostAccess(host) {
-  const m = activeRules().filter((r) => !r.path && !r.method && hostCovers(r.host, host));
+  // a rule that authorises only WebSockets says nothing about ordinary HTTP
+  const m = activeRules().filter((r) => !r.path && !r.method && (!r.protocol || r.protocol === "http" || r.protocol === "any") && hostCovers(r.host, host));
   const block = m.find((r) => r.action === "block");
   if (block) return { kind: "blocked", rule: block };
   const own = m.find((r) => r.action === "allow" && r.scope === "project" && r.source !== "vault");
@@ -3360,7 +3436,7 @@ function requestsTable(rows) {
       const sc = s == null ? "" : s >= 500 ? "s5xx" : s >= 400 ? "s4xx" : s >= 300 ? "s3xx" : "s2xx";
       return `<tr class="dec-${r.decision}">
         <td class="mono">${fmtWhen(r.ts)}</td>
-        <td>${escapeHtml(r.method)}</td>
+        <td>${escapeHtml(r.method)}${r.protocol === "ws" ? ` <span class="badge">ws</span>` : ""}</td>
         <td class="np"><span class="host">${escapeHtml(r.host)}</span><span class="path">${escapeHtml(r.path)}</span>${credChips(r)}</td>
         <td class="mono ${sc}">${s ?? "—"}</td>
         <td><span class="decb ${r.decision}"${r.error ? ` title="${escapeHtml(r.error)}"` : ""}>${r.decision}</span></td>
@@ -3375,7 +3451,8 @@ function credChips(r) {
     `<span class="cchip ${cls}" title="${title}">${icon} ${escapeHtml(n)}</span>`).join("");
   return chip("in", "🔑", r.credentials, "real value swapped in by the proxy")
     + chip("red", "⇄", r.redacted, "real value scrubbed from the response headers")
-    + chip("url", "⚠", r.credentialInUrl, "placeholder in the URL — never swapped");
+    + chip("url", "⚠", r.credentialInUrl, "placeholder in the URL — never swapped")
+    + chip("url", "⚠", r.urlSecretParams, "credential-like value in the URL; the log keeps only a fingerprint");
 }
 
 // ---- rules: this project's and every project's, each movable to the other side ----
@@ -3385,6 +3462,8 @@ function ruleRow(r) {
   const parts = [r.host];
   if (r.path) parts.push("path:" + r.path);
   if (r.method) parts.push(r.method);
+  if (r.protocol === "ws") parts.push("ws only");
+  else if (r.protocol === "any") parts.push("http + ws");
   if (r.source === "vault") {
     // derived from a proxy vault item's binding: it goes when the binding or the access does
     return `<div class="rule${live ? "" : " expired"}">
@@ -3484,6 +3563,16 @@ function bindNetHandlers(el) {
     if (dh) { try { await api(`/api/net/headers/${dh.dataset.delHeader}`, { method: "DELETE" }); } catch {} return reloadNetRules(); }
   });
   el.querySelector("#net-online").addEventListener("change", (e) => toggleCutoff(e.target));
+  el.addEventListener("click", (e) => {
+    const min = e.target.closest("[data-ws-min]");
+    if (min) return setWsGrant(Number(min.dataset.wsMin));
+    if (e.target.closest("[data-ws-off]")) return setWsGrant(0);
+    const kill = e.target.closest("[data-ws-kill]");
+    if (kill) {
+      api(`/api/projects/${netId}/ws/${kill.dataset.wsKill}`, { method: "DELETE" })
+        .then(() => refreshWs()).catch((err) => alert(err.message));
+    }
+  });
   let filterTimer = null;
   el.querySelector("#net-filter").addEventListener("input", (e) => {
     const value = e.target.value;
@@ -3500,7 +3589,16 @@ function bindNetHandlers(el) {
     const f = new FormData(e.target);
     const base = f.get("scope") === "global" ? "/api/net/rules" : `/api/projects/${netId}/net/rules`;
     try {
-      await api(base, { method: "POST", body: { action: f.get("action"), host: f.get("host"), path: f.get("path") || undefined } });
+      const protocol = f.get("protocol") || "http";
+      const minutes = Number(f.get("expiresIn") || (protocol === "http" ? 0 : 60));
+      await api(base, {
+        method: "POST",
+        body: {
+          action: f.get("action"), host: f.get("host"), path: f.get("path") || undefined,
+          protocol,
+          expiresAt: minutes ? new Date(Date.now() + minutes * 60_000).toISOString() : undefined,
+        },
+      });
       e.target.reset(); reloadNetRules();
     } catch (err) { alert(err.message); }
   });

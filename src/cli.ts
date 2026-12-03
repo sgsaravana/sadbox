@@ -164,6 +164,7 @@ async function doctor() {
     console.log(`proxy port:   ${config.proxyPort}`);
     console.log(namedRoutesLine());
     console.log(guestRelayLine(driver.name));
+    console.log(wsEgressLine());
     return;
   }
   if (driver.name === "vz") {
@@ -177,6 +178,7 @@ async function doctor() {
     console.log(`proxy port:   ${config.proxyPort}`);
     console.log(namedRoutesLine());
     console.log(guestRelayLine(driver.name));
+    console.log(wsEgressLine());
     return;
   }
   const bin = await has(BIN);
@@ -197,7 +199,16 @@ async function doctor() {
   console.log(`proxy port:   ${config.proxyPort}`);
   console.log(namedRoutesLine());
   console.log(guestRelayLine(driver.name));
+  console.log(wsEgressLine());
   console.log(backupsLine());
+}
+
+function wsEgressLine(): string {
+  if (!config.wsEgress) return "outbound ws:  off (SADBOX_WS_EGRESS=1 to enable)";
+  const n = db.query<{ n: number }, [number]>(
+    "SELECT COUNT(*) AS n FROM projects WHERE state != 'destroyed' AND ws_egress_until > ?",
+  ).get(Date.now())?.n ?? 0;
+  return `outbound ws:  on (${n} project${n === 1 ? "" : "s"} with a grant, ${config.wsMaxMin} min max)`;
 }
 
 function backupsLine(): string {
@@ -265,6 +276,8 @@ Usage: sadbox <command>
 
 Env: SADBOX_PORT, SADBOX_HOST, SADBOX_PASSWORD, SADBOX_AUTH=off, SADBOX_NETWORK, SADBOX_PROXY_PORT, SADBOX_PROXY_HOST,
      SADBOX_FORWARD_HOST, SADBOX_FORWARD_SCHEME (http | auto | https), SADBOX_DATA, SADBOX_BASE_IMAGE, SADBOX_NET_LOG_DAYS (network log retention, ≥ 7),
+     SADBOX_WS_EGRESS=1 (outbound WebSockets; off by default), SADBOX_WS_MAX_MIN, SADBOX_WS_MAX_SOCKETS, SADBOX_WS_IDLE_MS,
+     SADBOX_WS_RATE_KBPS, SADBOX_WS_MAX_MB, SADBOX_WS_URL_CREDENTIALS (warn | block),
      SADBOX_ROUTE_DOMAIN (named routes, e.g. sadbox.example.com), SADBOX_ROUTES_PORT, SADBOX_ROUTES_HOST,
      SADBOX_PROBE_TTL_MS, SADBOX_STATS_MIN_MS, SADBOX_BRANCH_TTL_MS, SADBOX_EVENTS_DAYS,
      SADBOX_PROXY_CACHE=0 (off) / 1 (on), SADBOX_PERF=1 (/api/perf counters),

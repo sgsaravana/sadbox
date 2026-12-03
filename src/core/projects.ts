@@ -65,6 +65,7 @@ export interface ProjectRow {
   memory_mb: number | null;   // the VM's memory (null: created before this was recorded)
   cpus: number | null;        // the VM's vCPUs (null: created before this was recorded)
   net_cutoff: number;         // 1 = all egress refused by the proxy (see net/cutoff.ts)
+  ws_egress_until: number | null; // outbound-WebSocket grant, epoch ms (see net/wsgrant.ts)
   history_mounted: number;    // 1 = agent history is mounted from the store (core/history.ts)
   empty: number;              // 1 = no folder, no remote: an empty workdir to clone into
   error: string | null;
@@ -1021,6 +1022,8 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     git_remote: p.git_remote,
     has_git_token: hasGitToken(p),
     net_cutoff: p.net_cutoff === 1,
+    ws_egress_until: p.ws_egress_until ?? null,
+    ws_available: config.wsEgress,
     cpus: p.cpus,                       // what the project is set to (the running VM may still report the old count)
     error: p.error,
     created_at: p.created_at,
