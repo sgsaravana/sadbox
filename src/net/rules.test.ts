@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { config } from "../config";
 import { db } from "../db";
+import { invalidateProxyCaches } from "./cache";
 import { encrypt } from "../crypto";
 import { makeProject } from "../../test/helpers";
 import {
@@ -377,5 +379,58 @@ describe("vault rules: a proxy item allows the hosts it is bound to", () => {
     db.query("DELETE FROM project_secrets WHERE project_id=? AND secret_id='gh'").run(A);
     expect(listRules(A).some((r) => r.source === "vault")).toBe(false);
     expect(evaluate(A, req("github.com")).decision).toBe("ask");
+  });
+});
+
+describe("protocol-scoped rules (outbound WebSockets)", () => {
+  const wsReq = (host: string, path = "/") => ({ host, path, method: "GET", protocol: "ws" as const });
+  const soon = (min = 5) => new Date(Date.now() + min * 60_000).toISOString();
+
+  test("an HTTP allow does not authorise a socket, and a socket allow does not authorise HTTP", () => {
+    createRule({ scope: "project", projectId: A, action: "allow", host: "api.example" });
+    expect(evaluate(A, { ...req("api.example"), protocol: "ws" }).decision).toBe("ask");
+
+    createRule({ scope: "project", projectId: A, action: "allow", host: "rt.example", protocol: "ws", expiresAt: soon() });
+    expect(evaluate(A, wsReq("rt.example")).decision).toBe("allow");
+    expect(evaluate(A, req("rt.example")).decision).toBe("ask");
+  });
+
+  test("'any' covers both; a block covers every protocol", () => {
+    createRule({ scope: "project", projectId: A, action: "allow", host: "both.example", protocol: "any", expiresAt: soon() });
+    expect(evaluate(A, req("both.example")).decision).toBe("allow");
+    expect(evaluate(A, wsReq("both.example")).decision).toBe("allow");
+
+    createRule({ scope: "global", action: "block", host: "*.bad.example" });
+    expect(evaluate(A, req("x.bad.example")).decision).toBe("block");
+    expect(evaluate(A, wsReq("x.bad.example")).decision).toBe("block");
+  });
+
+  test("a WS allow needs an exact host or *.suffix, and a bounded expiry", () => {
+    expect(() => createRule({ scope: "global", action: "allow", host: "*", protocol: "ws", expiresAt: soon() })).toThrow(/exact host/);
+    expect(() => createRule({ scope: "global", action: "allow", host: "*", protocol: "any", expiresAt: soon() })).toThrow(/exact host/);
+    expect(() => createRule({ scope: "global", action: "allow", host: "a.example", protocol: "ws" })).toThrow(/expiry/);
+    expect(() => createRule({
+      scope: "global", action: "allow", host: "a.example", protocol: "ws", expiresAt: soon(config.wsMaxMin + 5),
+    })).toThrow(/longer/);
+    expect(createRule({ scope: "global", action: "allow", host: "*.example", protocol: "ws", expiresAt: soon() }).protocol).toBe("ws");
+    // a block may be a catch-all and needs no expiry
+    expect(createRule({ scope: "global", action: "block", host: "*" }).protocol).toBe("any");
+  });
+
+  test("the agents' hosts and vault bindings stay HTTP-only", () => {
+    expect(evaluate(A, req("api.anthropic.com")).decision).toBe("allow");
+    expect(evaluate(A, wsReq("api.anthropic.com")).decision).toBe("ask");
+
+    secret("gh", "real", [A]);
+    db.query("UPDATE secrets SET delivery='proxy' WHERE id='gh'").run();
+    db.query("INSERT INTO secret_bindings (id, secret_id, host) VALUES ('b-gh', 'gh', 'github.com')").run();
+    invalidateProxyCaches();
+    expect(evaluate(A, req("github.com")).decision).toBe("allow");
+    expect(evaluate(A, wsReq("github.com")).decision).toBe("ask");
+  });
+
+  test("moving a rule keeps its protocol", () => {
+    const r = createRule({ scope: "project", projectId: A, action: "allow", host: "rt.example", protocol: "ws", expiresAt: soon() });
+    expect(moveRule(r.id, "global").protocol).toBe("ws");
   });
 });

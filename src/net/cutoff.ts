@@ -8,6 +8,7 @@
 import { db, logEvent } from "../db";
 import { clearProjectApprovals } from "./approvals";
 import { publish } from "./events";
+import { closeProjectSockets } from "./wsregistry";
 
 export const CUTOFF_MESSAGE = "network is cut off for this VM";
 
@@ -23,7 +24,10 @@ export function setCutoff(projectId: string, on: boolean): boolean {
     .all(on ? 1 : 0, projectId).length;
   if (!n) throw new Error("project not found");
   logEvent(projectId, on ? "net.cutoff" : "net.restore", on ? "all egress refused" : "egress follows the rules again");
-  if (on) clearProjectApprovals(projectId, "network cut off");
+  if (on) {
+    clearProjectApprovals(projectId, "network cut off");
+    closeProjectSockets(projectId, "cutoff"); // a live socket is not a request: close it now
+  }
   publish(projectId, { type: "cutoff", on });
   return on;
 }

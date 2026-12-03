@@ -17,6 +17,7 @@ import { publish, type PendingView } from "./events";
 import { createRule } from "./rules";
 import { bindFromApproval } from "./credentials";
 import { grantFetch } from "./fetchgrants";
+import { wsGrantActive, wsGrantUntil } from "./wsgrant";
 
 export type Decision = "allow" | "block";
 
@@ -27,6 +28,7 @@ interface Pending {
   method: string;
   scheme: string;
   path: string;
+  protocol: "http" | "ws";
   credential?: { secretId: string; name: string };
   fetch?: { secretId: string; name: string };
   ts: number;
@@ -37,8 +39,11 @@ interface Pending {
 const byId = new Map<string, Pending>();
 const byKey = new Map<string, Pending>(); // `${projectId}|${host}`, + `|cred:${secretId}` / `|fetch:${secretId}`
 
-const keyOf = (p: { projectId: string; host: string; credential?: { secretId: string }; fetch?: { secretId: string } }) =>
-  `${p.projectId}|${p.host}${p.credential ? `|cred:${p.credential.secretId}` : ""}${p.fetch ? `|fetch:${p.fetch.secretId}` : ""}`;
+const keyOf = (p: {
+  projectId: string; host: string; protocol?: "http" | "ws";
+  credential?: { secretId: string }; fetch?: { secretId: string };
+}) =>
+  `${p.projectId}|${p.protocol ?? "http"}|${p.host}${p.credential ? `|cred:${p.credential.secretId}` : ""}${p.fetch ? `|fetch:${p.fetch.secretId}` : ""}`;
 
 // duration token -> lifetime in ms (null = permanent rule; "once" makes no rule)
 const DURATIONS: Record<string, number | null> = {
@@ -53,7 +58,7 @@ const DURATIONS: Record<string, number | null> = {
 function view(p: Pending): PendingView {
   return {
     id: p.id, projectId: p.projectId, host: p.host, method: p.method, scheme: p.scheme, path: p.path, ts: p.ts,
-    expiresAt: p.ts + config.approvalTimeoutMs,
+    protocol: p.protocol, expiresAt: p.ts + config.approvalTimeoutMs,
     ...(p.credential ? { credential: { name: p.credential.name } } : {}),
     ...(p.fetch ? { fetch: { name: p.fetch.name } } : {}),
   };
@@ -62,15 +67,17 @@ function view(p: Pending): PendingView {
 /** Hold a request until it is approved or denied. Resolves with the decision. */
 export function requestApproval(desc: {
   projectId: string; host: string; method: string; scheme: string; path: string;
+  protocol?: "http" | "ws";
   credential?: { secretId: string; name: string };
   fetch?: { secretId: string; name: string };
 }): Promise<Decision> {
-  const key = keyOf(desc);
+  const protocol = desc.protocol ?? "http";
+  const key = keyOf({ ...desc, protocol });
   let p = byKey.get(key);
   if (!p) {
     const id = crypto.randomUUID().slice(0, 8);
     const created: Pending = {
-      id, ...desc, ts: Date.now(), waiters: [],
+      id, ...desc, protocol, ts: Date.now(), waiters: [],
       timer: setTimeout(() => finish(id, "block", undefined, "timeout"), config.approvalTimeoutMs),
     };
     p = created;
@@ -107,15 +114,40 @@ function finish(id: string, action: Decision, duration?: string, reason?: string
   byId.delete(id);
   byKey.delete(keyOf(p));
 
-  if (duration && duration !== "once" && duration in DURATIONS) {
-    const ms = DURATIONS[duration];
-    const expiresAt = ms == null ? null : new Date(Date.now() + ms).toISOString();
-    if (p.credential) {
+  // a socket needs a rule it can be re-authorized against, so a WS approval
+  // always creates one, and it never outlives the project grant
+  const isWs = p.protocol === "ws";
+  const dur = isWs && action === "allow" && (!duration || duration === "once" || duration === "forever") ? "5m" : duration;
+  if (dur && dur !== "once" && dur in DURATIONS) {
+    const ms = DURATIONS[dur];
+    let expiresAt = ms == null ? null : new Date(Date.now() + ms).toISOString();
+    let persist = true;
+    if (isWs) {
+      if (!wsGrantActive(p.projectId)) {
+        action = "block";
+        reason = reason ?? "WebSockets are not enabled for this project";
+        expiresAt = null;
+        persist = false; // no standing rule from an answer that could not apply
+      } else {
+        const grant = wsGrantUntil(p.projectId)!;
+        expiresAt = new Date(Math.min(expiresAt ? Date.parse(expiresAt) : grant, grant)).toISOString();
+      }
+    }
+    if (!persist) {
+      // nothing to remember
+    } else if (p.credential) {
       // a credential answer persists only as a binding; a block refuses this request alone
       if (action === "allow") try { bindFromApproval(p.credential.secretId, p.host, expiresAt); } catch {}
     } else if (p.fetch) {
       // a fetch answer persists only as a grant; a block refuses this fetch alone
       if (action === "allow") try { grantFetch(p.projectId, p.fetch.secretId, expiresAt); } catch {}
+    } else if (action === "allow" && p.protocol === "ws") {
+      try {
+        createRule({
+          scope: "project", projectId: p.projectId, action, host: p.host, protocol: "ws",
+          expiresAt, note: `via approval (${dur})`,
+        });
+      } catch {}
     } else try {
       createRule({
         scope: "project", projectId: p.projectId, action, host: p.host,
@@ -131,8 +163,12 @@ function finish(id: string, action: Decision, duration?: string, reason?: string
 
 /** Deny + clear a project's pending prompts (destroy-time cleanup, or the
  *  project's network being cut off). */
-export function clearProjectApprovals(projectId: string, reason = "project destroyed"): void {
+export function clearProjectApprovals(
+  projectId: string, reason = "project destroyed", protocol?: "http" | "ws",
+): void {
   for (const p of [...byId.values()]) {
-    if (p.projectId === projectId) finish(p.id, "block", undefined, reason);
+    if (p.projectId === projectId && (!protocol || p.protocol === protocol)) {
+      finish(p.id, "block", undefined, reason);
+    }
   }
 }

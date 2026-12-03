@@ -85,6 +85,26 @@ export const config = {
     const v = (process.env.SADBOX_FORWARD_SCHEME ?? "http").toLowerCase();
     return v === "auto" || v === "https" ? v : "http";
   })(),
+  // Outbound WebSockets (docs/WEBSOCKET-EGRESS-PLAN.md). Off unless the
+  // deployment opts in with SADBOX_WS_EGRESS=1; a project then needs its own
+  // grant and a protocol 'ws' rule per destination. There is no way to turn it
+  // on from inside a VM.
+  wsEgress: process.env.SADBOX_WS_EGRESS === "1",
+  // the longest a project grant may last, and the cap on a WS rule
+  wsMaxMin: envInt("SADBOX_WS_MAX_MIN", 60, 5, 1_440),
+  // sockets per project (each holds one guest carrier for its life)
+  wsMaxSockets: envInt("SADBOX_WS_MAX_SOCKETS", 8, 1, 64),
+  wsIdleMs: envInt("SADBOX_WS_IDLE_MS", 1_800_000, 10_000, 86_400_000),
+  // sustained bytes/s per socket, in KB/s; above it the socket is closed
+  wsRateKbps: envInt("SADBOX_WS_RATE_KBPS", 2_048, 16, 1_048_576),
+  // total bytes each way per socket
+  wsMaxMb: envInt("SADBOX_WS_MAX_MB", 512, 1, 1_048_576),
+  // a credential-like value in a WS URL: warn by default, or refuse it
+  wsUrlCredentials: process.env.SADBOX_WS_URL_CREDENTIALS === "block" ? "block" : "warn",
+  // an extra CA (PEM path) trusted for the *upstream* side of a WebSocket, on
+  // top of the system roots — for a private CA in front of a realtime service.
+  // It never disables verification.
+  wsUpstreamCa: process.env.SADBOX_WS_UPSTREAM_CA || undefined,
   // Named routes: <name>.<routeDomain> → one VM port, all through a single
   // HTTP listener. Empty disables the feature (and SADBOX_ROUTES_PORT is not
   // opened). The listener is loopback-only because a reverse proxy owns the

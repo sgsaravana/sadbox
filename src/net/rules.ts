@@ -9,10 +9,17 @@
 // request. These are derived, not stored, so they come and go with the item's
 // access, mode and bindings; listRules shows them read-only (source "vault").
 // The rules people write still decide first: a block rule wins over them.
+import { config } from "../config";
 import { db } from "../db";
 import { decrypt } from "../crypto";
 import { cachedValue, invalidateProxyCaches } from "./cache";
 import { premintHost } from "./ca";
+import { closeSocketsForRule } from "./wsregistry";
+
+/** What a rule authorises: ordinary HTTP, outbound WebSockets, or both. A
+ *  missing column on an old row reads as "http"; a block matches every
+ *  protocol regardless (narrowing a deny is a footgun). */
+export type RuleProtocol = "http" | "ws" | "any";
 
 export interface NetRule {
   id: string;
@@ -20,6 +27,7 @@ export interface NetRule {
   project_id: string | null;
   action: "allow" | "block";
   host: string;
+  protocol: RuleProtocol;
   path: string | null;
   method: string | null;
   expires_at: string | null;
@@ -71,7 +79,7 @@ export function vaultRules(projectId: string): NetRule[] {
      WHERE ps.project_id = ? AND s.delivery = 'proxy' ORDER BY s.name, b.rowid`,
   ).all(projectId).map((b) => ({
     id: VAULT_RULE_PREFIX + b.id, scope: "project", project_id: projectId, action: "allow",
-    host: b.host, path: b.path, method: b.method, expires_at: b.expires_at,
+    host: b.host, path: b.path, method: b.method, protocol: "http", expires_at: b.expires_at,
     note: `vault item ${b.name}`, created_at: b.created_at,
     source: "vault", secret_id: b.secret_id, secret_name: b.name,
   }));
@@ -84,6 +92,7 @@ export function createRule(o: {
   host: string;
   path?: string | null;
   method?: string | null;
+  protocol?: RuleProtocol;
   expiresAt?: string | null;
   note?: string | null;
 }): NetRule {
@@ -91,13 +100,25 @@ export function createRule(o: {
   if (!host) throw new Error("host is required (e.g. api.github.com, *.github.com, or *)");
   if (o.action !== "allow" && o.action !== "block") throw new Error("action must be allow or block");
   if (o.scope === "project" && !o.projectId) throw new Error("a project rule needs a projectId");
+  const protocol: RuleProtocol = o.action === "block" ? "any" : (o.protocol ?? "http");
+  if (protocol !== "http" && protocol !== "ws" && protocol !== "any") throw new Error("protocol must be http, ws or any");
+  if (o.action === "allow" && protocol !== "http") {
+    // A socket grant is never a catch-all, and never permanent: the project
+    // grant is the time box, so a rule must expire inside it.
+    if (host === "*") throw new Error("a WebSocket allow needs an exact host or *.suffix, not *");
+    const until = o.expiresAt ? Date.parse(o.expiresAt) : NaN;
+    if (!Number.isFinite(until)) throw new Error("a WebSocket allow needs an expiry");
+    if (until > Date.now() + config.wsMaxMin * 60_000) {
+      throw new Error(`a WebSocket allow cannot last longer than ${config.wsMaxMin} minutes`);
+    }
+  }
   const id = crypto.randomUUID().slice(0, 8);
   db.query(
-    `INSERT INTO net_rules (id, scope, project_id, action, host, path, method, expires_at, note)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO net_rules (id, scope, project_id, action, host, path, method, protocol, expires_at, note)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id, o.scope, o.scope === "project" ? o.projectId! : null, o.action, host,
-    o.path?.trim() || null, o.method ? o.method.toUpperCase() : null,
+    o.path?.trim() || null, o.method ? o.method.toUpperCase() : null, protocol,
     o.expiresAt || null, o.note || null,
   );
   invalidateProxyCaches();
@@ -108,6 +129,7 @@ export function createRule(o: {
 export function deleteRule(id: string): void {
   db.query("DELETE FROM net_rules WHERE id=?").run(id);
   invalidateProxyCaches();
+  closeSocketsForRule(id, "rule-gone"); // revoking a rule closes its sockets now
 }
 
 /** Move a rule between this project and all projects (global), keeping its
@@ -121,10 +143,10 @@ export function moveRule(id: string, scope: "global" | "project", projectId?: st
   if (scope === "project" && !projectId) throw new Error("moving a rule to a project needs the project");
   const target = scope === "global" ? null : projectId!;
   if (r.scope === scope && r.project_id === target) return r;
-  const twin = db.query<NetRule, [string, string, string | null, string, string | null, string | null]>(
+  const twin = db.query<NetRule, [string, string, string | null, string, string | null, string | null, string]>(
     `SELECT * FROM net_rules WHERE scope=? AND action=? AND project_id IS ? AND host=?
-       AND path IS ? AND method IS ? AND expires_at IS NULL`,
-  ).get(scope, r.action, target, r.host, r.path, r.method);
+       AND path IS ? AND method IS ? AND protocol=? AND expires_at IS NULL`,
+  ).get(scope, r.action, target, r.host, r.path, r.method, r.protocol);
   if (twin && !r.expires_at) {
     deleteRule(id); // the target already has it, permanently
     return twin;
@@ -245,21 +267,23 @@ function cachedHeaderRules(projectId: string | null): HeaderRule[] {
 
 export function evaluate(
   projectId: string | null,
-  req: { host: string; path: string; method: string },
+  req: { host: string; path: string; method: string; protocol?: "http" | "ws" },
 ): Verdict {
   const now = Date.now();
+  const protocol = req.protocol ?? "http";
   const rules = cachedRules(projectId);
   const matches = rules.filter(
-    (r) => (!r.expires_at || Date.parse(r.expires_at) > now) && matchRule(r, req),
+    (r) => (!r.expires_at || Date.parse(r.expires_at) > now) && matchRule(r, { ...req, protocol }),
   );
   const block = matches.find((r) => r.action === "block");
   if (block) return { decision: "block", rule: block };
   const allow = matches.find((r) => r.action === "allow");
   if (allow) return { decision: "allow", rule: allow };
-  if (AGENT_HOSTS.has(req.host.toLowerCase())) return { decision: "allow" };
+  // the agents' own hosts are an HTTP convenience; a socket still needs a rule
+  if (protocol === "http" && AGENT_HOSTS.has(req.host.toLowerCase())) return { decision: "allow" };
   if (projectId) {
     // a binding's path is matched without the query string, as the swap matches it
-    const bare = { ...req, path: req.path.split("?")[0] };
+    const bare = { ...req, path: req.path.split("?")[0], protocol };
     const vault = cachedVaultRules(projectId).find((r) => (!r.expires_at || Date.parse(r.expires_at) > now) && matchRule(r, bare));
     if (vault) return { decision: "allow", rule: vault };
   }
@@ -298,11 +322,21 @@ export function applyHeaders(
 
 // ---- matchers ----
 
-function matchRule(r: NetRule, req: { host: string; path: string; method: string }): boolean {
+function matchRule(r: NetRule, req: { host: string; path: string; method: string; protocol: "http" | "ws" }): boolean {
   if (!hostMatch(r.host, req.host)) return false;
+  // a deny covers every protocol; an allow covers only the one it names
+  if (r.action !== "block" && r.protocol !== "any" && r.protocol !== req.protocol) return false;
   if (r.method && r.method !== req.method.toUpperCase()) return false;
   if (r.path && !pathMatch(r.path, req.path)) return false;
   return true;
+}
+
+/** Would a header rewrite on the way to this host inject a real secret? A
+ *  WebSocket answer cannot be scrubbed, so the handshake refuses instead. */
+export function headerRuleInjectsSecret(projectId: string | null, host: string): boolean {
+  return cachedHeaderRules(projectId).some(
+    (r) => r.direction === "request" && r.op === "set" && !!r.value_secret_id && hostMatch(r.host, host),
+  );
 }
 
 export function hostMatch(pattern: string, host: string): boolean {

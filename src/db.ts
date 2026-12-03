@@ -74,7 +74,7 @@ if (refsOldTable("secrets") || refsOldTable("project_secrets")) {
 // Bump when createSchema() gains a table, column or index. An existing
 // database then applies the DDL once and records it in PRAGMA user_version,
 // so every later start pays a single PRAGMA read instead of ~30 statements.
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 const schemaVersion = db.query<{ user_version: number }, []>("PRAGMA user_version")
   .get()?.user_version ?? 0;
 
@@ -121,7 +121,10 @@ function createSchema(): void {
     ["empty", "empty INTEGER NOT NULL DEFAULT 0"],
     // optional_apps: catalog apps (core/apps.ts) chosen at create or installed
     // later; a Rebuild installs them again into the fresh VM
-    ["optional_apps", "optional_apps TEXT NOT NULL DEFAULT '[]'"]]) {
+    ["optional_apps", "optional_apps TEXT NOT NULL DEFAULT '[]'"],
+    // ws_egress_until: epoch ms of a project's outbound-WebSocket grant (NULL = off;
+    // core/net/wsgrant.ts). Absolute, capped, and set from the host only.
+    ["ws_egress_until", "ws_egress_until INTEGER"]]) {
     const has = db.query<{ name: string }, []>("PRAGMA table_info(projects)").all().some((c) => c.name === col);
     if (!has) db.run(`ALTER TABLE projects ADD COLUMN ${ddl}`);
   }
@@ -247,11 +250,23 @@ function createSchema(): void {
       host TEXT NOT NULL,                        -- exact | *.suffix | *
       path TEXT,                                 -- glob prefix (foo*) | NULL = any
       method TEXT,                               -- GET/POST/... | NULL = any
+      protocol TEXT NOT NULL DEFAULT 'http',     -- http | ws | any (blocks always match)
       expires_at TEXT,                           -- ISO 8601 | NULL = permanent
       note TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`);
   db.run("CREATE INDEX IF NOT EXISTS net_rules_lookup ON net_rules(scope, project_id)");
+  // add protocol to a pre-WebSocket net_rules table; existing allows stay HTTP
+  // (the restriction we want), existing blocks become "any" (a deny written
+  // before sockets existed meant nothing to that host).
+  {
+    const has = db.query<{ name: string }, []>("PRAGMA table_info(net_rules)").all()
+      .some((c) => c.name === "protocol");
+    if (!has) {
+      db.run("ALTER TABLE net_rules ADD COLUMN protocol TEXT NOT NULL DEFAULT 'http'");
+      db.run("UPDATE net_rules SET protocol='any' WHERE action='block'");
+    }
+  }
 
   // Header rewrites applied to matching requests/responses as they pass through.
   // A 'set' value is either a literal (`value`) or resolved at proxy time from a
@@ -301,8 +316,20 @@ function createSchema(): void {
       error TEXT,
       credentials TEXT,                          -- JSON array of secret names swapped in
       redacted TEXT,                             -- JSON array of secret names scrubbed from the response
-      credential_in_url TEXT                     -- JSON array of secret names whose placeholder was in the URL
+      credential_in_url TEXT,                    -- JSON array of secret names whose placeholder was in the URL
+      protocol TEXT,                             -- http | ws (NULL on old rows)
+      url_fp TEXT,                               -- keyed fingerprint of a redacted WS URL
+      url_secret_params TEXT                     -- JSON array of names that looked credential-like
     )`);
+  for (const [col, ddl] of [
+    ["protocol", "protocol TEXT"],
+    ["url_fp", "url_fp TEXT"],
+    ["url_secret_params", "url_secret_params TEXT"],
+  ] as const) {
+    const has = db.query<{ name: string }, []>("PRAGMA table_info(net_requests)").all()
+      .some((c) => c.name === col);
+    if (!has) db.run(`ALTER TABLE net_requests ADD COLUMN ${ddl}`);
+  }
   db.run("CREATE INDEX IF NOT EXISTS net_requests_project_ts ON net_requests(project_id, ts)");
   db.run("CREATE INDEX IF NOT EXISTS net_requests_ts ON net_requests(ts)");
 

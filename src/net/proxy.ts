@@ -14,10 +14,12 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import zlib from "node:zlib";
+import { createHash } from "node:crypto";
 import { Transform } from "node:stream";
 import dns from "node:dns/promises";
 import { networkInterfaces } from "node:os";
-import { mkdirSync, rmSync, chmodSync } from "node:fs";
+import { mkdirSync, rmSync, chmodSync, readFileSync } from "node:fs";
+import { rootCertificates } from "node:tls";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { config, runDir } from "../config";
@@ -27,17 +29,20 @@ import { db } from "../db";
 import { logEvent } from "../db";
 import { getDriver } from "../driver";
 import { ensureCA, certificateForHost, leafKey, caCertPem, caReady, premintHost } from "./ca";
-import { evaluate, applyHeaders } from "./rules";
+import { evaluate, applyHeaders, headerRuleInjectsSecret, type Verdict } from "./rules";
 import { requestApproval } from "./approvals";
 import { inSetup } from "./setup";
 import { repeatableGuestExec } from "../core/guestops";
-import { recordRequest, startRequestLog, type RequestEntry } from "./events";
+import { recordRequest, finishRequest, startRequestLog, type RequestEntry } from "./events";
 import { bodyRedactor, redactResponse, substituteRequest, swapsBodies, textualType, type SwapBody, type SwapResult } from "./credentials";
 import { CUTOFF_MESSAGE, isCutOff } from "./cutoff";
 import { serveVault, VAULT_HOST } from "./vaultfetch";
 import { answerTokenRequest, CLAUDE_LOGIN_NAME, isClaudeTokenRequest } from "./claudeoauth";
 import { carryLink, linkTarget } from "./links";
 import { viteAllowedHostsEnv } from "./routes";
+import { wsGrantActive } from "./wsgrant";
+import { redactUrl, type RedactedUrl } from "./wsurl";
+import { registerSocket, countSockets, allSockets } from "./wsregistry";
 
 const driver = getDriver();
 // local copy of core/projects' refFor to avoid a proxy<->projects import cycle
@@ -254,6 +259,53 @@ function decoderFor(encoding: string | undefined): Transform | null | undefined 
   return undefined;
 }
 
+// ---- the decision both paths share ----
+// Rules first, then DNS (the address that is classified is the address dialed),
+// then the self/LAN guards and the approval. The caller handles the response.
+type Target = { address: string; reach: Reach; loopback: boolean };
+type DestCheck = { verdict: Verdict; target: Target | null; selfBlocked: boolean };
+
+async function authorizeDestination(
+  projectId: string | null,
+  r: {
+    host: string; path: string; method: string; port: number;
+    scheme: "http" | "https"; protocol: "http" | "ws"; displayPath?: string;
+  },
+): Promise<DestCheck> {
+  const isLink = linkTarget(r.host) !== undefined;
+  let verdict = evaluate(projectId, { host: r.host, path: r.path, method: r.method, protocol: r.protocol });
+  let target: Target | null = isLink ? { address: "", reach: "self", loopback: true } : null;
+  let selfBlocked = false;
+  if (verdict.decision !== "block") {
+    if (!isLink) target = await resolveTarget(r.host);
+    // This machine, and any name that resolves to it, needs an explicit rule
+    // for exactly that host; loopback and sadbox's own ports are never opened.
+    if (target?.reach === "self") {
+      if (!mayReachSelf(verdict, target, r.port)) {
+        verdict = { decision: "block" };
+        selfBlocked = true;
+      }
+    } else {
+      // a LAN address needs a rule that names it — "*" was not written with it in mind
+      const lan = target?.reach === "private";
+      if (lan && verdict.decision === "allow" && verdict.rule?.host === "*") verdict = { decision: "ask" };
+      if (verdict.decision === "ask") {
+        if (!projectId) verdict = { decision: "block" }; // unknown source: deny
+        // the supervisor's own provisioning (clone, apt) — nobody is there to approve,
+        // and a socket is not part of provisioning either
+        else if (inSetup(projectId)) verdict = r.protocol === "http" && !lan ? { decision: "allow" } : { decision: "block" };
+        else verdict = {
+          decision: await requestApproval({
+            projectId, host: r.host, method: r.method, scheme: r.scheme,
+            path: r.displayPath ?? r.path, protocol: r.protocol,
+          }),
+        };
+      }
+    }
+  }
+  return { verdict, target, selfBlocked };
+}
+
 // ---- the request handler (shared by the http + per-host https servers) ----
 function makeHandler(scheme: "http" | "https") {
   return async (req: IncomingMessage, res: ServerResponse) => {
@@ -308,35 +360,9 @@ function makeHandler(scheme: "http" | "https") {
 
     // link names are handled before a request gets here (see acceptClient); one
     // arriving any other way — a Host header inside some other tunnel — is refused
-    const isLink = linkTarget(host) !== undefined;
-    // Rules come first: a blocked host is answered without a DNS lookup (Q-09).
-    // An allowed host is then resolved through the cached resolver, and the
-    // address that was classified is the address the connection goes to.
-    let verdict = evaluate(projectId, { host, path, method });
-    let target: { address: string; reach: Reach; loopback: boolean } | null =
-      isLink ? { address: "", reach: "self", loopback: true } : null;
-    let selfBlocked = false;
-    if (verdict.decision !== "block") {
-      if (!isLink) target = await resolveTarget(host);
-      // This machine, and any name that resolves to it, needs an explicit rule
-      // for exactly that host; loopback and sadbox's own ports are never opened.
-      if (target?.reach === "self") {
-        if (!mayReachSelf(verdict, target, port)) {
-          verdict = { decision: "block" };
-          selfBlocked = true;
-        }
-      } else {
-        // a LAN address needs a rule that names it — "*" was not written with it in mind
-        const lan = target?.reach === "private";
-        if (lan && verdict.decision === "allow" && verdict.rule?.host === "*") verdict = { decision: "ask" };
-        if (verdict.decision === "ask") {
-          if (!projectId) verdict = { decision: "block" }; // unknown source: deny
-          // the supervisor's own provisioning (clone, apt) — nobody is there to approve
-          else if (inSetup(projectId) && !lan) verdict = { decision: "allow" };
-          else verdict = { decision: await requestApproval({ projectId, host, method, scheme, path }) };
-        }
-      }
-    }
+    const { verdict, target, selfBlocked } = await authorizeDestination(projectId, {
+      host, path, method, port, scheme, protocol: "http",
+    });
     if (verdict.decision === "allow" && !target) {
       req.resume();
       try { res.writeHead(502, { "content-type": "text/plain" }); res.end(`sadbox: cannot resolve ${host}\n`); } catch {}
@@ -489,6 +515,340 @@ function makeHandler(scheme: "http" | "https") {
   };
 }
 
+
+// ---- outbound WebSockets (docs/WEBSOCKET-EGRESS-PLAN.md) ----
+// The handshake is an ordinary request with Upgrade: websocket, so it is
+// classified by the same authorizeDestination() as HTTP. Only after a verdict,
+// a strict handshake check and a 101 that proves the upstream is a WebSocket
+// endpoint is anything spliced. Every open socket is re-checked once a second
+// against its rule and the project grant (continuous authorization).
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+function rawHeaderValues(msg: { rawHeaders: string[] }, name: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i + 1 < msg.rawHeaders.length; i += 2) {
+    if (msg.rawHeaders[i].toLowerCase() === name) out.push(msg.rawHeaders[i + 1]);
+  }
+  return out;
+}
+
+function headerTokens(msg: { rawHeaders: string[] }, name: string): string[] {
+  return rawHeaderValues(msg, name).join(",").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+}
+
+function reasonPhrase(status: number): string {
+  return status === 426 ? "Upgrade Required"
+    : status === 403 ? "Forbidden"
+    : status === 429 ? "Too Many Requests"
+    : status === 502 ? "Bad Gateway"
+    : "Bad Request";
+}
+
+/** A raw HTTP response for a socket that has not been upgraded yet. */
+function rawReply(socket: net.Socket, status: number, message: string, extra = ""): void {
+  if (socket.destroyed) return;
+  const body = `sadbox: ${message}\n`;
+  const head = `HTTP/1.1 ${status} ${reasonPhrase(status)}\r\ncontent-type: text/plain\r\n` +
+    `content-length: ${Buffer.byteLength(body)}\r\nconnection: close\r\n${extra}\r\n`;
+  try { socket.end(head + body); } catch { socket.destroy(); }
+}
+
+type Handshake = { ok: true; headers: Record<string, unknown>; key: string } | { ok: false; status: number; reason: string };
+
+/** What a WebSocket handshake must look like. Strict on purpose: "any other
+ *  upgrade" is a generic tunnel, and duplicate/ambiguous headers are smuggling. */
+export function checkHandshake(
+  req: IncomingMessage, path: string, connectHost: string | undefined, connectPort: number | undefined,
+): Handshake {
+  if (req.method !== "GET") return { ok: false, status: 400, reason: "a WebSocket handshake must be a GET" };
+  if (req.httpVersion !== "1.1") return { ok: false, status: 400, reason: "a WebSocket handshake must be HTTP/1.1" };
+  if (!path.startsWith("/")) return { ok: false, status: 400, reason: "a WebSocket handshake needs an origin-form path" };
+
+  const hosts = rawHeaderValues(req, "host");
+  if (hosts.length !== 1) return { ok: false, status: 400, reason: "exactly one Host header is required" };
+  const hp = splitHostPort(hosts[0].trim(), 443);
+  const wantHost = (connectHost ?? "").toLowerCase().replace(/\.$/, "");
+  if (hp.host.toLowerCase().replace(/\.$/, "") !== wantHost) {
+    return { ok: false, status: 400, reason: "the Host header does not match the CONNECT target" };
+  }
+  if (connectPort && hp.port !== connectPort) {
+    return { ok: false, status: 400, reason: "the Host port does not match the CONNECT target" };
+  }
+
+  const upgrades = rawHeaderValues(req, "upgrade");
+  if (upgrades.length !== 1 || upgrades[0].trim().toLowerCase() !== "websocket") {
+    return { ok: false, status: 400, reason: "only Upgrade: websocket is supported" };
+  }
+  const conns = rawHeaderValues(req, "connection");
+  if (conns.length !== 1) return { ok: false, status: 400, reason: "exactly one Connection header is required" };
+  const conn = headerTokens(req, "connection");
+  if (!conn.includes("upgrade") || conn.includes("close")) {
+    return { ok: false, status: 400, reason: "Connection must contain upgrade and not close" };
+  }
+
+  const versions = rawHeaderValues(req, "sec-websocket-version");
+  if (versions.length !== 1 || versions[0].trim() !== "13") {
+    return { ok: false, status: 426, reason: "a WebSocket handshake needs Sec-WebSocket-Version: 13" };
+  }
+  const keys = rawHeaderValues(req, "sec-websocket-key");
+  const key = keys.length === 1 ? keys[0].trim() : "";
+  if (!/^[A-Za-z0-9+/]{22}==$/.test(key) || Buffer.from(key, "base64").length !== 16) {
+    return { ok: false, status: 400, reason: "a valid Sec-WebSocket-Key is required" };
+  }
+
+  const lengths = rawHeaderValues(req, "content-length");
+  if (lengths.length > 1) return { ok: false, status: 400, reason: "duplicate Content-Length" };
+  if (lengths.length === 1 && lengths[0].trim() !== "0") {
+    return { ok: false, status: 400, reason: "a WebSocket handshake has no body" };
+  }
+  if (req.headers["transfer-encoding"] || req.headers["expect"]) {
+    return { ok: false, status: 400, reason: "a WebSocket handshake has no body" };
+  }
+
+  const headers: Record<string, unknown> = { ...req.headers };
+  for (const k of ["proxy-connection", "keep-alive", "te", "trailer", "transfer-encoding", "expect", "content-length"]) {
+    delete headers[k];
+  }
+  headers.connection = "Upgrade";
+  headers.upgrade = "websocket";
+  return { ok: true, headers, key };
+}
+
+function logWs(
+  projectId: string, started: number, scheme: "http" | "https", host: string, red: RedactedUrl,
+  status: number, decision: "allowed" | "blocked", error?: string, extra: Partial<RequestEntry> = {},
+): void {
+  recordRequest(projectId, {
+    id: rid(), ts: started, method: "GET", scheme, host, path: red.path, status, decision,
+    reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, protocol: "ws",
+    ...(red.fp ? { urlFp: red.fp } : {}),
+    ...(red.params.length ? { urlSecretParams: red.params } : {}),
+    ...(error ? { error } : {}),
+    ...extra,
+  });
+}
+
+let wsSweeper: ReturnType<typeof setInterval> | null = null;
+
+function startWsSweeper(): void {
+  if (!config.wsEgress || wsSweeper) return;
+  wsSweeper = setInterval(() => {
+    const now = Date.now();
+    for (const h of allSockets()) {
+      if (!wsGrantActive(h.projectId, now)) { h.close("grant-expired"); continue; }
+      const v = evaluate(h.projectId, { host: h.host, path: h.path, method: "GET", protocol: "ws" });
+      if (v.decision !== "allow" || v.rule?.id !== h.ruleId) {
+        h.close(v.decision === "block" ? "rule-gone" : "rule-changed");
+      }
+    }
+  }, 1_000);
+  wsSweeper.unref?.();
+}
+
+function makeUpgradeHandler(scheme: "http" | "https") {
+  return async (req: IncomingMessage, socket: net.Socket, clientHead: Buffer): Promise<void> => {
+    socket.on("error", () => {});
+    const started = Date.now();
+    const ctx = ctxByPort.get(serverCtxKey(req.socket)) ?? { scheme, clientIp: "" };
+    const projectId = ctx.projectId ?? (await projectForIp(ctx.clientIp))?.id ?? null;
+
+    let host = "", path = "";
+    if (scheme === "https") {
+      host = splitHostPort(req.headers.host || ctx.connectHost || "", 443).host;
+      path = req.url || "/";
+    } else {
+      try {
+        const u = new URL(req.url!);
+        host = u.hostname; path = u.pathname + u.search;
+      } catch {
+        ({ host } = splitHostPort(req.headers.host || "", 80));
+        path = req.url || "/";
+      }
+    }
+    const red = redactUrl(path);
+    const refuse = (status: number, reason: string, extra = ""): void => {
+      if (projectId) logWs(projectId, started, scheme, host, red, status, "blocked", reason);
+      rawReply(socket, status, reason, extra);
+    };
+
+    if (!projectId) return refuse(403, "no project owns this connection");
+    if (scheme !== "https") return refuse(403, "outbound WebSockets need wss (TLS)");
+    if (!config.wsEgress) return refuse(403, "outbound WebSockets are not enabled on this host");
+    if (inSetup(projectId)) return refuse(403, "this project is still being provisioned");
+    if (!wsGrantActive(projectId)) return refuse(403, "outbound WebSockets are off for this project");
+    if (config.wsUrlCredentials === "block" && red.params.length) {
+      return refuse(403, "credential-in-url: this URL carries a credential; use a header");
+    }
+    if (countSockets(projectId) >= config.wsMaxSockets) {
+      return refuse(429, "too many outbound WebSocket connections for this project");
+    }
+
+    const check = checkHandshake(req, path, ctx.connectHost, ctx.connectPort ?? 443);
+    if (!check.ok) return refuse(check.status, check.reason, check.status === 426 ? "sec-websocket-version: 13\r\n" : "");
+
+    // A socket's response cannot be scrubbed, so a proxy-injected secret never
+    // travels on the handshake. A literal the app already holds is its choice.
+    const creds = substituteRequest(projectId, { scheme, host, path, method: "GET" }, check.headers, new Set());
+    if (creds.injected.length || creds.unbound.length || creds.inUrl.length) {
+      return refuse(403, "secrets-need-fetch: a WebSocket handshake cannot carry a proxy secret; fetch it into the VM instead");
+    }
+    if (headerRuleInjectsSecret(projectId, host)) {
+      return refuse(403, "secrets-need-fetch: a WebSocket handshake cannot carry a proxy secret; fetch it into the VM instead");
+    }
+    applyHeaders(projectId, host, "request", check.headers);
+
+    let { verdict, target, selfBlocked } = await authorizeDestination(projectId, {
+      host, path, method: "GET", port: ctx.connectPort ?? 443, scheme,
+      protocol: "ws", displayPath: red.path,
+    });
+    // an approval that just created the rule leaves the verdict without it; fetch it
+    if (verdict.decision === "allow" && !verdict.rule) {
+      const again = evaluate(projectId, { host, path, method: "GET", protocol: "ws" });
+      if (again.decision === "allow" && again.rule) verdict = again;
+    }
+    if (verdict.decision === "block") {
+      return refuse(403, selfBlocked
+        ? "this host resolves to sadbox; it needs a rule naming the exact host"
+        : "blocked by a rule or a denied approval");
+    }
+    if (!verdict.rule || !target) return refuse(403, "a WebSocket needs a wss rule for this host");
+
+    const port = ctx.connectPort ?? 443;
+    // an optional private CA is added to the system roots; verification stays on
+    let extraCa: string[] | undefined;
+    if (config.wsUpstreamCa) {
+      try { extraCa = [...rootCertificates, readFileSync(config.wsUpstreamCa, "utf8")]; }
+      catch { return refuse(502, "the configured upstream CA could not be read"); }
+    }
+    const up = https.request({
+      host: target.address, port, method: "GET", path, headers: check.headers as any,
+      agent: false, timeout: 10_000,
+      ...(extraCa ? { ca: extraCa } : {}),
+      ...(net.isIP(host) ? {} : { servername: host }),
+    });
+    let settled = false;
+    up.on("timeout", () => up.destroy(new Error("the handshake timed out")));
+    up.on("error", (e: Error) => {
+      if (settled || socket.destroyed) return;
+      settled = true;
+      logWs(projectId, started, scheme, host, red, 502, "allowed", e.message);
+      rawReply(socket, 502, `upstream error: ${e.message}`);
+    });
+    up.on("response", (upRes) => {
+      if (settled) { upRes.resume(); return; }
+      settled = true;
+      // Not an upgrade: forward the ordinary HTTP response and close.
+      const status = upRes.statusCode ?? 502;
+      if (socket.destroyed) { upRes.resume(); return; }
+      let head = `HTTP/1.1 ${status} ${upRes.statusMessage || ""}\r\n`;
+      for (let i = 0; i + 1 < upRes.rawHeaders.length; i += 2) head += `${upRes.rawHeaders[i]}: ${upRes.rawHeaders[i + 1]}\r\n`;
+      head += "\r\n";
+      try { socket.write(head); } catch {}
+      let n = 0;
+      upRes.on("data", (c: Buffer) => { n += c.length; });
+      upRes.pipe(socket);
+      upRes.on("end", () => {
+        logWs(projectId, started, scheme, host, red, status, "allowed", undefined, { respBytes: n });
+        try { socket.end(); } catch {}
+      });
+    });
+    up.on("upgrade", (upRes, upSocket, upHead) => {
+      if (settled) { try { upSocket.destroy(); } catch {} return; }
+      settled = true;
+      const status = upRes.statusCode;
+      const upgrades = rawHeaderValues(upRes, "upgrade");
+      const conn = headerTokens(upRes, "connection");
+      const accept = (rawHeaderValues(upRes, "sec-websocket-accept")[0] ?? "").trim();
+      const expected = createHash("sha1").update(check.key + WS_GUID).digest("base64");
+      const bad = status !== 101
+        || upgrades.length !== 1 || upgrades[0].trim().toLowerCase() !== "websocket"
+        || !conn.includes("upgrade")
+        || accept !== expected
+        || upRes.headers["content-length"] !== undefined
+        || upRes.headers["transfer-encoding"] !== undefined;
+      if (bad) {
+        try { upSocket.destroy(); } catch {}
+        logWs(projectId, started, scheme, host, red, 502, "blocked", "bad-accept");
+        rawReply(socket, 502, "the upstream did not complete a WebSocket handshake");
+        return;
+      }
+
+      // response header rules and redaction apply to the 101 too
+      const out: Record<string, unknown> = { ...upRes.headers };
+      if (projectId) {
+        redactResponse(projectId, out);
+        applyHeaders(projectId, host, "response", out);
+      }
+      let head101 = "HTTP/1.1 101 Switching Protocols\r\n";
+      for (const [k, v] of Object.entries(out)) {
+        if (v === undefined) continue;
+        for (const one of Array.isArray(v) ? v : [v]) head101 += `${k}: ${one}\r\n`;
+      }
+      head101 += "\r\n";
+      try { socket.write(head101); } catch {}
+      if (upHead.length) try { socket.write(upHead); } catch {}
+      if (clientHead.length) try { upSocket.write(clientHead); } catch {}
+
+      let bytesIn = clientHead.length, bytesOut = upHead.length;
+      let closed = false;
+      const id = rid();
+      const handle = {
+        id, projectId, ruleId: verdict.rule!.id, host, path, openedAt: started,
+        bytesIn: 0, bytesOut: 0, close: (reason: string) => close(reason),
+      };
+      const untrack = registerSocket(handle);
+      const close = (reason: string): void => {
+        if (closed) return;
+        closed = true;
+        clearInterval(rateTimer);
+        try { socket.destroy(); } catch {}
+        try { upSocket.destroy(); } catch {}
+        untrack();
+        finishRequest(projectId, id, {
+          reqBytes: bytesIn, respBytes: bytesOut, durationMs: Date.now() - started,
+          ...(reason !== "peer" ? { error: reason } : {}),
+        });
+        perfCount(`ws.close.${reason}`);
+      };
+
+      let lastAt = Date.now(), lastIn = 0, lastOut = 0;
+      const rateTimer = setInterval(() => {
+        const now = Date.now();
+        const kbps = (((bytesIn - lastIn) + (bytesOut - lastOut)) / 1_024) / Math.max(0.2, (now - lastAt) / 1_000);
+        lastAt = now; lastIn = bytesIn; lastOut = bytesOut;
+        if (kbps > config.wsRateKbps) close("rate");
+        else if (bytesIn + bytesOut > config.wsMaxMb * 1_048_576) close("volume");
+      }, 1_000);
+      rateTimer.unref?.();
+
+      const c2u = new Transform({
+        transform(chunk: Buffer, _enc, cb) {
+          bytesIn += chunk.length; handle.bytesIn = bytesIn; cb(null, chunk);
+        },
+      });
+      const u2c = new Transform({
+        transform(chunk: Buffer, _enc, cb) {
+          bytesOut += chunk.length; handle.bytesOut = bytesOut; cb(null, chunk);
+        },
+      });
+      socket.pipe(c2u).pipe(upSocket);
+      upSocket.pipe(u2c).pipe(socket);
+      socket.setTimeout(config.wsIdleMs, () => close("idle"));
+      upSocket.setTimeout(config.wsIdleMs, () => close("idle"));
+      socket.on("close", () => close("peer"));
+      upSocket.on("close", () => close("peer"));
+      socket.on("error", () => close("peer"));
+      upSocket.on("error", () => close("peer"));
+
+      logWs(projectId, started, scheme, host, red, 101, "allowed", undefined, {
+        ruleId: verdict.rule!.id, id,
+      });
+      perfCount("ws.open");
+    });
+    up.end();
+  };
+}
+
 const hostOfUrl = (u?: string) => { try { return new URL(u || "").hostname; } catch { return ""; } };
 const pathOfUrl = (u?: string) => { try { const x = new URL(u || ""); return x.pathname + x.search; } catch { return ""; } };
 
@@ -499,6 +859,7 @@ function log(projectId: string | null, entry: RequestEntry): void {
 // ---- servers ----
 let httpServer: http.Server | null = null;
 let httpPort = 0;
+let proxyServer: net.Server | null = null;
 const hostServers = new Map<string, Promise<number>>();
 const hostServerInstances = new Map<string, https.Server>();
 const MAX_HOST_SERVERS = 256;
@@ -515,6 +876,7 @@ function serverForHost(host: string): Promise<number> {
     if (wait > 0) await Bun.sleep(Math.min(wait, 10_000));
     return await new Promise<number>((resolve, reject) => {
       const s = https.createServer({ key: leafKey(), cert: minted.cert }, makeHandler("https"));
+      s.on("upgrade", makeUpgradeHandler("https"));
       s.on("error", reject);
       s.listen(0, "127.0.0.1", () => {
         hostServerInstances.set(host, s);
@@ -830,6 +1192,7 @@ export async function startProxy(): Promise<void> {
   premintKnownHosts();
 
   httpServer = http.createServer(makeHandler("http"));
+  httpServer.on("upgrade", makeUpgradeHandler("http"));
   await new Promise<void>((r) => httpServer!.listen(0, "127.0.0.1", () => r()));
   httpPort = (httpServer.address() as net.AddressInfo).port;
 
@@ -840,6 +1203,7 @@ export async function startProxy(): Promise<void> {
     try { openProjectSocket(id); } catch (e) { console.error(`⚠ proxy socket for ${id}: ${(e as Error).message}`); }
   }
   const proxy = net.createServer((socket) => acceptClient(socket));
+  proxyServer = proxy;
 
   await refreshIpMap().catch(() => {});
   const bindHost = config.proxyHost || "0.0.0.0";
@@ -848,4 +1212,20 @@ export async function startProxy(): Promise<void> {
     console.log(`sadbox proxy: ${ids.length} project socket(s) in ${runDir()}; ${bindHost}:${config.proxyPort} for VMs still on a network`);
     logEvent(null, "proxy.start", `${bindHost}:${config.proxyPort}`);
   });
+  startWsSweeper();
+}
+
+/** Close the listeners (tests only: each test file starts its own proxy). The
+ *  guest carriers and the request log are left alone; the next start re-dials. */
+export function stopProxy(): void {
+  if (wsSweeper) { clearInterval(wsSweeper); wsSweeper = null; }
+  try { proxyServer?.close(); } catch {}
+  proxyServer = null;
+  try { httpServer?.close(); } catch {}
+  httpServer = null;
+  httpPort = 0;
+  for (const s of hostServerInstances.values()) { try { s.close(); } catch {} }
+  hostServerInstances.clear();
+  hostServers.clear();
+  started = false;
 }

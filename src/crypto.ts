@@ -2,7 +2,7 @@
 // Research (docs/research/05) prescribes an envelope scheme with the KEK in
 // the macOS Keychain / compose secret; this keyfile is the v0 stand-in — same
 // call sites, swappable key source.
-import { randomBytes, createCipheriv, createDecipheriv } from "crypto";
+import { randomBytes, createCipheriv, createDecipheriv, createHmac, hkdfSync } from "crypto";
 import { existsSync, writeFileSync, readFileSync, mkdirSync, chmodSync } from "fs";
 import { dirname } from "path";
 import { keyPath } from "./config";
@@ -37,4 +37,15 @@ export function decrypt(blob: string): string {
   const decipher = createDecipheriv("aes-256-gcm", masterKey(), iv);
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8");
+}
+
+let fpKey: Buffer | null = null;
+
+/** A stable, non-reversible id for a value (a credential carried in a URL), so
+ *  the request log can correlate it without storing it. Keyed from the data-dir
+ *  master key by HKDF: the same value gives the same id on this install and no
+ *  id anywhere else. Never use this as a password hash. */
+export function fingerprint(value: string): string {
+  if (!fpKey) fpKey = Buffer.from(hkdfSync("sha256", masterKey(), Buffer.alloc(0), Buffer.from("sadbox-url-fp"), 32));
+  return createHmac("sha256", fpKey).update(value).digest("hex").slice(0, 12);
 }
