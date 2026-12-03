@@ -84,7 +84,14 @@ $("#nav-toggle").onclick = () => setNav(!document.body.classList.contains("nav-o
 $("#nav-close").onclick = () => setNav(false);
 $("#nav-scrim").onclick = () => setNav(false);
 $("#sidenav").addEventListener("click", (e) => { if (e.target.closest("a")) setNav(false); });
-addEventListener("keydown", (e) => { if (e.key === "Escape") setNav(false); });
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  setNav(false);
+  document.querySelectorAll(".menu-wrap.open").forEach((w) => {
+    w.classList.remove("open");
+    w.querySelector("[data-menu-toggle]")?.setAttribute("aria-expanded", "false");
+  });
+});
 
 // A tab that comes back (or a machine that slept) refreshes at once instead of
 // waiting for the next poll, and re-fetches the nav after the network returns.
@@ -747,15 +754,9 @@ async function refreshProjects() {
       </div>
       <div class="row">
         <button data-details="${p.id}">Details</button>
-        ${powerButton(p)}
         <a class="btn" href="${terminalHref(p.id, p.name)}" target="_blank" rel="noopener">${ICON.terminal}Terminal ↗</a>
         <a class="btn" href="${editorHref(p.id, p.name)}" target="_blank" rel="noopener">${ICON.editor}Editor ↗</a>
-        ${p.sync_folder ? `<button data-sync="${p.id}">${ICON.sync}Sync back</button>` : ""}
-        ${p.sync_folder ? pushButton(p) : ""}
-        <button data-secrets="${p.id}" data-name="${p.name}">${ICON.secrets}Vault…</button>
-        <button class="danger" data-destroy="${p.id}" data-name="${p.name}">${ICON.destroy}Destroy</button>
       </div>
-      <div class="sync-result"></div>
     </div>`;
   }).join("");
 }
@@ -774,11 +775,6 @@ function syncSummary(r) {
     (r.blocking.length ? `:\n\n${r.blocking.map((f) => "  " + f).join("\n")}\n\nCommit, stash or move them and press Sync back again — or overwrite them with the VM's versions.` : "");
 }
 // ---- push: the folder on this machine → the VM's workdir ----
-function pushButton(p) {
-  return p.state === "running"
-    ? `<button data-push="${p.id}" title="Copy the folder's changed files into the VM (never .env files)">${ICON.push}Push to VM</button>`
-    : `<button disabled title="Start the VM to push into it">${ICON.push}Push to VM</button>`;
-}
 function pushSummary(r) {
   const env = r.excluded.length ? `\n\nNot pushed (env files never are): ${r.excluded.join(", ")}` : "";
   const odd = r.skipped.length ? `\n\nCould not push (line break in the name): ${r.skipped.length} file(s)` : "";
@@ -828,15 +824,56 @@ const ICON = {
 
 // Stop / Start for a project's VM, by its state
 const powerBusy = new Map(); // project id -> label, while a request is out
-function powerButton(p) {
-  const busy = powerBusy.get(p.id) || (p.state === "starting" ? "Starting…" : p.state === "stopping" ? "Stopping…" : null);
+const caret = `<span class="caret">▾</span>`;
+
+/** Sync back / Push to VM, grouped: both move work between the folder on this
+ *  machine and the VM's workdir, so they share one button. */
+function syncControl(d) {
+  if (!d.sync_folder) return "";
+  const push = d.state === "running"
+    ? `<button type="button" role="menuitem" data-push="${d.id}">${ICON.push}Push to VM <span class="menu-sub">machine → VM</span></button>`
+    : `<button type="button" role="menuitem" disabled title="Start the VM to push into it">${ICON.push}Push to VM <span class="menu-sub">VM is stopped</span></button>`;
+  return `<div class="menu-wrap">
+    <button type="button" data-menu-toggle aria-haspopup="menu" aria-expanded="false"
+      title="Move work between the VM's workdir and its folder on this machine">${ICON.sync}Sync ${caret}</button>
+    <div class="menu" role="menu">
+      <button type="button" role="menuitem" data-sync="${d.id}">${ICON.sync}Pull to local <span class="menu-sub">VM → machine</span></button>
+      ${push}
+    </div>
+  </div>`;
+}
+
+function powerControl(d) {
+  const busy = powerBusy.get(d.id) || (d.state === "starting" ? "Starting…" : d.state === "stopping" ? "Stopping…" : null);
   if (busy) return `<button disabled><span class="spinner"></span> ${busy}</button>`;
-  if (p.state === "running") return `<button class="stop" data-stop="${p.id}" data-name="${p.name}" title="Shut the VM down; its files are kept">${ICON.stop}Stop</button>`;
-  if (p.state === "stopped") return `<button class="primary" data-start="${p.id}" title="Boot the VM again; its files are as you left them">${ICON.start}Start</button>`;
+  if (d.state === "running") return `<div class="menu-wrap">
+    <button type="button" data-menu-toggle aria-haspopup="menu" aria-expanded="false"
+      title="Stop or restart this VM; its files are kept">${ICON.stop}Power ${caret}</button>
+    <div class="menu" role="menu">
+      <button type="button" role="menuitem" data-stop="${d.id}" data-name="${escapeHtml(d.name)}">${ICON.stop}Stop <span class="menu-sub">files are kept</span></button>
+      <button type="button" role="menuitem" data-restart="${d.id}" data-name="${escapeHtml(d.name)}">${ICON.start}Restart <span class="menu-sub">stop, then boot</span></button>
+    </div>
+  </div>`;
+  if (d.state === "stopped") return `<button class="primary" data-start="${d.id}" title="Boot the VM again; its files are as you left them">${ICON.start}Start</button>`;
   return "";
 }
+
+/** Rebuild and Destroy both replace or remove the VM, so they sit behind one
+ *  button and each asks for confirmation. */
+function manageControl(d) {
+  return `<div class="menu-wrap">
+    <button type="button" data-menu-toggle aria-haspopup="menu" aria-expanded="false"
+      title="Recreate or delete this VM">${ICON.rebuild}Manage ${caret}</button>
+    <div class="menu" role="menu">
+      <button type="button" role="menuitem" data-rebuild="${d.id}" data-name="${d.name}" data-empty="${d.empty ? 1 : 0}"
+        title="${d.empty ? "Destroy the VM and start an empty one" : "Destroy the VM and recreate it from the original source"}">${ICON.rebuild}Rebuild… <span class="menu-sub">recreate the VM</span></button>
+      <button type="button" role="menuitem" class="danger" data-destroy="${d.id}" data-name="${d.name}">${ICON.destroy}Destroy… <span class="menu-sub">delete this project</span></button>
+    </div>
+  </div>`;
+}
+
 async function power(id, action) {
-  powerBusy.set(id, action === "start" ? "Starting…" : "Stopping…");
+  powerBusy.set(id, action === "start" ? "Starting…" : action === "restart" ? "Restarting…" : "Stopping…");
   const repaint = () => {
     refreshNavTree();
     if (location.hash === `#project/${id}`) { if (lastDetail?.id === id) paintDetail(lastDetail); return renderDetail(id); }
@@ -923,6 +960,26 @@ async function changeApp(id, appId, install, label) {
 }
 
 document.addEventListener("click", async (e) => {
+  // grouped actions: the trigger opens the menu; any item (or a click
+  // elsewhere) closes it before the action runs
+  const toggle = e.target.closest("[data-menu-toggle]");
+  if (toggle) {
+    const wrap = toggle.closest(".menu-wrap");
+    const open = !wrap.classList.contains("open");
+    document.querySelectorAll(".menu-wrap.open").forEach((w) => { if (w !== wrap) w.classList.remove("open"); });
+    wrap.classList.toggle("open", open);
+    toggle.setAttribute("aria-expanded", String(open));
+    return;
+  }
+  const menu = e.target.closest(".menu-wrap");
+  document.querySelectorAll(".menu-wrap.open").forEach((w) => {
+    if (w !== menu) { w.classList.remove("open"); }
+    else if (e.target.closest(".menu")) {
+      w.classList.remove("open");
+      w.querySelector("[data-menu-toggle]")?.setAttribute("aria-expanded", "false");
+    }
+  });
+
   const b = e.target.closest("button");
   if (!b) return;
   try {
@@ -933,6 +990,10 @@ document.addEventListener("click", async (e) => {
     } else if (b.dataset.stop) {
       if (confirm(`Stop "${b.dataset.name}"? Its files are kept, but whatever is running in it — agents, terminals, dev servers — ends.`)) {
         await power(b.dataset.stop, "stop");
+      }
+    } else if (b.dataset.restart) {
+      if (confirm(`Restart "${b.dataset.name}"? The VM shuts down and boots again: its files, installed packages and logins are kept, but whatever is running in it — agents, terminals, dev servers — ends.`)) {
+        await power(b.dataset.restart, "restart");
       }
     } else if (b.dataset.sync) {
       const force = b.dataset.force === "1";
@@ -980,7 +1041,10 @@ document.addEventListener("click", async (e) => {
         setSyncFolder(b.dataset.unlinkFolder, null);
       }
     } else if (b.dataset.secrets) {
-      openProjectSecrets(b.dataset.secrets, b.dataset.name || b.closest(".card")?.querySelector("h3").textContent.trim() || "project");
+      const name = b.dataset.name
+        || (lastDetail?.id === b.dataset.secrets ? lastDetail.name : null)
+        || b.closest(".card")?.querySelector("h3").textContent.trim() || "project";
+      openProjectSecrets(b.dataset.secrets, name);
     } else if (b.dataset.memory) {
       await changeMemory(b.dataset.memory, b.dataset.name, Number(b.dataset.mb) || null, b.dataset.running === "1");
     } else if (b.dataset.cpus) {
@@ -1244,17 +1308,52 @@ function toolchainHtml(tools) {
   ).join("");
 }
 
-let toolchainCache = null;
 async function loadCreateToolchain() {
   const el = $("#create-toolchain");
   if (!el) return;
-  if (toolchainCache) { el.innerHTML = toolchainHtml(toolchainCache.tools); return; }
+  if (baseToolchain) el.innerHTML = toolchainHtml(baseToolchain.tools);
   try {
-    toolchainCache = await api("/api/toolchain");
-    el.innerHTML = toolchainHtml(toolchainCache.tools);
+    el.innerHTML = toolchainHtml((await loadBaseToolchain()).tools);
   } catch (e) {
-    el.innerHTML = `<span class="hint">couldn't detect (${escapeHtml(e.message)})</span>`;
+    if (!baseToolchain) el.innerHTML = `<span class="hint">couldn't detect (${escapeHtml(e.message)})</span>`;
   }
+}
+
+// The toolchain baked into the base image. Shared by the create form and by a
+// project's "Base image" panel when its VM is stopped (or its probe has not
+// answered yet), so a stopped project still shows versions instead of nothing.
+// Kept for a minute: a rebuilt image is picked up on the next open/render,
+// while the supervisor itself re-reads the image's recipe label.
+const BASE_TOOLCHAIN_TTL_MS = 60_000;
+let baseToolchain = null;
+let baseToolchainAt = 0;
+let baseToolchainError = null;
+let baseToolchainBusy = null;
+
+function baseToolchainFresh() {
+  return baseToolchainAt > 0 && Date.now() - baseToolchainAt < BASE_TOOLCHAIN_TTL_MS;
+}
+
+function loadBaseToolchain(force = false) {
+  if (!force && baseToolchainFresh()) {
+    return baseToolchain ? Promise.resolve(baseToolchain) : Promise.reject(new Error(baseToolchainError || "could not read the base image"));
+  }
+  if (baseToolchainBusy) return baseToolchainBusy;
+  baseToolchainBusy = api(`/api/toolchain${force ? "?refresh=1" : ""}`)
+    .then((data) => { baseToolchain = data; baseToolchainError = null; return data; })
+    .catch((e) => { baseToolchainError = e.message; throw e; })
+    .finally(() => { baseToolchainAt = Date.now(); baseToolchainBusy = null; });
+  return baseToolchainBusy;
+}
+
+/** Fetch the base-image toolchain in the background and repaint the detail
+ *  panel when it lands (a stopped VM has no probe of its own). */
+function warmBaseToolchain() {
+  if (baseToolchainFresh() || baseToolchainBusy) return;
+  const repaint = () => {
+    if (lastDetail && location.hash === `#project/${lastDetail.id}`) paintDetail(lastDetail);
+  };
+  loadBaseToolchain().then(repaint).catch(repaint);
 }
 
 // Optional apps a new VM can be given now (the same list is on the project
@@ -2473,14 +2572,24 @@ function baseToolsHtml(d) {
 
 function baseImageHtml(d) {
   const running = d.state === "running";
+  const fromVm = running && d.toolchain;
+  const tools = fromVm ? d.toolchain : baseToolchain?.tools;
+  let note = "";
+  if (fromVm) note = `probed from this VM`;
+  else if (tools) note = running
+    ? (d.partial ? "from the base image; the VM probe is still running" : "from the base image; the VM did not answer the probe")
+    : "from the base image — start the VM to confirm what it has";
+  const body = tools
+    ? baseToolsHtml({ toolchain: tools })
+    : `<span class="hint">${running
+        ? (d.partial ? "checking…" : "could not probe")
+        : baseToolchainError ? `could not read the base image (${escapeHtml(baseToolchainError)})` : "reading the base image…"}</span>`;
   return `<div class="panel stat base-image">
     <h3>Base image</h3>
     <dl><dt>Image</dt><dd class="mono">${escapeHtml(d.image)}</dd></dl>
     <div class="net-section">
-      <div class="net-subhead">Tools from the image</div>
-      ${running
-        ? (d.toolchain ? baseToolsHtml(d) : `<span class="hint">${d.partial ? "checking…" : "could not probe"}</span>`)
-        : `<span class="hint">start the VM to detect versions</span>`}
+      <div class="net-subhead">Tools from the image <span class="hint">${escapeHtml(note)}</span></div>
+      ${body}
       <dl class="tools-extra"><dt>Extra apt</dt><dd>${d.apps.length ? d.apps.map(escapeHtml).join(", ") : "none"}</dd></dl>
     </div>
     <p class="hint">Display-only: these come from the VM image. <code>sadbox update</code> (or <code>sadbox setup</code>) and a Rebuild refresh them.</p>
@@ -2666,12 +2775,9 @@ function paintDetail(d) {
   setHtml($("#detail-actions"), `
     <a class="btn" href="${terminalHref(d.id, d.name)}" target="_blank" rel="noopener">${ICON.terminal}Terminal ↗</a>
     <a class="btn" href="${editorHref(d.id, d.name)}" target="_blank" rel="noopener" title="Browse and edit the workdir">${ICON.editor}Editor ↗</a>
-    ${d.sync_folder ? `<button data-sync="${d.id}">${ICON.sync}Sync back</button>` : ""}
-    ${d.sync_folder ? pushButton(d) : ""}
-    <button data-secrets="${d.id}" data-name="${escapeHtml(d.name)}">${ICON.secrets}Vault…</button>
-    ${powerButton(d)}
-    <button data-rebuild="${d.id}" data-name="${d.name}" data-empty="${d.empty ? 1 : 0}" title="${d.empty ? "Destroy the VM and start an empty one" : "Destroy the VM and recreate it from the original source"}">${ICON.rebuild}Rebuild</button>
-    <button class="danger" data-destroy="${d.id}" data-name="${d.name}">${ICON.destroy}Destroy</button>`);
+    ${syncControl(d)}
+    ${powerControl(d)}
+    ${manageControl(d)}`);
 
   setHtml(stats, `
     <div class="detail-grid">
@@ -2709,6 +2815,7 @@ function paintDetail(d) {
     ${d.error ? `<div class="panel" style="color:var(--bad)">${escapeHtml(d.error)}</div>` : ""}`);
   paintTools(d);
   paintResourceGraph(lastResource);
+  if (d.state !== "running" || !d.toolchain) warmBaseToolchain();
 }
 
 // ---- access: named routes, port forwards and project links in one card ----
@@ -2730,7 +2837,10 @@ async function openConnections(id) {
   const tab = (key, label) => `<button type="button" class="net-tab seg-tab${connTab === key ? " on" : ""}" data-conn-tab="${key}">${label}<span class="net-count" id="conn-count-${key}"></span></button>`;
   el.innerHTML = `
     <div class="panel net-panel">
-      <div class="net-head"><h3>Access</h3><span class="hint">into this VM, or out to another project</span></div>
+      <div class="net-head"><h3>Access</h3><span class="hint">into this VM, or out to another project</span>
+        <span class="grow"></span>
+        <button type="button" class="mini" data-secrets="${id}" title="Vault items this project may use; the VM only holds placeholders">${ICON.secrets}Vault…</button>
+      </div>
       <div class="net-tabs seg-tabs" role="tablist">
         ${tab("routes", "Named routes")}${tab("ports", "Port forwards")}${tab("links", "Links")}
       </div>

@@ -637,7 +637,7 @@ browser:
    in the terminal and editor tabs (and in the **Network** panel on the
    project's page).
    Egress is blocked by default.
-3. When you like the result, **Sync back**: the VM's workdir is copied into
+3. When you like the result, **Sync ▾ → Pull to local**: the VM's workdir is copied into
    your folder as ordinary, uncommitted file changes — review them with
    `git diff` and commit what you want. Nothing is committed for you, in the VM
    or in your repo, and uncommitted work of yours in the folder is never
@@ -760,14 +760,14 @@ over vsock instead.
   `.env.production`, …) at any depth, and anything under a `.env` directory,
   are left out of every copy into a VM — create, rebuild and push. Put what
   they hold in a vault.
-- **Push to VM** (the other way from Sync back): copies the folder's changed
+- **Push to VM** (the other way from *Pull to local*): copies the folder's changed
   files into a running VM as uncommitted changes, the same files a create
   would copy (and the same ignore rules). Size and mtime are compared first,
   so only candidates are hashed and an unchanged push reads no file contents;
   what travels is streamed into the VM, with progress events for a large copy.
   A file the folder no longer has stays in the VM; uncommitted work in the VM
   that exists nowhere else is not overwritten unless you say so.
-- **Sync back** makes the folder's files match the VM's workdir — committed
+- **Sync back** (**Sync ▾ → Pull to local**) makes the folder's files match the VM's workdir — committed
   or not, minus gitignored files — and commits nothing: not in the VM (the
   agent's branch, index and loose changes stay as they are) and not in your
   folder (its own `.git` is never written to). You review and commit.
@@ -1038,7 +1038,9 @@ over vsock instead.
   **Base image** card: the image name, the versions of the tools baked into it
   (Node, npm, nvm, git, ripgrep, jq, tmux) and the project's extra apt packages;
   these are display-only and refresh with the image (`sadbox update` / a
-  Rebuild). A **Resources** graph below the panels plots CPU, memory, disk and
+  Rebuild). A running VM's versions are probed from the VM; while it is stopped
+  (or before that probe answers) the card shows the base image's own toolchain,
+  so it is never blank. A **Resources** graph below the panels plots CPU, memory, disk and
   network bandwidth (RX + TX throughput) over **3 minutes, 15 minutes, 1 hour
   or 12 hours**. The 3-minute view samples about every 1.5 s while the page is
   open; longer ranges use samples the supervisor keeps for about 12 hours
@@ -1047,12 +1049,16 @@ over vsock instead.
   point. The **Tools & apps** card below it has two sections: the agent tools
   (Claude Code, omp, opencode and Bun), checked against their latest releases
   with an **Update** button; and the optional apps that can be added. The
-  buttons along the top are **Terminal**, **Editor**, **Sync
-  back** / **Push to VM** (once a folder is connected), **Vault…**, **Stop** / **Start**,
-  **Rebuild** and **Destroy**; the project cards on the list carry the same
-  ones. **Stop** (solid red) shuts the VM down and keeps its disk — files,
+  buttons along the top are **Terminal**, **Editor**, **Sync ▾** (once a folder
+  is connected: *Pull to local* and *Push to VM*), **Power ▾** (*Stop* or
+  *Restart* while running; **Start** when stopped) and **Manage ▾**
+  (*Rebuild…* and *Destroy…*, each asking for confirmation). **Vault…** sits in
+  the **Access** card next to named routes, port forwards and links. The project
+  cards on the list carry only **Details**, **Terminal** and **Editor**.
+  **Stop** (solid red) shuts the VM down and keeps its disk — files,
   installed packages and logins — while agents and terminals in it end;
-  **Start** (blue) boots it again. **Change…** next to Memory or CPUs gives
+  **Start** (blue) boots it again; **Restart** stops and boots it again in one
+  step. **Change…** next to Memory or CPUs gives
   that one VM more (or less) memory or more/fewer vCPUs: a running VM is shut
   down and booted again with the new size, so agents and terminals in it end,
   while its files, installed packages and logins stay.
@@ -1316,7 +1322,7 @@ On a project's detail view these are three tabs of one **Access** card:
 | GET | `/api/projects/:id/resources/history?range=3m` | sampled history for the graph (`15m`, `1h`, `12h`; downsampled) |
 | GET | `/api/projects/:id/events?after=` | the project's event log, oldest first — the create form's progress; `log.*` entries are raw command output (credentials redacted) for the **Logs** tab |
 | DELETE | `/api/projects/:id` | destroy VM |
-| POST | `/api/projects/:id/start`, `…/stop` | boot a stopped VM / shut a running one down (its disk is kept) |
+| POST | `/api/projects/:id/start`, `…/stop`, `…/restart` | boot a stopped VM / shut a running one down / stop and boot it again (its disk is kept) |
 | POST | `/api/projects/:id/sync` | sync-back (`{force?: bool}` overwrites files changed in the folder) |
 | GET | `/api/projects/:id/term/links` | links currently on the project's terminal (wrapped URLs re-joined) |
 | POST | `/api/projects/:id/rebuild` | destroy + recreate the VM from the project's original source (keeps vault access, net rules, agent history) |

@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { getDriver } from "../driver";
 import { makeProject } from "../../test/helpers";
-import { getProject, projectDetails, refFor, startProject, stopProject } from "./projects";
+import { getProject, projectDetails, refFor, restartProject, startProject, stopProject } from "./projects";
 
 const driver = getDriver();
 const until = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await Bun.sleep(50); };
@@ -58,6 +58,19 @@ describe("stop / start", () => {
     expect((await projectDetails(id)).state).toBe("creating");
     await expect(stopProject(id)).rejects.toThrow(/busy/);
     await expect(startProject(id)).rejects.toThrow(/busy/);
+  });
+
+  test("restart stops a running VM and boots it again", async () => {
+    const id = makeProject("pw6");
+    const ref = refFor("proj-pw6");
+    expect((await restartProject(id)).state).toBe("running");
+    expect((await driver.inspect(ref)).state).toBe("running");
+  });
+
+  test("restart on a stopped VM just starts it", async () => {
+    const id = makeProject("pw7", "stopped");
+    expect((await restartProject(id)).state).toBe("running");
+    expect((await driver.inspect(refFor("proj-pw7"))).state).toBe("running");
   });
 
   test("starting a project that is gone is refused", async () => {
