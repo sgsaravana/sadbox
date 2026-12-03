@@ -36,12 +36,16 @@ const VM_TOOLS = TOOLS.filter((t) => VM_KEYS.has(t.key));
 // ~/.bun/bin, node under ~/.nvm/current/bin) so this works under a plain
 // `sh -c`, not just a login shell. nvm is a shell function: sourced, not run.
 function probeScript(tools: { key: string; label: string; cmd: string }[] = TOOLS): string {
+  // One slow or stuck tool must not swallow the rest of the answer: each
+  // command is capped. (Starting an agent can take a few seconds on an Intel
+  // Mac; `head -1` closes the pipe as soon as it prints.)
   const lines = tools.map((t) => {
     const bin = t.cmd.split(" ")[0];
-    return `command -v ${bin} >/dev/null 2>&1 && printf '${t.key}\\t%s\\n' "$(${t.cmd} 2>/dev/null | head -1)"`;
+    return `command -v ${bin} >/dev/null 2>&1 && printf '${t.key}\\t%s\\n' "$($TO ${t.cmd} 2>/dev/null | head -1)"`;
   });
   return `export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.nvm/current/bin:$PATH"
 [ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh" --no-use
+TO=""; command -v timeout >/dev/null 2>&1 && TO="timeout 4s"
 ${lines.join("\n")}`;
 }
 
@@ -72,6 +76,9 @@ export function parseToolchain(stdout: string): ToolInfo[] {
 export async function vmToolchain(ref: string, timeoutMs?: number, opts: { all?: boolean } = {}): Promise<ToolInfo[]> {
   const driver = getDriver();
   const r = await driver.exec(ref, ["sh", "-c", probeScript(opts.all ? TOOLS : VM_TOOLS)], { timeoutMs });
+  // A timed-out probe may have printed the first few tools; returning that as
+  // the whole answer would cache nulls for everything after it.
+  if (r.exitCode === 124) throw new Error("toolchain probe timed out");
   if (r.exitCode !== 0 && !r.stdout) throw new Error("toolchain probe failed");
   return parseToolchain(r.stdout);
 }

@@ -28,7 +28,7 @@ import { displayHostPath, gitConfigFor, normalizeHostPath } from "./wsl";
 import { copyOutHistory, historyLinkScript, historyOf, historyOwnScript, prepareHistory } from "./history";
 import { backupWorkdir, backupsFor, listBackups, snapshotOnStop } from "./backups";
 import { applyLoginsQuietly, loginTick, purgeProjectLogins } from "./logins";
-import { forgetInspect, forgetVitals, inspectCached, liveStats, liveToolchain, QUERY_TIMEOUT_MS } from "./vitals";
+import { forgetInspect, forgetToolchain, forgetVitals, inspectCached, liveStats, liveToolchain, QUERY_TIMEOUT_MS } from "./vitals";
 import { guestProbeSnapshot, invalidateGuestProbe, kv, peekGuestProbe, probeAgeMsOf } from "./probecache";
 import { countBytes } from "./transfer";
 import { loadIgnore, plainFiles } from "./ignore";
@@ -928,6 +928,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
   let p = getProject(id);
   if (!p) throw new Error("project not found");
   const ref = refFor(p.name);
+  if (opts.refresh) forgetToolchain(ref); // a refresh re-probes every tool
 
   const info = await inspectCached(ref).catch(() => null);
   const running = info?.state === "running";
@@ -951,7 +952,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
         timeoutMs: GUEST_PROBE_TIMEOUT_MS, refresh: opts.refresh, firstWaitMs: 1_500,
       }),
       liveStats(ref, info?.cpus),
-      liveToolchain(ref),
+      liveToolchain(ref, opts.refresh ? 20_000 : undefined),
     ]);
     guest = probe.guest;
     probeAgeMs = probe.ageMs;
@@ -1384,7 +1385,7 @@ function settle(p: ProjectRow, info: ProjectInfo | null | undefined): string {
   return info.state;
 }
 
-export async function stopProject(id: string): Promise<ProjectRow> {
+export async function stopProject(id: string, opts: { backup?: boolean } = {}): Promise<ProjectRow> {
   const p = getProject(id);
   if (!p || p.state === "destroyed") throw new Error("project not found");
   if (changing.has(id) || p.state === "creating") throw new Error("this project is busy — try again in a moment");
@@ -1394,9 +1395,13 @@ export async function stopProject(id: string): Promise<ProjectRow> {
   publishState(id, "stopping");
   try {
     // a stop is the last moment the disk is idle: keep what changed since the
-    // last copy, so work done outside an agent survives what comes next
-    await snapshotOnStop({ projectId: p.id, name: p.name, ref })
-      .catch((e) => logEvent(id, "workdir.backup.error", `before stop: ${e instanceof Error ? e.message : e}`));
+    // last copy, so work done outside an agent survives what comes next. A
+    // restart skips it: the disk is not replaced, and a wedged VM must not
+    // hold the restart up.
+    if (opts.backup !== false) {
+      await snapshotOnStop({ projectId: p.id, name: p.name, ref })
+        .catch((e) => logEvent(id, "workdir.backup.error", `before stop: ${e instanceof Error ? e.message : e}`));
+    }
     await driver.stop(ref);
     db.query("UPDATE projects SET state = 'stopped' WHERE id = ?").run(id);
     publishState(id, "stopped");
@@ -1495,7 +1500,7 @@ export async function restartProject(id: string): Promise<ProjectRow> {
   if (!p || p.state === "destroyed") throw new Error("project not found");
   if (changing.has(id) || p.state === "creating") throw new Error("this project is busy — try again in a moment");
   if (p.state === "stopped") return startProject(id);
-  await stopProject(id);
+  await stopProject(id, { backup: false });
   return startProject(id);
 }
 

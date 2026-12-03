@@ -135,8 +135,11 @@ export async function liveToolchain(ref: string, firstWaitMs = FIRST_WAIT_MS): P
   if (!v.toolsBusy && Date.now() - v.toolsAt > TOOLCHAIN_TTL_MS) {
     const gen = v.toolsGen;
     // The first look probes every tool; after that only the four that can
-    // change in place (S-04), merged over the ones already known.
-    v.toolsBusy = vmToolchain(ref, QUERY_TIMEOUT_MS, { all: !v.tools }).catch(() => null).then((tools) => {
+    // change in place (S-04), merged over the ones already known. Starting
+    // the agents can be slow on an Intel Mac, so the full probe gets longer
+    // than a normal query.
+    const timeout = v.tools ? QUERY_TIMEOUT_MS : 30_000;
+    v.toolsBusy = vmToolchain(ref, timeout, { all: !v.tools }).catch(() => null).then((tools) => {
       v.toolsBusy = null;
       if (tools && gen === v.toolsGen) {
         v.tools = v.tools ? mergeToolchains(tools, v.tools) : tools;

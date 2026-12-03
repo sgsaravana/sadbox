@@ -1048,7 +1048,8 @@ over vsock instead.
   downsampled for drawing. Hovering a chart shows the value and time at that
   point. The **Tools & apps** card below it has two sections: the agent tools
   (Claude Code, omp, opencode and Bun), checked against their latest releases
-  with an **Update** button; and the optional apps that can be added. The
+  with an **Update** button, and a **↻ Refresh** that re-probes the VM and
+  re-checks every latest release; and the optional apps that can be added. The
   buttons along the top are **Terminal**, **Editor**, **Sync ▾** (once a folder
   is connected: *Pull to local* and *Push to VM*), **Power ▾** (*Stop* or
   *Restart* while running; **Start** when stopped) and **Manage ▾**
@@ -1058,7 +1059,8 @@ over vsock instead.
   **Stop** (solid red) shuts the VM down and keeps its disk — files,
   installed packages and logins — while agents and terminals in it end;
   **Start** (blue) boots it again; **Restart** stops and boots it again in one
-  step. **Change…** next to Memory or CPUs gives
+  step (the disk is kept, so a restart does not wait for a workdir copy).
+  **Change…** next to Memory or CPUs gives
   that one VM more (or less) memory or more/fewer vCPUs: a running VM is shut
   down and booted again with the new size, so agents and terminals in it end,
   while its files, installed packages and logins stay.

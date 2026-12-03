@@ -1056,6 +1056,19 @@ document.addEventListener("click", async (e) => {
       if (confirm(`Remove ${b.dataset.label} from this VM? Its disk keeps any dependencies apt left for other packages; you can install it again here.`)) {
         await changeApp(b.dataset.removeApp, b.dataset.app, false, b.dataset.label || b.dataset.app);
       }
+    } else if (b.dataset.refreshTools) {
+      const id = b.dataset.refreshTools;
+      const label = b.innerHTML;
+      b.disabled = true;
+      b.innerHTML = `<span class="spinner"></span> Refreshing…`;
+      try {
+        await Promise.all([loadLatestTools(true), renderDetail(id, { refresh: true })]);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        b.disabled = false;
+        b.innerHTML = label;
+      }
     } else if (b.dataset.updateTool) {
       await updateToolFromUi(b.dataset.updateTool, b.dataset.project);
     } else if (b.dataset.rebuild) {
@@ -2446,11 +2459,15 @@ function showDetailStale(msg) {
 }
 function clearDetailStale() { document.getElementById("detail-stale")?.remove(); }
 
-async function renderDetail(id) {
+async function renderDetail(id, { refresh = false } = {}) {
   let d;
   const stats = $("#detail-stats") || $("#detail-body");
   const asked = Date.now();
-  try { d = await api(`/api/projects/${id}/details`, { timeoutMs: 20000 }); }
+  try {
+    d = await api(`/api/projects/${id}/details${refresh ? "?refresh=1" : ""}`, {
+      timeoutMs: refresh ? 30000 : 20000,
+    });
+  }
   catch (e) {
     if (location.hash !== `#project/${id}`) return; // the page moved on meanwhile
     if (lastDetail?.id === id) { showDetailStale(`connection lost (${e.message})`); return; }
@@ -2458,8 +2475,9 @@ async function renderDetail(id) {
     return;
   }
   if (location.hash !== `#project/${id}`) return; // a slow answer for a page we left
-  if (asked <= lastDetailAsked) return; // an older request answered after a newer one
-  lastDetailAsked = asked;
+  // A user-asked refresh wins even if a poll answered just before it.
+  if (!refresh && asked <= lastDetailAsked) return; // an older request answered after a newer one
+  if (asked > lastDetailAsked) lastDetailAsked = asked;
   clearDetailStale();
   if (folderKnown && folderKnown.id === id && asked < folderKnown.at) {
     d.sync_path = folderKnown.path;
@@ -2574,9 +2592,22 @@ function baseToolsHtml(d) {
 function baseImageHtml(d) {
   const running = d.state === "running";
   const fromVm = running && d.toolchain;
-  const tools = fromVm ? d.toolchain : baseToolchain?.tools;
+  let tools = fromVm ? d.toolchain : baseToolchain?.tools;
+  let filled = false;
+  // A first probe can be partial (a slow tool hit its cap); the image still
+  // knows the versions of the tools it ships, so fill those in.
+  if (fromVm && baseToolchain?.tools) {
+    const base = new Map(baseToolchain.tools.map((t) => [t.key, t]));
+    tools = d.toolchain.map((t) => {
+      if (t.version) return t;
+      const b = base.get(t.key);
+      if (!b?.version) return t;
+      filled = true;
+      return { ...t, version: b.version };
+    });
+  }
   let note = "";
-  if (fromVm) note = `probed from this VM`;
+  if (fromVm) note = filled ? "probed from this VM; some from the base image" : "probed from this VM";
   else if (tools) note = running
     ? (d.partial ? "from the base image; the VM probe is still running" : "from the base image; the VM did not answer the probe")
     : "from the base image — start the VM to confirm what it has";
@@ -2664,8 +2695,13 @@ function toolsAndAppsHtml(d) {
   const detected = running
     ? (d.toolchain ? null : `<span class="hint">${d.partial ? "checking…" : "could not probe"}</span>`)
     : `<span class="hint">start the VM to detect</span>`;
+  const refreshTitle = running ? "Re-probe this VM and check the latest releases" : "Start the VM to re-probe it";
   return `<div class="panel tools-panel">
-    <div class="net-head"><h3>Tools & apps</h3><span class="hint">the agent toolchain and optional software</span></div>
+    <div class="net-head"><h3>Tools & apps</h3><span class="hint">the agent toolchain and optional software</span>
+      <span class="grow"></span>
+      <button type="button" class="mini" data-refresh-tools="${d.id}" title="${refreshTitle}"
+        ${running ? "" : "disabled"}>↻ Refresh</button>
+    </div>
     <div id="tools-asks"></div>
     <section class="tools-section">
       <h4 class="tools-h tools-h-agent">Agent tools</h4>
@@ -2717,7 +2753,7 @@ function backupsRowHtml(d) {
   ].filter(Boolean).join("\n");
   return `<dt title="${how}">Workdir backups</dt>
     <dd class="backups">
-      <div class="bk-line"><span class="bk-count" title="${escapeHtml(detail)}">${copies}</span>
+      <div class="bk-line"><span class="bk-count" tabindex="0" data-tip="${escapeHtml(detail)}" aria-label="${escapeHtml(detail)}">${copies}</span>
         <button class="mini tone-restore" data-restore="${d.id}" title="Write one of these back into the VM's workdir">↺ Restore…</button>
       </div>
     </dd>`;
@@ -2820,7 +2856,7 @@ function paintDetail(d) {
     ${d.error ? `<div class="panel" style="color:var(--bad)">${escapeHtml(d.error)}</div>` : ""}`);
   paintTools(d);
   paintResourceGraph(lastResource);
-  if (d.state !== "running" || !d.toolchain) warmBaseToolchain();
+  if (d.state !== "running" || !d.toolchain || d.toolchain.some((t) => !t.version)) warmBaseToolchain();
 }
 
 // ---- access: named routes, port forwards and project links in one card ----
