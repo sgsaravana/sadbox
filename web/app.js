@@ -832,13 +832,13 @@ const caret = `<span class="caret" aria-hidden="true">${ICON.chevron}</span>`;
 function syncControl(d) {
   if (!d.sync_folder) return "";
   const push = d.state === "running"
-    ? `<button type="button" role="menuitem" data-push="${d.id}">${ICON.push}Push to VM <span class="menu-sub">machine → VM</span></button>`
+    ? `<button type="button" role="menuitem" class="tone-connect" data-push="${d.id}">${ICON.push}Push to VM <span class="menu-sub">machine → VM</span></button>`
     : `<button type="button" role="menuitem" disabled title="Start the VM to push into it">${ICON.push}Push to VM <span class="menu-sub">VM is stopped</span></button>`;
   return `<div class="menu-wrap">
-    <button type="button" data-menu-toggle aria-haspopup="menu" aria-expanded="false"
+    <button type="button" class="tone-connect" data-menu-toggle aria-haspopup="menu" aria-expanded="false"
       title="Move work between the VM's workdir and its folder on this machine">${ICON.sync}Sync ${caret}</button>
     <div class="menu" role="menu">
-      <button type="button" role="menuitem" data-sync="${d.id}">${ICON.sync}Pull to local <span class="menu-sub">VM → machine</span></button>
+      <button type="button" role="menuitem" class="tone-create" data-sync="${d.id}">${ICON.sync}Pull to local <span class="menu-sub">VM → machine</span></button>
       ${push}
     </div>
   </div>`;
@@ -848,14 +848,14 @@ function powerControl(d) {
   const busy = powerBusy.get(d.id) || (d.state === "starting" ? "Starting…" : d.state === "stopping" ? "Stopping…" : null);
   if (busy) return `<button disabled><span class="spinner"></span> ${busy}</button>`;
   if (d.state === "running") return `<div class="menu-wrap">
-    <button type="button" data-menu-toggle aria-haspopup="menu" aria-expanded="false"
+    <button type="button" class="tone-restore" data-menu-toggle aria-haspopup="menu" aria-expanded="false"
       title="Stop or restart this VM; its files are kept">${ICON.stop}Power ${caret}</button>
     <div class="menu" role="menu">
-      <button type="button" role="menuitem" data-stop="${d.id}" data-name="${escapeHtml(d.name)}">${ICON.stop}Stop <span class="menu-sub">files are kept</span></button>
-      <button type="button" role="menuitem" data-restart="${d.id}" data-name="${escapeHtml(d.name)}">${ICON.start}Restart <span class="menu-sub">stop, then boot</span></button>
+      <button type="button" role="menuitem" class="tone-danger" data-stop="${d.id}" data-name="${escapeHtml(d.name)}">${ICON.stop}Stop <span class="menu-sub">files are kept</span></button>
+      <button type="button" role="menuitem" class="tone-restore" data-restart="${d.id}" data-name="${escapeHtml(d.name)}">${ICON.start}Restart <span class="menu-sub">stop, then boot</span></button>
     </div>
   </div>`;
-  if (d.state === "stopped") return `<button class="primary" data-start="${d.id}" title="Boot the VM again; its files are as you left them">${ICON.start}Start</button>`;
+  if (d.state === "stopped") return `<button class="tone-start" data-start="${d.id}" title="Boot the VM again; its files are as you left them">${ICON.start}Start</button>`;
   return "";
 }
 
@@ -863,12 +863,12 @@ function powerControl(d) {
  *  button and each asks for confirmation. */
 function manageControl(d) {
   return `<div class="menu-wrap">
-    <button type="button" data-menu-toggle aria-haspopup="menu" aria-expanded="false"
+    <button type="button" class="tone-change" data-menu-toggle aria-haspopup="menu" aria-expanded="false"
       title="Recreate or delete this VM">${ICON.rebuild}Manage ${caret}</button>
     <div class="menu" role="menu">
-      <button type="button" role="menuitem" data-rebuild="${d.id}" data-name="${d.name}" data-empty="${d.empty ? 1 : 0}"
+      <button type="button" role="menuitem" class="tone-restore" data-rebuild="${d.id}" data-name="${d.name}" data-empty="${d.empty ? 1 : 0}"
         title="${d.empty ? "Destroy the VM and start an empty one" : "Destroy the VM and recreate it from the original source"}">${ICON.rebuild}Rebuild… <span class="menu-sub">recreate the VM</span></button>
-      <button type="button" role="menuitem" class="danger" data-destroy="${d.id}" data-name="${d.name}">${ICON.destroy}Destroy… <span class="menu-sub">delete this project</span></button>
+      <button type="button" role="menuitem" class="danger tone-danger" data-destroy="${d.id}" data-name="${d.name}">${ICON.destroy}Destroy… <span class="menu-sub">delete this project</span></button>
     </div>
   </div>`;
 }
