@@ -2576,7 +2576,7 @@ function gitRowsHtml(d, state) {
   }
   if (d.git.repo === false) {
     return `<dt>Workdir repository</dt><dd><span class="dim">not a git repository yet</span>
-      <button class="mini" data-git-init="${d.id}"${state === "running" ? "" : ` disabled title="Start the VM to make its workdir a repository"`}>Make it a repository…</button>
+      <button class="mini tone-create" data-git-init="${d.id}"${state === "running" ? "" : ` disabled title="Start the VM to make its workdir a repository"`}>Make it a repository…</button>
       <br><span class="hint">git init on main; nothing is committed — review and commit in the Files tab. Repositories already cloned inside stay separate.</span></dd>`;
   }
   return `<dt>Work branch</dt><dd class="mono">${escapeHtml(d.branch || "—")}</dd>
@@ -2584,7 +2584,7 @@ function gitRowsHtml(d, state) {
     <dt>Git remote</dt><dd>${d.git_remote
       ? `<span class="mono">${escapeHtml(d.git_remote)}${d.has_git_token ? " 🔑" : ""}</span>`
       : `<span class="dim">none</span>`}
-      <button class="mini" data-git-remote="${d.id}" data-name="${escapeHtml(d.name)}" data-current="${escapeHtml(d.git_remote || "")}"
+      <button class="mini ${d.git_remote ? "tone-change" : "tone-connect"}" data-git-remote="${d.id}" data-name="${escapeHtml(d.name)}" data-current="${escapeHtml(d.git_remote || "")}"
         data-token="${d.has_git_token ? 1 : 0}" data-cloned="${d.source_path ? 0 : 1}"
         ${state === "running" ? "" : `disabled title="Start the VM to change its git remote"`}>${d.git_remote ? "Change" : "Connect a remote…"}</button></dd>`;
 }
@@ -2603,7 +2603,7 @@ function backupsRowHtml(d) {
     <dd class="backups">
       <div class="bk-line"><span class="bk-count">${copies}</span>
         ${last ? `<span class="hint">latest ${escapeHtml(when)} · ${size}</span>` : ""}
-        <button class="mini" data-restore="${d.id}" title="Write one of these back into the VM's workdir">↺ Restore…</button>
+        <button class="mini tone-restore" data-restore="${d.id}" title="Write one of these back into the VM's workdir">↺ Restore…</button>
       </div>
       ${d.backup_dir ? `<div class="hint mono bk-dir" title="${escapeHtml(d.backup_dir)}">${escapeHtml(d.backup_dir)}</div>` : ""}
     </dd>`;
@@ -2629,12 +2629,12 @@ function folderRowHtml(d, state) {
   }
   if (d.sync_path) {
     return `<dt>Local folder</dt><dd><span class="mono">${escapeHtml(d.sync_path_display || d.sync_path)}</span>
-      <button class="mini" data-link-folder="${d.id}" data-current="${escapeHtml(d.sync_path)}" title="Sync into a different folder">Change</button>
-      <button class="mini" data-unlink-folder="${d.id}">Disconnect</button></dd>`;
+      <button class="mini tone-change" data-link-folder="${d.id}" data-current="${escapeHtml(d.sync_path)}" title="Sync into a different folder">Change</button>
+      <button class="mini tone-danger" data-unlink-folder="${d.id}">Disconnect</button></dd>`;
   }
   const stopped = d.empty && d.git.repo === null && state !== "running";
   return `<dt>Local folder</dt><dd><span class="dim">not connected</span>
-    <button class="mini" data-link-folder="${d.id}"${stopped
+    <button class="mini tone-connect" data-link-folder="${d.id}"${stopped
       ? ` disabled title="Start the VM to connect a folder"`
       : ` title="Pick a local folder (a git repository or any other folder) to sync this project's work into"`}>Connect a folder…</button></dd>`;
 }
