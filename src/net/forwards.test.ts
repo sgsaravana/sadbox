@@ -26,6 +26,21 @@ function freePort(): Promise<number> {
   });
 }
 
+/** `n` distinct free ports. Asking for them one at a time can hand the same
+ *  port back twice (the kernel reuses an ephemeral port as soon as it is closed),
+ *  which made a test insert the same host_port into a UNIQUE column under load. */
+async function freePorts(n: number): Promise<number[]> {
+  const servers: net.Server[] = [];
+  await Promise.all(Array.from({ length: n }, () => new Promise<void>((resolve) => {
+    const s = net.createServer();
+    servers.push(s);
+    s.listen(0, "127.0.0.1", () => resolve());
+  })));
+  const ports = servers.map((s) => (s.address() as net.AddressInfo).port);
+  await Promise.all(servers.map((s) => new Promise<void>((resolve) => s.close(() => resolve()))));
+  return ports;
+}
+
 /** A stand-in for an app in the VM. /cookie answers with the Cookie header it
  *  got, /set tries to set sadbox's cookies, /ws is a WebSocket echo. */
 async function guestApp(body = "hello from the vm"): Promise<number> {
@@ -125,7 +140,7 @@ describe("forwarding", () => {
 
   test("several forwards route independently", async () => {
     const [g1, g2] = [await guestApp("one"), await guestApp("two")];
-    const [h1, h2] = [await freePort(), await freePort()];
+    const [h1, h2] = await freePorts(2);
     await createForward(A, { hostPort: h1, guestPort: g1, access: "open" });
     await createForward(B, { hostPort: h2, guestPort: g2, access: "open" });
     expect(await (await fetch(`http://127.0.0.1:${h1}/`)).text()).toBe("one");
@@ -135,8 +150,7 @@ describe("forwarding", () => {
   });
 
   test("nothing listening in the VM drops the connection instead of hanging", async () => {
-    const guestPort = await freePort();
-    const hostPort = await freePort();
+    const [guestPort, hostPort] = await freePorts(2);
     await createForward(A, { hostPort, guestPort, access: "open" });
     expect(await refused(hostPort)).toBe(true);
   });
@@ -163,7 +177,7 @@ describe("removal and restart", () => {
 
   test("purgeProjectForwards frees every port of that project only", async () => {
     const guestPort = await guestApp();
-    const [h1, h2, h3] = [await freePort(), await freePort(), await freePort()];
+    const [h1, h2, h3] = await freePorts(3);
     await createForward(A, { hostPort: h1, guestPort, access: "open" });
     await createForward(A, { hostPort: h2, guestPort, access: "open" });
     await createForward(B, { hostPort: h3, guestPort, access: "open" });
@@ -176,7 +190,7 @@ describe("removal and restart", () => {
 
   test("startForwards re-opens stored forwards, skipping destroyed projects and taken ports", async () => {
     const guestPort = await guestApp();
-    const [ok, taken, dead] = [await freePort(), await freePort(), await freePort()];
+    const [ok, taken, dead] = await freePorts(3);
     const gone = makeProject("fwd-gone", "destroyed");
     // rows as a previous supervisor run would have left them
     const ins = db.query("INSERT INTO port_forwards (id, project_id, host_port, guest_port) VALUES (?, ?, ?, ?)");
@@ -293,8 +307,8 @@ describe("sign-in forwards", () => {
   });
 
   test("nothing listening in the VM is a 502, not a hang", async () => {
-    const hostPort = await freePort();
-    const f = await createForward(A, { hostPort, guestPort: await freePort() });
+    const [hostPort, guestPort] = await freePorts(2);
+    const f = await createForward(A, { hostPort, guestPort });
     const { cookie } = await signIn(hostPort, f.id);
     expect((await fetch(`http://127.0.0.1:${hostPort}/`, { headers: { cookie } })).status).toBe(502);
   });
