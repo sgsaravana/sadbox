@@ -351,11 +351,26 @@ button.mini.eye { margin-left: 0; }
 .panel.stat dt { color: var(--dim); font-size: 12px; }
 .panel.stat dd { margin: 0; font-size: 13px; text-align: right; word-break: break-all; }
 .panel.stat dd.mono { font-family: ui-monospace, monospace; font-size: 12px; }
-/* workdir backups: the copy count and the action; hover the count for the
-   latest time, size and where the copies are kept */
-.panel.stat dd.backups { text-align: left; word-break: normal; }
-.backups .bk-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.backups .bk-count { font-weight: 600; cursor: help; border-bottom: 1px dotted var(--dim); }
+/* workdir backups: the copy count and the action, right-aligned with the rest
+   of the values; hover/focus the count for the latest time, size and folder */
+.panel.stat dd.backups { text-align: right; word-break: normal; }
+.backups .bk-line { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.backups .bk-count { position: relative; font-weight: 600; cursor: help; border-bottom: 1px dotted var(--dim); }
+/* an instant tooltip (the native title waits about a second) */
+.backups .bk-count::after {
+  content: attr(data-tip);
+  position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 60;
+  width: max-content; max-width: min(360px, 72vw);
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: #15151f; color: var(--text); font: 12px/1.45 system-ui;
+  text-align: left; white-space: pre-line; overflow-wrap: anywhere;
+  box-shadow: 0 10px 28px #000a; pointer-events: none;
+  opacity: 0; visibility: hidden; transform: translateY(3px);
+  transition: opacity .12s ease, transform .12s ease, visibility .12s;
+}
+.backups .bk-count:hover::after, .backups .bk-count:focus-visible::after {
+  opacity: 1; visibility: visible; transform: translateY(0);
+}
 .panel.stat dd.metered { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .bar { width: 70px; height: 6px; background: #0e0e15; border-radius: 4px; overflow: hidden; border: 1px solid var(--border); }
 .bar-fill { height: 100%; background: var(--accent); }

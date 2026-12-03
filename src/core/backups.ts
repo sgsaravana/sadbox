@@ -56,6 +56,10 @@ export function listBackups(name: string): WorkdirBackup[] {
   return out.sort((a, b) => (a.file < b.file ? 1 : -1)); // the name is an ISO time
 }
 
+/** A copy that produces no data for this long is stalled (a wedged guest or
+ *  agent), not slow. The stop path must still be able to reach the VM. */
+const STREAM_IDLE_MS = 30_000;
+
 /** Stream a guest command's stdout into a host file, a chunk at a time, so a
  *  large workdir is never held in the supervisor's memory. */
 function streamToFile(ref: string, cmd: string, dest: string): Promise<number> {
@@ -63,12 +67,25 @@ function streamToFile(ref: string, cmd: string, dest: string): Promise<number> {
   const out = createWriteStream(dest);
   let bytes = 0;
   let pending: Promise<void> = Promise.resolve();
+  let stalled = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const arm = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => { stalled = true; s.kill(); }, STREAM_IDLE_MS);
+  };
   const closed = new Promise<void>((resolve) => s.onClose(resolve));
+  arm();
   s.onData((chunk) => {
+    arm();
     bytes += chunk.byteLength;
     pending = pending.then(() => new Promise<void>((ok) => out.write(chunk, () => ok())));
   });
   return closed.then(async () => {
+    if (timer) clearTimeout(timer);
+    if (stalled) {
+      out.destroy();
+      throw new Error(`the workdir copy stalled (no data for ${STREAM_IDLE_MS / 1000} s)`);
+    }
     await pending;
     await new Promise<void>((ok, no) => out.end((e?: Error | null) => (e ? no(e) : ok())));
     return bytes;

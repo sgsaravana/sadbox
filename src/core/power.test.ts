@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { getDriver } from "../driver";
+import { listBackups } from "./backups";
 import { makeProject } from "../../test/helpers";
 import { getProject, projectDetails, refFor, restartProject, startProject, stopProject } from "./projects";
 
@@ -65,6 +66,13 @@ describe("stop / start", () => {
     const ref = refFor("proj-pw6");
     expect((await restartProject(id)).state).toBe("running");
     expect((await driver.inspect(ref)).state).toBe("running");
+  });
+
+  test("restart skips the pre-stop workdir copy (the disk is kept)", async () => {
+    const id = makeProject("pw8");
+    const before = listBackups("proj-pw8").length;
+    expect((await restartProject(id)).state).toBe("running");
+    expect(listBackups("proj-pw8").length).toBe(before);
   });
 
   test("restart on a stopped VM just starts it", async () => {
