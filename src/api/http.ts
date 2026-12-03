@@ -8,7 +8,7 @@ import { getDriver } from "../driver";
 import type { TerminalHandle } from "../driver/types";
 import { addBinding, applyItem, createItem, deleteBinding, deleteItem, getItem, injectVault, listItems, projectVaultView, revealItem, revokeFetchGrant, setItemProjects, setProjectItems, updateItem } from "../core/vault";
 import { backupsFor, listBackups, restoreBackup } from "../core/backups";
-import { connectSyncFolder, initWorkdirRepo, listProjects, setGitRemote, createProject, destroyProject, getProject, projectDetails, projectEvents, projectResourceHistory, projectResources, refFor, projectsWithLiveState, rebuildProject, setProjectApp, setProjectCpus, setProjectMemory, startProject, stopProject } from "../core/projects";
+import { connectSyncFolder, initWorkdirRepo, listProjects, setGitRemote, createProject, destroyProject, getProject, projectDetails, projectEvents, projectResourceHistory, projectResources, refFor, projectsWithLiveState, rebuildProject, restartProject, setProjectApp, setProjectCpus, setProjectMemory, startProject, stopProject } from "../core/projects";
 import { optionalAppCatalog } from "../core/apps";
 import { syncStatus, syncProject } from "../core/sync";
 import { pushProject } from "../core/push";
@@ -394,8 +394,10 @@ export function startServer() {
           const b = await req.json().catch(() => ({} as { force?: boolean }));
           return json(await rebuildProject(m[1], { force: Boolean(b?.force) }));
         }
-        m = p.match(/^\/api\/projects\/([\w-]+)\/(start|stop)$/);
-        if (m && req.method === "POST") return json(await (m[2] === "start" ? startProject : stopProject)(m[1]));
+        m = p.match(/^\/api\/projects\/([\w-]+)\/(start|stop|restart)$/);
+        if (m && req.method === "POST") {
+          return json(await (m[2] === "start" ? startProject : m[2] === "stop" ? stopProject : restartProject)(m[1]));
+        }
         m = p.match(/^\/api\/projects\/([\w-]+)\/memory$/);
         if (m && req.method === "PUT") {            // restarts the VM if it is running
           const b = await req.json();

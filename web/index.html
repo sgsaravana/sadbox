@@ -117,8 +117,8 @@
           <li><span class="step-n">3</span><div><b>Approve network as needed.</b> Egress is blocked by
             default; when the agent reaches a new host you'll get a prompt to allow it (once / timed /
             forever) on the detail page.</div></li>
-          <li><span class="step-n">4</span><div><b>Sync back.</b> When you like the result, hit
-            <b>Sync back</b> — the VM's files are copied into your folder as uncommitted changes, for you to review and commit.</div></li>
+          <li><span class="step-n">4</span><div><b>Pull to local.</b> When you like the result, open
+            <b>Sync ▾</b> on the project and pick <b>Pull to local</b> — the VM's files are copied into your folder as uncommitted changes, for you to review and commit.</div></li>
         </ol>
 
         <div class="panel home-tips">
@@ -127,7 +127,7 @@
             <li><b>Rebuild</b> a project from its detail page to redeploy a fresh VM from the same
               source (folder re-copied or git repo re-cloned) — vault access, network rules and agent history are kept,
               and it uses the latest base image, so newly-baked tools show up.</li>
-            <li><b>Push to VM</b> copies your folder's changed files into a running VM, the other way from Sync back.
+            <li><b>Push to VM</b> (also under <b>Sync ▾</b>) copies your folder's changed files into a running VM, the other way from Pull to local.
               <code>.env</code> and <code>.env.*</code> files are never copied into a VM — not on create, rebuild or push.
               Put what they hold in a <a href="#vaults">vault</a> instead.</li>
             <li>Add API keys, tokens and settings under <a href="#vaults">Vaults</a>, and tick the projects that may use each.

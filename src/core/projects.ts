@@ -1487,6 +1487,18 @@ export async function startProject(id: string): Promise<ProjectRow> {
   return getProject(id)!;
 }
 
+/** Shut a running VM down and boot it again. Everything on its disk — the
+ *  workdir, installed packages, agent logins — is kept; what was running in it
+ *  (agents, terminals, dev servers) ends. A stopped VM is simply started. */
+export async function restartProject(id: string): Promise<ProjectRow> {
+  const p = getProject(id);
+  if (!p || p.state === "destroyed") throw new Error("project not found");
+  if (changing.has(id) || p.state === "creating") throw new Error("this project is busy — try again in a moment");
+  if (p.state === "stopped") return startProject(id);
+  await stopProject(id);
+  return startProject(id);
+}
+
 const MB = 1024 * 1024;
 
 /** Give a project's VM a different amount of memory. A VM takes its size when

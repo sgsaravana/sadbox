@@ -89,7 +89,7 @@ export function mergeToolchains(vm: ToolInfo[], base: ToolInfo[] | null): ToolIn
 // Probed once in a throwaway instance of the image, then cached by image ref for a
 // short TTL (the base image only changes on `sadbox setup`).
 const CACHE_TTL_MS = 10 * 60_000;
-let cache: { image: string; at: number; tools: ToolInfo[] } | null = null;
+let cache: { image: string; recipe: string | null; at: number; tools: ToolInfo[] } | null = null;
 
 async function imageExists(image: string): Promise<boolean> {
   return (await getDriver().images.recipe(image)) !== undefined;
@@ -105,15 +105,18 @@ async function resolveBaseImage(): Promise<string> {
 }
 
 /** Toolchain baked into the image new projects use. Cached; pass force to
- *  re-probe (e.g. after rebuilding the base image without restarting). */
+ *  re-probe (e.g. after rebuilding the base image without restarting). The
+ *  cache also follows the image's recipe label, so `sadbox update` rebuilding
+ *  it in another process is picked up instead of serving old versions. */
 export async function baseImageToolchain(force = false): Promise<{ image: string; tools: ToolInfo[] }> {
   const image = await resolveBaseImage();
-  if (!force && cache && cache.image === image && Date.now() - cache.at < CACHE_TTL_MS) {
+  const recipe = (await getDriver().images.recipe(image).catch(() => undefined)) ?? null;
+  if (!force && cache && cache.image === image && cache.recipe === recipe && Date.now() - cache.at < CACHE_TTL_MS) {
     return { image, tools: cache.tools };
   }
   const r = await getDriver().images.probe(image, probeScript());
   if (r.exitCode !== 0) throw new Error(`could not probe base image ${image}`);
   const tools = parseToolchain(r.stdout);
-  cache = { image, at: Date.now(), tools };
+  cache = { image, recipe, at: Date.now(), tools };
   return { image, tools };
 }

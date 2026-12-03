@@ -425,7 +425,7 @@ button.mini.eye { margin-left: 0; }
 .flag-row { display: flex; align-items: flex-start; gap: 10px; padding: 11px 0; margin: 0;
   border-bottom: 1px solid var(--border); cursor: pointer; }
 .flag-row:last-child { border-bottom: 0; }
-.flag-row input { margin: 3px 0 0; flex: 0 0 auto; }
+.flag-row input { width: auto; display: inline-block; margin: 3px 0 0; flex: 0 0 auto; }
 .flag-row .flag-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .flag-row .flag-src { font-size: 11px; color: var(--dim); }
 .flag-row.locked { cursor: default; opacity: .72; }
@@ -510,6 +510,28 @@ button.mini.tone-change:hover { border-color: #6b8ac2; }
 button.mini.tone-restore:hover { border-color: #b99745; }
 button.mini.tone-danger:hover { border-color: #b04a5c; }
 dd .spinner { display: inline-block; vertical-align: -3px; margin-right: 4px; }
+
+/* grouped actions: a button that opens a small menu */
+.menu-wrap { position: relative; display: inline-flex; }
+.menu-wrap > button[data-menu-toggle] { display: inline-flex; align-items: center; gap: 5px; }
+.menu-wrap > button[data-menu-toggle] .caret { font-size: 10px; opacity: .75; }
+.menu-wrap > .menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 40;
+  min-width: 210px; padding: 5px; display: none;
+  background: #15151f; border: 1px solid var(--border); border-radius: 9px;
+  box-shadow: 0 12px 32px #0009;
+}
+.menu-wrap.open > .menu { display: block; }
+.menu-wrap .menu button {
+  display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 9px;
+  background: none; border: 1px solid transparent; border-radius: 6px;
+  text-align: left; font-size: 13px; white-space: nowrap;
+}
+.menu-wrap .menu button:hover:not(:disabled), .menu-wrap .menu button:focus-visible { background: #1d2f57; }
+.menu-wrap .menu button:disabled { opacity: .45; cursor: default; }
+.menu-wrap .menu button.danger { color: var(--bad); }
+.menu-wrap .menu button.danger:hover:not(:disabled) { background: #3a1c22; }
+.menu-wrap .menu .menu-sub { margin-left: auto; color: var(--dim); font-size: 11px; }
 
 /* pending approval prompts */
 .approval {
