@@ -38,15 +38,13 @@ h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 1px; color: var
 .view { animation: fade 0.15s ease; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 .section-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-/* The detail header has more controls than fit beside a long name: the title
-   keeps one line (the name ellipsises) and the buttons get their own row on a
-   narrower screen. */
-#view-detail .crumb { flex-wrap: nowrap; min-width: 0; }
+/* The detail header: the breadcrumb owns the first row and the actions the
+   second, right-aligned, at every width (the detail page has many controls).
+   The name ellipsises; its full value is the title attribute. */
+#view-detail .section-head { flex-wrap: wrap; align-items: flex-start; gap: 10px; }
+#view-detail .section-head > .row { width: 100%; margin-top: 0; justify-content: flex-end; }
+#view-detail .crumb { flex: 1 1 100%; flex-wrap: nowrap; min-width: 0; }
 #view-detail #detail-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 1100px) {
-  #view-detail .section-head { flex-wrap: wrap; align-items: flex-start; gap: 10px; }
-  #view-detail .section-head > .row { width: 100%; margin-top: 0; justify-content: flex-start; }
-}
 .create-panel { margin-bottom: 20px; max-width: 620px; }
 .hint { color: var(--dim); font-size: 12px; }
 
@@ -492,6 +490,17 @@ details.net-section > summary { cursor: pointer; list-style: revert; }
 code.link-addr { font-family: ui-monospace, monospace; font-size: 12px; color: var(--accent); user-select: all; }
 
 button.mini { padding: 2px 8px; font-size: 12px; margin-left: 6px; }
+/* Folder & git actions, colour-coded by what they do */
+button.mini.tone-create { background: #173247; border-color: #2f6b8a; color: #d6efff; }
+button.mini.tone-connect { background: #1a2a3a; border-color: #3b5b8a; color: #dbe4ff; }
+button.mini.tone-change { background: #1a2030; border-color: #3b4a6a; color: #cdd7f2; }
+button.mini.tone-restore { background: #2f2616; border-color: #6b5a2a; color: #f0dcae; }
+button.mini.tone-danger { background: #3a1c22; border-color: #6b2f3a; color: #ffd6dc; }
+button.mini.tone-create:hover { border-color: #4c9bc2; }
+button.mini.tone-connect:hover { border-color: #5b8cff; }
+button.mini.tone-change:hover { border-color: #6b8ac2; }
+button.mini.tone-restore:hover { border-color: #b99745; }
+button.mini.tone-danger:hover { border-color: #b04a5c; }
 dd .spinner { display: inline-block; vertical-align: -3px; margin-right: 4px; }
 
 /* pending approval prompts */
