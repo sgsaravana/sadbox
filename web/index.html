@@ -14,38 +14,39 @@
     <a class="mobile-brand" href="#home"><span class="logo">▪</span> SadBox</a>
   </header>
   <div class="nav-scrim" id="nav-scrim"></div>
+  <div id="nav-tip" class="nav-tip" role="tooltip" hidden></div>
   <div class="shell">
     <aside class="sidenav" id="sidenav">
       <div class="brand">
         <span class="logo">▪</span>
         <div><strong>SadBox</strong><span class="tag">Micro VM Agents</span></div>
         <button type="button" class="nav-collapse" id="nav-collapse" aria-controls="sidenav"
-          aria-expanded="true" aria-label="Collapse navigation" title="Collapse navigation">«</button>
+          aria-expanded="true" aria-label="Collapse navigation" data-tip="Collapse navigation">«</button>
         <button type="button" class="nav-close" id="nav-close" aria-label="Close navigation">✕</button>
       </div>
       <nav>
-        <a href="#home" class="nav-item" data-view="home" title="Home">
+        <a href="#home" class="nav-item" data-view="home" data-tip="Home">
           <span class="nav-ico">⌂</span> Home
         </a>
-        <a href="#projects" class="nav-item" data-view="projects" title="Projects">
+        <a href="#projects" class="nav-item" data-view="projects" data-tip="Projects">
           <span class="nav-ico">▦</span> Projects
         </a>
         <ul id="nav-projects" class="nav-tree"></ul>
-        <a href="#vaults" class="nav-item" data-view="vaults" title="Vaults">
+        <a href="#vaults" class="nav-item" data-view="vaults" data-tip="Vaults">
           <span class="nav-ico">⚿</span> Vaults
         </a>
-        <a href="#agents" class="nav-item" data-view="agents" title="Agents">
+        <a href="#agents" class="nav-item" data-view="agents" data-tip="Agents">
           <span class="nav-ico">✦</span> Agents
         </a>
         <div class="nav-pinned">
-          <a href="#help" class="nav-item" data-view="help" title="Help">
+          <a href="#help" class="nav-item" data-view="help" data-tip="Help">
             <span class="nav-ico">?</span> Help
           </a>
-          <a href="#settings" class="nav-item" data-view="settings" title="Settings">
+          <a href="#settings" class="nav-item" data-view="settings" data-tip="Settings">
             <span class="nav-ico">⚙</span> Settings
           </a>
         </div>
-        <a href="#" class="nav-item" id="nav-signout" hidden title="Sign out">
+        <a href="#" class="nav-item" id="nav-signout" hidden data-tip="Sign out">
           <span class="nav-ico">⏻</span> Sign out
         </a>
       </nav>
