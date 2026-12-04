@@ -208,12 +208,12 @@
     <aside id="side">
       <div id="side-head">
         <span class="title" id="proj-name">workdir</span>
-        <button class="icon-btn" id="btn-open" title="Go to file (⌘P)">⌕</button>
-        <button class="icon-btn" id="btn-newfile" title="New file">＋</button>
-        <button class="icon-btn" id="btn-newdir" title="New folder">▣</button>
-        <button class="icon-btn" id="btn-commit" title="Commit… — stage files and commit them in the VM">✓</button>
-        <button class="icon-btn" id="btn-refresh" title="Refresh the tree">⟳</button>
-        <button class="icon-btn" id="btn-ignored" title="Show ignored files">◌</button>
+        <button class="icon-btn" id="btn-open" data-tip="Go to file (⌘P)">⌕</button>
+        <button class="icon-btn" id="btn-newfile" data-tip="New file">＋</button>
+        <button class="icon-btn" id="btn-newdir" data-tip="New folder">▣</button>
+        <button class="icon-btn" id="btn-commit" data-tip="Commit… — stage files and commit them in the VM">✓</button>
+        <button class="icon-btn" id="btn-refresh" data-tip="Refresh the tree">⟳</button>
+        <button class="icon-btn" id="btn-ignored" data-tip="Show ignored files">◌</button>
         <button class="icon-btn" id="side-close" aria-label="Close file tree">✕</button>
       </div>
       <div id="tree"></div>
@@ -240,7 +240,7 @@
     </section>
   </div>
   <div id="status">
-    <button id="st-branch" hidden title="Switch branch in the VM"></button>
+    <button id="st-branch" hidden data-tip="Switch branch in the VM"></button>
     <span class="grow" id="st-path"></span>
     <button id="st-stage" hidden></button>
     <span id="st-msg"></span>
@@ -259,12 +259,12 @@
   <div id="commit"><div class="box">
     <div class="bar"><b>Commit</b><span id="cm-count"></span><span class="grow" id="cm-branch"></span>
       <button id="cm-all">Stage all</button><button id="cm-none">Unstage all</button>
-      <button id="cm-stash" title="Put every uncommitted change away (new files too) and go back to the last commit; bring it back later">Stash</button>
-      <button id="cm-discard" class="bad" title="Throw away every uncommitted change">Discard all</button></div>
+      <button id="cm-stash" data-tip="Put every uncommitted change away (new files too) and go back to the last commit; bring it back later">Stash</button>
+      <button id="cm-discard" class="bad" data-tip="Throw away every uncommitted change">Discard all</button></div>
     <div id="cm-list"></div>
     <div id="cm-stashes" hidden></div>
     <textarea id="cm-msg" rows="3" placeholder="Commit message" spellcheck="false"></textarea>
-    <div class="bar"><label id="cm-amend-l" title="Rewrite the last commit: what is staged is added to it, and its message replaced"><input type="checkbox" id="cm-amend"> Amend last commit</label>
+    <div class="bar"><label id="cm-amend-l" data-tip="Rewrite the last commit: what is staged is added to it, and its message replaced"><input type="checkbox" id="cm-amend"> Amend last commit</label>
       <span class="grow" id="cm-note"></span></div>
     <div class="bar"><button id="cm-push" hidden></button><span class="grow"></span><button id="cm-cancel">Cancel</button><button id="cm-go">Commit</button></div>
   </div></div>
@@ -278,6 +278,7 @@
   <script defer src="/vendor/ace/theme-one_dark.js"></script>
   <script src="/net-asks.js"></script>
   <script src="/vm-warn.js"></script>
+  <script src="/tips.js"></script>
   <script>
     // Deferred, so the page paints before Ace arrives; DOMContentLoaded fires
     // after every deferred script, so `ace` is available here.
@@ -383,8 +384,8 @@
         const twin = tabs.some((o) => o !== t && base(o.path) === base(t.path));
         const label = twin && parent(t.path) ? `${base(t.path)} — ${parent(t.path)}` : base(t.path);
         const g = gitState(t.path, false);
-        return `<div class="tab${t === active ? " active" : ""}${t.dirty ? " dirty" : ""}${t.stale ? " stale" : ""}${g ? ` g-${g}` : ""}" data-i="${i}" title="${esc(t.path)}${g ? ` — ${GIT_LABEL[g]}` : ""}">
-          <span class="lbl">${esc(label)}</span><button class="x" data-close="${i}" title="Close"></button></div>`;
+        return `<div class="tab${t === active ? " active" : ""}${t.dirty ? " dirty" : ""}${t.stale ? " stale" : ""}${g ? ` g-${g}` : ""}" data-i="${i}" data-tip="${esc(t.path)}${g ? ` — ${GIT_LABEL[g]}` : ""}">
+          <span class="lbl">${esc(label)}</span><button class="x" data-close="${i}" data-tip="Close"></button></div>`;
       }).join("");
       $("#tabs .tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
       showStageBtn();
@@ -432,7 +433,7 @@
       $("#cm-count").textContent = rows.length ? `${n} of ${rows.length} staged` : "";
       $("#cm-list").innerHTML = rows.length
         ? rows.map((r) => `<label class="cm-row g-${r.st}"><input type="checkbox" data-path="${esc(r.path)}"${r.staged === "all" ? " checked" : ""}${r.staged === "some" ? " data-some" : ""}>
-            <span class="nm">${esc(r.path)}${r.dir ? "/" : ""}</span><span class="st">${r.staged === "some" ? "partly staged · " : ""}${r.dir ? "new folder" : r.st}</span><button class="cm-x" data-discard="${esc(r.path)}" title="Discard the changes to this ${r.dir ? "folder" : "file"}">↶</button></label>`).join("")
+            <span class="nm">${esc(r.path)}${r.dir ? "/" : ""}</span><span class="st">${r.staged === "some" ? "partly staged · " : ""}${r.dir ? "new folder" : r.st}</span><button class="cm-x" data-discard="${esc(r.path)}" data-tip="Discard the changes to this ${r.dir ? "folder" : "file"}">↶</button></label>`).join("")
         : `<div class="pal-empty">nothing has changed since the last commit</div>`;
       for (const c of $("#cm-list").querySelectorAll("[data-some]")) c.indeterminate = true;
       const unsaved = tabs.filter((t) => t.dirty).length;
@@ -447,8 +448,8 @@
       $("#cm-none").disabled = !n;
       $("#cm-stash").disabled = $("#cm-discard").disabled = !rows.length || busyGit;
       $("#cm-stashes").hidden = !stashes.length;
-      $("#cm-stashes").innerHTML = `<div class="hd">Stashes</div>` + stashes.map((x) => `<div class="st-row"><span class="nm" title="${esc(x.message)}">${esc(x.message)}</span>
-        <button data-pop="${x.index}" title="Bring these changes back and remove the stash"${busyGit ? " disabled" : ""}>Pop</button><button data-drop="${x.index}" class="bad" title="Delete this stash"${busyGit ? " disabled" : ""}>Drop</button></div>`).join("");
+      $("#cm-stashes").innerHTML = `<div class="hd">Stashes</div>` + stashes.map((x) => `<div class="st-row"><span class="nm" data-tip="${esc(x.message)}">${esc(x.message)}</span>
+        <button data-pop="${x.index}" data-tip="Bring these changes back and remove the stash"${busyGit ? " disabled" : ""}>Pop</button><button data-drop="${x.index}" class="bad" data-tip="Delete this stash"${busyGit ? " disabled" : ""}>Drop</button></div>`).join("");
       const files = n ? ` ${n} file${n === 1 ? "" : "s"}` : "";
       $("#cm-go").textContent = amend ? `Amend${n ? ` with${files}` : ""}` : `Commit${files}`;
       $("#cm-go").disabled = (!n && !amend) || !$("#cm-msg").value.trim() || committing;
@@ -919,9 +920,9 @@
       const canStage = !!tab.base.index;
       el.innerHTML = `<div class="hd"><span>${what}</span>${h.staged ? `<span class="tag">staged</span>` : ""}<span class="grow"></span>` +
         (h.staged
-          ? (canStage ? `<button data-gd="unstage" title="Take this change out of the next commit; the file is not touched">Unstage</button>` : "")
-          : (canStage ? `<button data-gd="stage" title="Put this change in the next commit (saves the file first)">Stage</button>` : "") +
-            `<button data-gd="restore" title="Put this part of the file back as last committed">Restore</button>`) +
+          ? (canStage ? `<button data-gd="unstage" data-tip="Take this change out of the next commit; the file is not touched">Unstage</button>` : "")
+          : (canStage ? `<button data-gd="stage" data-tip="Put this change in the next commit (saves the file first)">Stage</button>` : "") +
+            `<button data-gd="restore" data-tip="Put this part of the file back as last committed">Restore</button>`) +
         `<button data-gd="close">Close</button></div>` +
         (old.length ? `<pre>${old.map((l) => `<div>${esc(l)}</div>`).join("")}</pre>` : "");
       el.addEventListener("mousedown", (e) => e.stopPropagation());
@@ -1040,9 +1041,9 @@
         const pad = 8 + depth * 12;
         const isDir = k.type === "dir";
         const g = gitState(k.path, isDir);
-        out.push(`<div class="row ${isDir ? "dir" : "file"}${g ? ` g-${g}` : ""}" data-path="${esc(k.path)}" data-type="${k.type}" style="padding-left:${pad}px" title="${esc(k.path)}${g ? ` — ${isDir && git.inside.has(k.path) && g !== "ignored" ? "contains changes" : GIT_LABEL[g]}` : ""}">
+        out.push(`<div class="row ${isDir ? "dir" : "file"}${g ? ` g-${g}` : ""}" data-path="${esc(k.path)}" data-type="${k.type}" style="padding-left:${pad}px" data-tip="${esc(k.path)}${g ? ` — ${isDir && git.inside.has(k.path) && g !== "ignored" ? "contains changes" : GIT_LABEL[g]}` : ""}">
           <span class="tw">${isDir ? (k.open ? "▾" : "▸") : ""}</span><span class="nm">${esc(k.name)}</span>
-          <span class="acts"><button data-act="rename" title="Rename / move">✎</button><button data-act="delete" title="Delete">✕</button></span></div>`);
+          <span class="acts"><button data-act="rename" data-tip="Rename / move">✎</button><button data-act="delete" data-tip="Delete">✕</button></span></div>`);
         if (isDir && k.open) {
           if (k.kids && !k.kids.length) out.push(`<div class="tree-msg" style="padding-left:${pad + 26}px">empty</div>`);
           rowsFor(k, depth + 1, out);

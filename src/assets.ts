@@ -13,6 +13,7 @@ import faviconIco from "../web/favicon.ico" with { type: "file" };
 import faviconPng from "../web/favicon-32.png" with { type: "file" };
 import appleTouchIcon from "../web/apple-touch-icon.png" with { type: "file" };
 import appJs from "../web/app.js" with { type: "file" };
+import tipsJs from "../web/tips.js" with { type: "file" };
 import styleCss from "../web/style.css" with { type: "file" };
 import netAsksJs from "../web/net-asks.js" with { type: "file" };
 import vmWarnJs from "../web/vm-warn.js" with { type: "file" };
@@ -106,6 +107,7 @@ export const staticRoutes: Record<string, [string, string]> = {
   "/terminal": [terminalHtml, "text/html; charset=utf-8"],
   "/login": [loginHtml, "text/html; charset=utf-8"],
   "/app.js": [appJs, "text/javascript"],
+  "/tips.js": [tipsJs, "text/javascript"],
   "/style.css": [styleCss, "text/css"],
   "/favicon.svg": [faviconSvg, "image/svg+xml"],
   "/favicon.ico": [faviconIco, "image/x-icon"],

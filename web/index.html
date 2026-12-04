@@ -283,7 +283,7 @@
               <div class="cp-col">
                 <div class="cp-col-head">
                   <strong>Logs</strong>
-                  <button type="button" id="cp-copy-logs" class="mini" title="Copy the raw log for a bug report">copy logs</button>
+                  <button type="button" id="cp-copy-logs" class="mini" data-tip="Copy the raw log for a bug report">copy logs</button>
                 </div>
                 <pre id="cp-raw" class="cp-raw"></pre>
               </div>
@@ -583,7 +583,7 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
       <section id="view-agents" class="view" hidden>
         <div class="section-head">
           <h1>Agents</h1>
-          <button id="agents-apply" title="Copy the logins below into every running VM now">Apply to running VMs</button>
+          <button id="agents-apply" data-tip="Copy the logins below into every running VM now">Apply to running VMs</button>
         </div>
         <p class="hint vault-intro">Log in to claude, omp or opencode in any VM and sadbox keeps the login, so new, rebuilt and
           restarted VMs are logged in already. <b>Claude</b>'s login stays with sadbox: VMs get placeholders, the proxy swaps in
@@ -626,7 +626,7 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
       </div>
       <div class="row vitem-row">
         <label class="grow">Name <input name="name" required placeholder="DB_PASSWORD" pattern="[A-Z][A-Z0-9_]*"
-          title="Upper case, digits and _ — the name the VM refers to it by"></label>
+          data-tip="Upper case, digits and _ — the name the VM refers to it by"></label>
         <label>Type
           <select name="type"><option value="string">string</option><option value="number">number</option><option value="json">json</option></select>
         </label>
@@ -638,7 +638,7 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
         <span class="row input-with-btn">
           <input name="value" autocomplete="off" spellcheck="false">
           <textarea name="valueJson" rows="5" spellcheck="false" hidden></textarea>
-          <button type="button" id="vitem-eye" class="mini" title="Show / hide">👁</button>
+          <button type="button" id="vitem-eye" class="mini" data-tip="Show / hide">👁</button>
         </span>
       </label>
       <p class="hint" id="vitem-keep" hidden>Leave the value empty to keep the current one.</p>
@@ -723,7 +723,7 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
       <strong>Select source folder</strong>
       <button type="button" id="picker-close">✕</button>
     </div>
-    <div class="picker-path"><button type="button" id="picker-home" title="Home">⌂</button><span id="picker-current"></span></div>
+    <div class="picker-path"><button type="button" id="picker-home" data-tip="Home">⌂</button><span id="picker-current"></span></div>
     <ul id="picker-list"></ul>
     <div class="row picker-foot">
       <span id="picker-hint" class="hint"></span>
@@ -753,6 +753,7 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
       <button type="button" id="dp-back">Close</button>
     </div>
   </dialog>
+  <script src="/tips.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -91,34 +91,34 @@
 <body>
   <div id="toolbar">
     <span class="tlabel">tmux</span>
-    <button class="tbtn" data-tmux="w" title="List windows (Ctrl+b w)">▤ Windows</button>
-    <button class="tbtn" data-tmux="c" title="New window (Ctrl+b c)">＋ New</button>
-    <button class="tbtn" data-tmux="p" title="Previous window (Ctrl+b p)">◀ Prev</button>
-    <button class="tbtn" data-tmux="n" title="Next window (Ctrl+b n)">Next ▶</button>
-    <button class="tbtn" id="links-btn" title="Open or copy a link shown in the terminal (e.g. a sign-in URL)">🔗 Links</button>
+    <button class="tbtn" data-tmux="w" data-tip="List windows (Ctrl+b w)">▤ Windows</button>
+    <button class="tbtn" data-tmux="c" data-tip="New window (Ctrl+b c)">＋ New</button>
+    <button class="tbtn" data-tmux="p" data-tip="Previous window (Ctrl+b p)">◀ Prev</button>
+    <button class="tbtn" data-tmux="n" data-tip="Next window (Ctrl+b n)">Next ▶</button>
+    <button class="tbtn" id="links-btn" data-tip="Open or copy a link shown in the terminal (e.g. a sign-in URL)">🔗 Links</button>
     <span class="grow"></span>
     <span id="hint"><kbd>⌥</kbd>-drag select · <kbd>⌘</kbd>C copy · <kbd>⌘</kbd>V paste</span>
     <button class="tbtn" id="reconnect">reconnect</button>
     <button class="tbtn" id="startvm" style="display:none">start VM</button>
     <button class="tbtn" id="keys-toggle" type="button" aria-controls="keys" aria-expanded="true"
-            title="Show or hide the extra keys (Esc, Tab, arrows…)">⌨ Keys</button>
+            data-tip="Show or hide the extra keys (Esc, Tab, arrows…)">⌨ Keys</button>
   </div>
   <div id="term"></div>
   <!-- Esc, Tab, control keys and arrows: a phone keyboard has no way to send
        them. Shown only where the pointer is coarse (see the CSS above). -->
   <div id="keys">
-    <button class="tbtn" data-k="1b" title="Escape">Esc</button>
-    <button class="tbtn" data-k="09" title="Tab">Tab</button>
+    <button class="tbtn" data-k="1b" data-tip="Escape">Esc</button>
+    <button class="tbtn" data-k="09" data-tip="Tab">Tab</button>
     <span class="ksep"></span>
-    <button class="tbtn" data-k="1b5b44" title="Left">←</button>
-    <button class="tbtn" data-k="1b5b41" title="Up">↑</button>
-    <button class="tbtn" data-k="1b5b42" title="Down">↓</button>
-    <button class="tbtn" data-k="1b5b43" title="Right">→</button>
+    <button class="tbtn" data-k="1b5b44" data-tip="Left">←</button>
+    <button class="tbtn" data-k="1b5b41" data-tip="Up">↑</button>
+    <button class="tbtn" data-k="1b5b42" data-tip="Down">↓</button>
+    <button class="tbtn" data-k="1b5b43" data-tip="Right">→</button>
     <span class="ksep"></span>
-    <button class="tbtn" data-k="03" title="Ctrl+C — interrupt">^C</button>
-    <button class="tbtn" data-k="04" title="Ctrl+D — end of input">^D</button>
+    <button class="tbtn" data-k="03" data-tip="Ctrl+C — interrupt">^C</button>
+    <button class="tbtn" data-k="04" data-tip="Ctrl+D — end of input">^D</button>
     <span class="ksep"></span>
-    <button class="tbtn" id="kbd" title="Show the keyboard">Kbd</button>
+    <button class="tbtn" id="kbd" data-tip="Show the keyboard">Kbd</button>
   </div>
   <div id="toast">copied</div>
   <div id="links"></div>
@@ -126,6 +126,7 @@
   <script src="/vendor/addon-fit.js"></script>
   <script src="/net-asks.js"></script>
   <script src="/vm-warn.js"></script>
+  <script src="/tips.js"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const projectId = params.get("id");
@@ -455,7 +456,7 @@
           ? `<div class="lhead">Links on this terminal, newest first</div>` + linkList.map((u, i) => {
               let host = ""; try { host = new URL(u).host; } catch {}
               const rest = host ? u.slice(u.indexOf(host) + host.length) : "";
-              return `<div class="link" title="${escLink(u)}">
+              return `<div class="link" data-tip="${escLink(u)}">
                 <span class="u">${host ? `<span class="host">${escLink(host)}</span>${escLink(rest)}` : escLink(u)}</span>
                 <button class="go" data-open="${i}">Open</button><button data-copy="${i}">Copy</button></div>`;
             }).join("")

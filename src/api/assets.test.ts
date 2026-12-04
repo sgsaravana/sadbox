@@ -36,6 +36,13 @@ describe("the UI's own assets", () => {
     expect(html).toContain("/favicon.svg");
   });
 
+  test("serves the shared tooltip script", async () => {
+    const r = await fetch(`${base}/tips.js`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get("content-type")).toBe("text/javascript");
+    expect(await r.text()).toContain("data-tip");
+  });
+
   test("gzips text once, then answers a repeat load with 304", async () => {
     const first = await fetch(`${base}/app.js`, { headers: { "accept-encoding": "gzip" } });
     expect(first.status).toBe(200);
