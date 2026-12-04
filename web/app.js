@@ -128,6 +128,19 @@ document.addEventListener("mouseout", (e) => {
     }
   }
 });
+
+// A path only gets the tooltip (and the help cursor) when the value is actually
+// cut off; one that fits is just text. Measure now and whenever the card resizes.
+function refreshTruncTips(root = document) {
+  for (const el of root.querySelectorAll(".trunc")) {
+    const val = el.firstElementChild;
+    el.classList.toggle("is-truncated", !!val && val.scrollWidth > val.clientWidth);
+  }
+}
+if ("ResizeObserver" in window) {
+  const detailBodyEl = document.getElementById("detail-body");
+  if (detailBodyEl) new ResizeObserver(() => refreshTruncTips(detailBodyEl)).observe(detailBodyEl);
+}
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   setNav(false);
@@ -2910,6 +2923,7 @@ function paintDetail(d) {
     </div>
     ${d.error ? `<div class="panel" style="color:var(--bad)">${escapeHtml(d.error)}</div>` : ""}`);
   paintTools(d);
+  refreshTruncTips(stats);
   paintResourceGraph(lastResource);
   if (d.state !== "running" || !d.toolchain || d.toolchain.some((t) => !t.version)) warmBaseToolchain();
 }

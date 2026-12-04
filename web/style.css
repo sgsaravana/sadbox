@@ -401,9 +401,12 @@ button.mini.eye { margin-left: 0; }
 .has-tip:hover::after, .has-tip:focus-visible::after {
   opacity: 1; visibility: visible; transform: translateY(0);
 }
-/* a long path that must stay on one line: ellipsised, full value on hover */
-.trunc { display: inline-block; max-width: 100%; min-width: 0; vertical-align: bottom; }
+/* a long path that must stay on one line: ellipsised, full value on hover
+   only when it is actually cut off (the JS marks it .is-truncated) */
+.trunc { display: inline-block; max-width: 100%; min-width: 0; vertical-align: bottom; cursor: default; }
 .trunc > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trunc.is-truncated { cursor: help; }
+.trunc:not(.is-truncated)::after { display: none; }
 .panel.stat dd.metered { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .bar { width: 70px; height: 6px; background: #0e0e15; border-radius: 4px; overflow: hidden; border: 1px solid var(--border); }
 .bar-fill { height: 100%; background: var(--accent); }
