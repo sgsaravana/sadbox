@@ -2,8 +2,12 @@
 
 ## Git
 
-- Never commit, push, or create a pull request without explicit instructions
-  to do so. Leave changes in the working tree and say what is ready.
+- **Never commit, push, or create a pull request without an explicit
+  instruction from the user for that specific action.** Permission to do one
+  does not extend to another — committing does not permit pushing, and pushing
+  does not permit opening a pull request — nor does it carry over to a later
+  time. Always ask first. Leave changes in the working tree and say what is
+  ready.
 - **Never commit or push directly on `main`, even if the user asks for it.**
   Create a branch first and commit there.
 - **Name branches by the kind of work**, with one of these prefixes. Use the

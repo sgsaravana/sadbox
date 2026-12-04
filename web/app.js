@@ -96,12 +96,50 @@ function setRail(on) {
   const label = on ? "Expand navigation" : "Collapse navigation";
   b.setAttribute("aria-expanded", String(!on));
   b.setAttribute("aria-label", label);
-  b.title = label;
+  b.dataset.tip = label;
   b.textContent = on ? "»" : "«";
   try { localStorage.setItem(NAV_RAIL_KEY, on ? "1" : "0"); } catch {}
 }
 $("#nav-collapse").onclick = () => setRail(!document.body.classList.contains("nav-rail"));
 try { if (localStorage.getItem(NAV_RAIL_KEY) === "1") setRail(true); } catch {}
+
+// ---- collapsed rail: name the icon under the pointer ----
+// Labels are hidden in the icon rail. A fixed bubble outside the sidebar (so
+// the project list's scroller cannot clip it) names the item on hover. Names
+// live in data-tip rather than title, so the browser draws no native tooltip
+// on top of it.
+const navTip = $("#nav-tip");
+let navTipFor = null;
+const railMode = () =>
+  document.body.classList.contains("nav-rail") && matchMedia("(min-width: 861px)").matches;
+function hideNavTip() {
+  navTipFor = null;
+  navTip.hidden = true;
+}
+function showNavTip(el) {
+  const always = el.classList.contains("nav-collapse");
+  if ((!always && !railMode()) || navTipFor === el) return;
+  const label = el.dataset.tip;
+  if (!label) return;
+  navTipFor = el;
+  navTip.textContent = label;
+  navTip.hidden = false;
+  const r = el.getBoundingClientRect();
+  navTip.style.left = `${Math.round(r.right + 8)}px`;
+  navTip.style.top = `${Math.round(r.top + r.height / 2)}px`;
+}
+$("#sidenav").addEventListener("pointerover", (e) => {
+  const item = e.target.closest?.(".nav-item, .nav-sub, .nav-collapse");
+  if (item) showNavTip(item);
+});
+$("#sidenav").addEventListener("pointerout", (e) => {
+  const item = e.target.closest?.(".nav-item, .nav-sub, .nav-collapse");
+  if (!item || item.contains(e.relatedTarget)) return;
+  hideNavTip();
+});
+$("#sidenav").addEventListener("pointerleave", hideNavTip);
+$("#sidenav").addEventListener("scroll", hideNavTip, true);
+addEventListener("resize", hideNavTip);
 
 // ---- app tooltips vs the browser's own ----
 // `.has-tip` draws the app's tooltip from data-tip. A native title on the same
@@ -128,6 +166,19 @@ document.addEventListener("mouseout", (e) => {
     }
   }
 });
+
+// A path only gets the tooltip (and the help cursor) when the value is actually
+// cut off; one that fits is just text. Measure now and whenever the card resizes.
+function refreshTruncTips(root = document) {
+  for (const el of root.querySelectorAll(".trunc")) {
+    const val = el.firstElementChild;
+    el.classList.toggle("is-truncated", !!val && val.scrollWidth > val.clientWidth);
+  }
+}
+if ("ResizeObserver" in window) {
+  const detailBodyEl = document.getElementById("detail-body");
+  if (detailBodyEl) new ResizeObserver(() => refreshTruncTips(detailBodyEl)).observe(detailBodyEl);
+}
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   setNav(false);
@@ -425,7 +476,7 @@ async function refreshNavTree() {
     const state = p.state;
     const n = pending[p.id] || 0;
     const badge = n ? `<span class="nav-badge" title="${n} request(s) awaiting approval">${n}</span>` : "";
-    return `<li><a href="#project/${p.id}" class="nav-sub ${p.id === activeId ? "active" : ""}" title="${escapeHtml(p.name)}">
+    return `<li><a href="#project/${p.id}" class="nav-sub ${p.id === activeId ? "active" : ""}" data-tip="${escapeHtml(p.name)}">
       <span class="dot ${state}"></span>${p.name}${badge}</a></li>`;
   }).join("");
 }
@@ -2910,6 +2961,7 @@ function paintDetail(d) {
     </div>
     ${d.error ? `<div class="panel" style="color:var(--bad)">${escapeHtml(d.error)}</div>` : ""}`);
   paintTools(d);
+  refreshTruncTips(stats);
   paintResourceGraph(lastResource);
   if (d.state !== "running" || !d.toolchain || d.toolchain.some((t) => !t.version)) warmBaseToolchain();
 }

@@ -41,6 +41,15 @@ h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 1px; color: var
 .nav-item:hover { background: #17172130; color: var(--text); }
 .nav-item.active { background: #1d2f57; color: #dbe4ff; }
 .nav-ico { width: 16px; text-align: center; }
+/* the icon rail's name bubble; fixed so the project list's scroller cannot clip it */
+.nav-tip {
+  position: fixed; z-index: 80; pointer-events: none;
+  padding: 6px 9px; border: 1px solid var(--border); border-radius: 7px;
+  background: #15151f; color: var(--text); font: 12px/1.3 system-ui;
+  box-shadow: 0 8px 22px #000a; white-space: nowrap;
+  max-width: min(360px, calc(100vw - 90px));
+  overflow: hidden; text-overflow: ellipsis; transform: translateY(-50%);
+}
 .content { flex: 1; min-width: 0; padding: 22px 30px 60px; }
 .view { animation: fade 0.15s ease; }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
@@ -401,9 +410,12 @@ button.mini.eye { margin-left: 0; }
 .has-tip:hover::after, .has-tip:focus-visible::after {
   opacity: 1; visibility: visible; transform: translateY(0);
 }
-/* a long path that must stay on one line: ellipsised, full value on hover */
-.trunc { display: inline-block; max-width: 100%; min-width: 0; vertical-align: bottom; }
+/* a long path that must stay on one line: ellipsised, full value on hover
+   only when it is actually cut off (the JS marks it .is-truncated) */
+.trunc { display: inline-block; max-width: 100%; min-width: 0; vertical-align: bottom; cursor: default; }
 .trunc > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trunc.is-truncated { cursor: help; }
+.trunc:not(.is-truncated)::after { display: none; }
 .panel.stat dd.metered { display: flex; align-items: center; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .bar { width: 70px; height: 6px; background: #0e0e15; border-radius: 4px; overflow: hidden; border: 1px solid var(--border); }
 .bar-fill { height: 100%; background: var(--accent); }
