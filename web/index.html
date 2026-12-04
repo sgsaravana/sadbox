@@ -19,31 +19,33 @@
       <div class="brand">
         <span class="logo">▪</span>
         <div><strong>SadBox</strong><span class="tag">Micro VM Agents</span></div>
+        <button type="button" class="nav-collapse" id="nav-collapse" aria-controls="sidenav"
+          aria-expanded="true" aria-label="Collapse navigation" title="Collapse navigation">«</button>
         <button type="button" class="nav-close" id="nav-close" aria-label="Close navigation">✕</button>
       </div>
       <nav>
-        <a href="#home" class="nav-item" data-view="home">
+        <a href="#home" class="nav-item" data-view="home" title="Home">
           <span class="nav-ico">⌂</span> Home
         </a>
-        <a href="#projects" class="nav-item" data-view="projects">
+        <a href="#projects" class="nav-item" data-view="projects" title="Projects">
           <span class="nav-ico">▦</span> Projects
         </a>
         <ul id="nav-projects" class="nav-tree"></ul>
-        <a href="#vaults" class="nav-item" data-view="vaults">
+        <a href="#vaults" class="nav-item" data-view="vaults" title="Vaults">
           <span class="nav-ico">⚿</span> Vaults
         </a>
-        <a href="#agents" class="nav-item" data-view="agents">
+        <a href="#agents" class="nav-item" data-view="agents" title="Agents">
           <span class="nav-ico">✦</span> Agents
         </a>
         <div class="nav-pinned">
-          <a href="#help" class="nav-item" data-view="help">
+          <a href="#help" class="nav-item" data-view="help" title="Help">
             <span class="nav-ico">?</span> Help
           </a>
-          <a href="#settings" class="nav-item" data-view="settings">
+          <a href="#settings" class="nav-item" data-view="settings" title="Settings">
             <span class="nav-ico">⚙</span> Settings
           </a>
         </div>
-        <a href="#" class="nav-item" id="nav-signout" hidden>
+        <a href="#" class="nav-item" id="nav-signout" hidden title="Sign out">
           <span class="nav-ico">⏻</span> Sign out
         </a>
       </nav>
@@ -57,9 +59,9 @@
           <div class="hero-badge"><span class="logo">▪</span> sadbox</div>
           <h1 class="hero-title">Run AI coding agents in throwaway microVMs</h1>
           <p class="lead">Every project gets its own isolated Linux microVM — a real VM with its own
-            kernel — seeded from a local folder or a git repo, plus a full agent toolchain. Watch and
-            steer the agent from your browser, gate its network access, and pull back only the work you
-            approve. Your original folder is never touched.</p>
+            kernel — seeded from a local folder, a git repository or an empty workdir, plus a full agent
+            toolchain. Watch and steer the agent from your browser, edit the same files, gate its network
+            access, and pull back only the work you approve. Your original folder is never touched.</p>
           <div class="hero-actions">
             <button class="primary" id="home-new">+ Create a project</button>
             <a class="btn-link" href="#projects">View projects →</a>
@@ -71,14 +73,16 @@
           <div class="feature">
             <span class="feat-ico">🧊</span>
             <h3>Isolated microVMs</h3>
-            <p>Each project is a real VM (Apple Virtualization.framework via <code>container</code>) —
-              not a shared-kernel container. The blast radius stays inside the box.</p>
+            <p>Each project is a real VM (its own kernel and memory) — not a shared-kernel container.
+              Apple's <code>container</code> on Apple silicon, <code>vfkit</code> on Intel Macs, Cloud
+              Hypervisor on Linux/KVM. The blast radius stays inside the box.</p>
           </div>
           <div class="feature">
             <span class="feat-ico">🤖</span>
             <h3>Agents pre-installed</h3>
-            <p>Claude Code, omp, and opencode ship in every VM, alongside Bun, node (nvm), git, ripgrep and jq.
-              They come from the base image — <code>sadbox update</code> (or <code>sadbox setup</code>) refreshes it.
+            <p>Claude Code, omp and opencode ship in every VM, alongside Bun, node (nvm), git, ripgrep and jq.
+              The base image is refreshed by <code>sadbox update</code> (or <code>sadbox setup</code>), and the
+              Tools &amp; apps card updates the agents in place and adds optional apps like Blender.
               Log in once — sadbox keeps the logins and each project's history for the next VM.</p>
           </div>
           <div class="feature">
@@ -88,16 +92,25 @@
               Sessions survive supervisor restarts.</p>
           </div>
           <div class="feature">
+            <span class="feat-ico">📝</span>
+            <h3>Browser editor</h3>
+            <p>Editor ↗ opens the VM's workdir: file tree, find, go-to-file and syntax highlighting, plus
+              git — stage, commit, push, switch branches, stash and discard. The agent edits the same files,
+              and a save that would overwrite its newer work is refused.</p>
+          </div>
+          <div class="feature">
             <span class="feat-ico">🛡️</span>
             <h3>Network firewall</h3>
             <p>VMs have no network at all; their only way out is a filtering MITM proxy:
-              block-by-default with time-boxed approvals, allow/block + header rules, and a live request log.</p>
+              block-by-default with time-boxed approvals, allow/block + header rules, a one-click internet
+              cutoff, opt-in WebSocket egress, and a live request log.</p>
           </div>
           <div class="feature">
             <span class="feat-ico">🔑</span>
             <h3>Vaults</h3>
             <p>Variables and secrets, encrypted at rest, given to the projects you pick. A VM uses them
-              without holding the real value — the proxy swaps it in on the way out.</p>
+              without holding the real value — the proxy swaps it in on the way out; fetch items are read on
+              demand with <code>sadbox-vault</code>.</p>
           </div>
           <div class="feature">
             <span class="feat-ico">↩️</span>
@@ -105,15 +118,23 @@
             <p>Copy the VM's work into your folder as uncommitted changes — review with <code>git diff</code>
               and commit what you want. Your own uncommitted edits are never overwritten.</p>
           </div>
+          <div class="feature">
+            <span class="feat-ico">🌐</span>
+            <h3>Preview &amp; share</h3>
+            <p>Give a VM port a named host route, forward a host port to it, or link projects to each other.
+              Routes and forwards can be sign-in-only or open — routes carry HTTP and WebSockets, forwards any TCP.</p>
+          </div>
         </div>
 
         <h2 class="home-h">Quick start</h2>
         <ol class="steps">
-          <li><span class="step-n">1</span><div><b>Create a project.</b> Give it a name, then either point
-            at a local git repo folder <i>or</i> paste a git repository URL — sadbox seeds a fresh VM by
-            copying the folder in, or by cloning the repo inside the VM.</div></li>
-          <li><span class="step-n">2</span><div><b>Open the terminal.</b> From the project's detail page
-            click <b>Terminal ↗</b> and run <code>claude</code>, <code>omp</code>, or <code>opencode</code>.</div></li>
+          <li><span class="step-n">1</span><div><b>Create a project.</b> Give it a name, then point
+            at a local git repo folder, paste a git repository URL, or start from an <b>Empty VM</b> — sadbox
+            seeds a fresh VM by copying the folder in, cloning the repo inside the VM, or giving you a blank
+            workdir to clone into.</div></li>
+          <li><span class="step-n">2</span><div><b>Open the terminal or the editor.</b> From the project's
+            detail page click <b>Terminal ↗</b> and run <code>claude</code>, <code>omp</code>, or
+            <code>opencode</code>; <b>Editor ↗</b> browses and edits the same workdir, with git built in.</div></li>
           <li><span class="step-n">3</span><div><b>Approve network as needed.</b> Egress is blocked by
             default; when the agent reaches a new host you'll get a prompt to allow it (once / timed /
             forever) on the detail page.</div></li>
@@ -126,10 +147,19 @@
           <ul>
             <li><b>Rebuild</b> a project from its detail page to redeploy a fresh VM from the same
               source (folder re-copied or git repo re-cloned) — vault access, network rules and agent history are kept,
-              and it uses the latest base image, so newly-baked tools show up.</li>
+              and it uses the latest base image, so newly-baked tools show up. <b>Power ▾</b> also has
+              <b>Restart</b> for a fresh boot without replacing the disk.</li>
+            <li>A rebuild and a destroy copy the VM's workdir to this machine first, and a stop copies it
+              when anything changed. <b>Restore…</b> on the project's <b>Workdir backups</b> row puts a copy
+              back, including work made outside an agent; a timer also copies changed workdirs while they run.</li>
             <li><b>Push to VM</b> (also under <b>Sync ▾</b>) copies your folder's changed files into a running VM, the other way from Pull to local.
               <code>.env</code> and <code>.env.*</code> files are never copied into a VM — not on create, rebuild or push.
               Put what they hold in a <a href="#vaults">vault</a> instead.</li>
+            <li><b>Editor ↗</b> edits the VM's workdir, not your folder — stage, commit, push, switch
+              branches, stash and discard there. Your files only change when you <b>Pull to local</b>; a save
+              that would overwrite the agent's newer edit is refused.</li>
+            <li>A project can be given a git remote or a local folder after it was created — an empty VM's
+              workdir can be made a repository first. A Rebuild then re-clones the remote, or starts empty.</li>
             <li>Add API keys, tokens and settings under <a href="#vaults">Vaults</a>, and tick the projects that may use each.
               A <b>proxy</b> item never enters the VM — it holds a placeholder the proxy swaps for the real value on the way out.
               A <b>fetch</b> item is read when needed: <code>sadbox-vault get NAME</code> (a secret asks you first;
@@ -140,8 +170,12 @@
               logins are per VM. See <a href="#agents">Agents</a>.</li>
             <li>Agents' <b>history</b> (Claude, omp, opencode sessions) lives outside the VM, under the project's name — it
               survives Rebuild and Destroy, and a new project with the same name picks it up. Delete it under <a href="#agents">Agents</a>.</li>
-            <li>Set default VM CPU / memory / disk and global network rules in <a href="#settings">Settings</a>.</li>
-            <li>VMs have no network of their own: they cannot reach the internet, this machine, your LAN or each other except through the proxy's rules. Projects created before this show <b>not isolated</b> on their detail page until you Rebuild them.</li>
+            <li>Set default VM CPU / memory / disk, global network rules and capabilities (such as WebSocket
+              egress) in <a href="#settings">Settings</a>. The detail page plots live CPU, memory, disk and
+              network over 3 minutes to 12 hours.</li>
+            <li>VMs have no network of their own: they cannot reach the internet, this machine, your LAN or
+              each other except through the proxy's rules or a project link you create. Projects created before
+              this show <b>not isolated</b> on their detail page until you Rebuild them.</li>
             <li>The web UI needs a password (<code>sadbox passwd</code> to change it) and listens on localhost only; put a TLS reverse proxy in front before reaching it from other machines.</li>
           </ul>
         </div>

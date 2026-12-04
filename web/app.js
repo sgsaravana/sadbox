@@ -84,6 +84,50 @@ $("#nav-toggle").onclick = () => setNav(!document.body.classList.contains("nav-o
 $("#nav-close").onclick = () => setNav(false);
 $("#nav-scrim").onclick = () => setNav(false);
 $("#sidenav").addEventListener("click", (e) => { if (e.target.closest("a")) setNav(false); });
+
+// ---- collapsible sidebar (a narrow icon rail on wide screens) ----
+// The choice is remembered per browser; narrow screens ignore it and keep the
+// slide-out drawer instead.
+const NAV_RAIL_KEY = "sadbox.nav-rail";
+function setRail(on) {
+  document.body.classList.toggle("nav-rail", on);
+  const b = $("#nav-collapse");
+  if (!b) return;
+  const label = on ? "Expand navigation" : "Collapse navigation";
+  b.setAttribute("aria-expanded", String(!on));
+  b.setAttribute("aria-label", label);
+  b.title = label;
+  b.textContent = on ? "»" : "«";
+  try { localStorage.setItem(NAV_RAIL_KEY, on ? "1" : "0"); } catch {}
+}
+$("#nav-collapse").onclick = () => setRail(!document.body.classList.contains("nav-rail"));
+try { if (localStorage.getItem(NAV_RAIL_KEY) === "1") setRail(true); } catch {}
+
+// ---- app tooltips vs the browser's own ----
+// `.has-tip` draws the app's tooltip from data-tip. A native title on the same
+// element, or inherited from an ancestor, would draw a second one on top, so
+// take any title away while the app tooltip is up and restore it afterwards.
+const tipTitles = new WeakMap();
+document.addEventListener("mouseover", (e) => {
+  const tip = e.target.closest?.(".has-tip");
+  if (!tip) return;
+  for (let n = tip; n && n !== document.body; n = n.parentElement) {
+    if (n.hasAttribute("title") && !tipTitles.has(n)) {
+      tipTitles.set(n, n.getAttribute("title"));
+      n.removeAttribute("title");
+    }
+  }
+});
+document.addEventListener("mouseout", (e) => {
+  const tip = e.target.closest?.(".has-tip");
+  if (!tip || tip.contains(e.relatedTarget)) return;
+  for (let n = tip; n && n !== document.body; n = n.parentElement) {
+    if (tipTitles.has(n)) {
+      n.setAttribute("title", tipTitles.get(n));
+      tipTitles.delete(n);
+    }
+  }
+});
 addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   setNav(false);
@@ -381,7 +425,7 @@ async function refreshNavTree() {
     const state = p.state;
     const n = pending[p.id] || 0;
     const badge = n ? `<span class="nav-badge" title="${n} request(s) awaiting approval">${n}</span>` : "";
-    return `<li><a href="#project/${p.id}" class="nav-sub ${p.id === activeId ? "active" : ""}">
+    return `<li><a href="#project/${p.id}" class="nav-sub ${p.id === activeId ? "active" : ""}" title="${escapeHtml(p.name)}">
       <span class="dot ${state}"></span>${p.name}${badge}</a></li>`;
   }).join("");
 }
@@ -2712,6 +2756,17 @@ function toolsAndAppsHtml(d) {
   </div>`;
 }
 
+/** A long value that should stay on one line: ellipsised, with the full text
+ *  in the same instant tooltip the backup count uses. `display` may be a
+ *  shortened form of `full`. */
+function truncHtml(display, full = display) {
+  const shown = escapeHtml(display);
+  const whole = escapeHtml(full);
+  // title="" blocks the browser's native tooltip (and any title inherited from
+  // an ancestor); the app's own .has-tip tooltip is the only one shown.
+  return `<span class="trunc has-tip" title="" data-tip="${whole}"><span class="mono">${shown}</span></span>`;
+}
+
 /** The workdir's own repository: unknown while the VM is stopped, not there
  *  yet (offer to make one), or its branch, changes and remote. */
 function gitRowsHtml(d, state) {
@@ -2728,7 +2783,7 @@ function gitRowsHtml(d, state) {
   return `<dt>Work branch</dt><dd class="mono">${escapeHtml(d.branch || "—")}</dd>
     <dt>Uncommitted</dt><dd>${d.git.dirty == null ? `<span class="dim">reading…</span>` : `${d.git.dirty} file(s)`}</dd>
     <dt>Git remote</dt><dd>${d.git_remote
-      ? `<span class="mono">${escapeHtml(d.git_remote)}${d.has_git_token ? " 🔑" : ""}</span>`
+      ? `${truncHtml(d.git_remote)}${d.has_git_token ? " 🔑" : ""}`
       : `<span class="dim">none</span>`}
       <button class="mini ${d.git_remote ? "tone-change" : "tone-connect"}" data-git-remote="${d.id}" data-name="${escapeHtml(d.name)}" data-current="${escapeHtml(d.git_remote || "")}"
         data-token="${d.has_git_token ? 1 : 0}" data-cloned="${d.source_path ? 0 : 1}"
@@ -2753,14 +2808,14 @@ function backupsRowHtml(d) {
   ].filter(Boolean).join("\n");
   return `<dt title="${how}">Workdir backups</dt>
     <dd class="backups">
-      <div class="bk-line"><span class="bk-count" tabindex="0" data-tip="${escapeHtml(detail)}" aria-label="${escapeHtml(detail)}">${copies}</span>
+      <div class="bk-line"><span class="bk-count has-tip" tabindex="0" data-tip="${escapeHtml(detail)}" aria-label="${escapeHtml(detail)}">${copies}</span>
         <button class="mini tone-restore" data-restore="${d.id}" title="Write one of these back into the VM's workdir">↺ Restore…</button>
       </div>
     </dd>`;
 }
 
 function sourceLabel(d) {
-  if (d.source_path) return escapeHtml(d.source_path_display || d.source_path);
+  if (d.source_path) return truncHtml(d.source_path_display || d.source_path, d.source_path);
   if (d.source_kind === "clone") return "git clone";
   if (d.source_kind === "workdir") return "workdir — origin attached";
   return "none — empty VM";
@@ -2778,7 +2833,7 @@ function folderRowHtml(d, state) {
     return `<dt>Local folder</dt><dd><span class="spinner"></span> <span class="dim">${folderPending.label}</span></dd>`;
   }
   if (d.sync_path) {
-    return `<dt>Local folder</dt><dd><span class="mono">${escapeHtml(d.sync_path_display || d.sync_path)}</span>
+    return `<dt>Local folder</dt><dd>${truncHtml(d.sync_path_display || d.sync_path, d.sync_path)}
       <button class="mini tone-change" data-link-folder="${d.id}" data-current="${escapeHtml(d.sync_path)}" title="Sync into a different folder">Change</button>
       <button class="mini tone-danger" data-unlink-folder="${d.id}">Disconnect</button></dd>`;
   }
