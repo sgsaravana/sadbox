@@ -1,4 +1,4 @@
-# Outbound WebSocket validation (v0.7.11)
+# Outbound WebSocket validation (v0.7.12+)
 
 How to validate the outbound WebSocket feature on a real VM. The examples use
 the `gasbyte` project on the Intel mini, whose supervisor is `~/.local/bin/sadbox
@@ -9,11 +9,10 @@ The feature is **off by default**. A project needs the host capability (enabled
 in **Settings → Features**), a per-project grant, and a `ws` rule per
 destination. Only `wss://` (TLS) is accepted.
 
-> **v0.7.11 vs the next build.** v0.7.11 predates the Settings switch: on that
-> build set `SADBOX_WS_EGRESS=1` in the launchd job (or the service
-> environment) and restart, then skip to §2. The Settings toggle arrives with
-> the next release (it is on `feature/websocket-flag-ui`); when that is
-> installed, §1 below is the way, and the environment is only a veto/force.
+> **Older builds.** v0.7.11 and earlier predate the Settings switch: on those
+> builds set `SADBOX_WS_EGRESS=1` in the launchd job (or the service
+> environment), restart, and skip to §2. On v0.7.12 and later §1 below is the
+> way, and the environment is only a veto/force.
 
 ## 0. Before you start: the update
 
@@ -55,11 +54,10 @@ or use `--no-restart` and restart when convenient.
 
 ## 1. Enable the capability
 
-> **On v0.7.11:** there is no Settings toggle yet. Add
+> **On builds before v0.7.12:** there is no Settings toggle. Add
 > `SADBOX_WS_EGRESS=1` to `~/Library/LaunchAgents/dev.sadbox.supervisor.plist`
-> under `EnvironmentVariables`, `launchctl kickstart -k gui/$(id -u)/dev.sadbox.supervisor`,
-> and skip to §2. The steps below are for the build that includes the Settings
-> switch.
+> under `EnvironmentVariables`, reload the job as described below, and skip to
+> §2. The steps below are for v0.7.12 and later.
 
 Update the supervisor first (the feature is supervisor-side):
 
@@ -91,7 +89,23 @@ Environment overrides are for deployments that need a hard guarantee:
 Changing an environment override does need a supervisor restart; changing the
 setting in the UI is live.
 
+On macOS, `launchctl kickstart -k` can restart the process with the environment
+it already had loaded. To pick up a plist change, unload and load the job, then
+confirm the variable is present:
+
+```bash
+launchctl bootout gui/$(id -u)/dev.sadbox.supervisor 2>/dev/null || true
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.sadbox.supervisor.plist
+launchctl print gui/$(id -u)/dev.sadbox.supervisor | grep -A8 environment
+```
+
+The same reload applies after removing a temporary override.
+
 ## 2. Grant and rule
+
+The host capability and the project grant are separate gates. With the host
+feature on but no project grant, the handshake is refused with
+`outbound WebSockets are off for this project` and no approval prompt appears.
 
 In the project’s **Network** panel:
 
@@ -147,7 +161,15 @@ const response = await new Promise((resolve, reject) => {
   sock.on("data", on); sock.on("error", reject);
 });
 const status = response.split("\r\n")[0];
-if (!status.includes(" 101 ")) { console.error(response.trim()); process.exit(1); }
+if (!status.includes(" 101 ")) {
+  const m = /content-length:\s*(\d+)/i.exec(response);
+  const need = Number(m?.[1] ?? 0);
+  while (buf.length < need) {
+    buf = Buffer.concat([buf, await new Promise((res) => sock.once("data", res))]);
+  }
+  console.error((response + buf.toString()).trim());
+  process.exit(1);
+}
 console.log(status);
 function frame(text) {
   const p = Buffer.from(text), mask = randomBytes(4);
@@ -180,28 +202,59 @@ bun /tmp/wstest.ts wss://ws.postman-echo.com/raw
 ```
 
 The script uses the guest’s proxy (`127.0.0.1:7071`, or `HTTPS_PROXY`/
-`HTTP_PROXY`), trusts the sadbox CA, and prints the 403 reason when the proxy
-refuses. The first connection waits while the approval prompt is open in the UI.
-If `ws.postman-echo.com` is unavailable, try `wss://echo.websocket.events`.
+`HTTP_PROXY`), trusts the sadbox CA, and prints the status and the 403 reason
+body when the proxy refuses. The first connection waits while the approval
+prompt is open in the UI. If `ws.postman-echo.com` is unavailable, try
+`wss://echo.websocket.events`.
+
+### Keeping a socket open
+
+The 5-second timer is enough for the echo test, but not for the rule-deletion
+test. Change the final `5000` to `120000`, and optionally add a close listener
+so the terminal shows the drop:
+
+```js
+sock.on("close", () => { console.log("socket closed by the proxy"); process.exit(0); });
+```
+
+Run it, wait for the echo, then delete the rule while the socket is still open.
+The client is closed by the proxy; it does not receive a WebSocket close frame.
 
 ## 4. What to check
 
 | Test | Expected |
 |---|---|
-| Grant off | 403 “outbound WebSockets are off for this project”; no prompt |
+| Host feature off (Settings → Features) | 403 “outbound WebSockets are not enabled on this host…”; no prompt |
+| Host on, project grant off | 403 “outbound WebSockets are off for this project”; no prompt |
 | Grant on, no rule | Approval prompt with `ws` and 5/30/60m; allow 5m → `101`, an echo, a `ws` rule appears |
-| Network → Activity | a `ws` row with `101`, bytes and duration on close |
-| Delete the `ws` rule | the open socket closes (`rule-gone`) |
+| Network → Activity | a `ws` row with `101` and bytes; duration and close reason settle on close |
+| Delete the `ws` rule while the socket is open | the socket closes (`rule-gone`) |
 | **Stop now** (revoke grant) | the socket closes (`grant-revoked`) |
 | **Internet off** | the socket closes immediately (`cutoff`) |
 | URL with `?token=abc123` | the log shows `?token=…` and a credential chip, never the value |
-| `SADBOX_WS_URL_CREDENTIALS=block` in the plist, restart | the same URL is refused `credential-in-url` |
+| `SADBOX_WS_URL_CREDENTIALS=block` in the plist, reload | the same URL is refused `credential-in-url`; no rule is needed and no prompt appears |
 | A `ws` allow with host `*` | rejected by the API/UI |
 | A handshake with a vault-injected secret | refused `secrets-need-fetch` (optional; needs a bound vault item and an `Authorization` header) |
 
+The Activity row keeps its `101` status after the socket closes. The close reason
+is not a column: hover the decision badge to see it, or read it from the log:
+
+```bash
+sqlite3 ~/.sadbox/sadbox.db \
+  "select datetime(ts/1000,'unixepoch','localtime') as t, host, path, status,
+          decision, duration_ms, error
+     from net_requests where protocol='ws' order by ts desc limit 5;"
+```
+
 The **Outbound WebSockets** row lists open sockets with bytes and a kill button.
 `sadbox doctor` shows how many projects have a grant. A plaintext `ws://`
-handshake is refused with a message telling you to use `wss://`.
+handshake is refused with a message telling you to use `wss://`; the §3 client
+exits before contacting the proxy, so use a client that sends the plaintext
+upgrade to exercise that refusal.
+
+After a supervisor restart, a build with the Network-panel reconnect fix
+re-dials the live feed and refreshes activity, rules, headers and cutoff
+automatically. Older builds may need a page reload.
 
 ## 5. After validation: 0.8.0?
 
@@ -214,4 +267,5 @@ default: true,   // on by default; the UI can turn it off per host, 0 is a hard 
 ```
 
 Then update the README, plan and TODO wording, run the suite, and tag `v0.8.0`.
-If it stays opt-in, the consistent number is `0.7.12`.
+If it stays opt-in, use the next 0.7.x patch version (v0.7.19 at the time of
+writing).
