@@ -150,6 +150,17 @@ button.stop { background: #e5484d; border-color: #e5484d; color: #fff; }
 button.stop:hover { background: #d13b40; border-color: #d13b40; }
 button .ico, a.btn .ico { vertical-align: -2px; margin-right: 6px; }
 button:disabled { opacity: 0.5; cursor: default; }
+/* Disabled controls draw their tooltip from CSS (tips.js). The detail header
+   sits at the top of the page, so its bubble opens downwards like the Start
+   button's, instead of being clipped above the button. */
+#detail-actions button:disabled[data-tip]:hover::after { top: calc(100% + 8px); bottom: auto; }
+/* Card actions hug the right edge on wide screens, so anchor their bubble to
+   the button's right edge instead of centring it past the viewport. */
+.card .row button:disabled[data-tip]:hover::after { left: auto; right: 0; transform: none; }
+@media (max-width: 760px) {
+  /* the action row is left-aligned on a narrow screen: grow the bubble right */
+  .card .row button:disabled[data-tip]:hover::after { left: 0; right: auto; }
+}
 
 .panel {
   background: var(--panel); border: 1px solid var(--border);
