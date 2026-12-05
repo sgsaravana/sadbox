@@ -4,7 +4,7 @@
 //   environment   SADBOX_WS_EGRESS=0   hard off — the UI cannot override it
 //                 SADBOX_WS_EGRESS=1   forced on (existing / IaC deployments)
 //   UI            Settings → Features  the normal switch, persisted in `settings`
-//   default       off
+//   default       on
 //
 // Only capabilities live here. Bootstrap values (host, port, data dir, auth,
 // network mode) stay environment-only; ordinary preferences (backups, log
@@ -33,7 +33,7 @@ const DEFS: Record<FlagKey, FlagDef> = {
     label: "Outbound WebSockets",
     help: "Let a project open wss:// connections through the proxy. Each project still needs its own timed grant and a ws rule per host.",
     type: "bool",
-    default: false,
+    default: true,
     scope: "capability",
     confirm: true,
   },

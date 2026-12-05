@@ -1131,7 +1131,7 @@ go through one relay process per VM rather than a fresh process per connection.
 | `SADBOX_PERSISTENT_RELAY` | `1` | Carry forwards, routes and links through one relay process per VM (over the guest agent) instead of one process per connection. Set `0` to force the old `exec` bridge |
 | `SADBOX_PERSISTENT_RELAY_MAX` | `256` | Most connections the guest relay carries at once per VM (8–4096) |
 | `SADBOX_FORWARD_SCHEME` | `http` | Scheme the UI opens a port forward with. `http` matches the listener (it is plain HTTP); `auto` follows the UI's own scheme, for a reverse proxy that terminates TLS for the forward ports too; `https` forces it. `auto`/`https` want `SADBOX_FORWARD_HOST=127.0.0.1` so the proxy can own the public address and port |
-| `SADBOX_WS_EGRESS` | unset | Host capability for outbound **WebSocket** (`wss://`) connections. The normal switch is **Settings → Features** (default off); `0` is a hard off the UI cannot override, `1` forces it on for existing deployments. A project also needs a grant from its Network panel (expires, 1 h cap) and a `ws` rule per host; only `wss` is accepted |
+| `SADBOX_WS_EGRESS` | unset | Host capability for outbound **WebSocket** (`wss://`) connections. The normal switch is **Settings → Features** (default on from v0.8.0); `0` is a hard off the UI cannot override, `1` forces it on for existing deployments. A project also needs a grant from its Network panel (expires, 1 h cap) and a `ws` rule per host; only `wss` is accepted |
 | `SADBOX_WS_MAX_MIN` | `60` | Longest a project's WebSocket grant (and a `ws` rule) may last |
 | `SADBOX_WS_MAX_SOCKETS` | `8` | Open WebSocket connections per project (each holds one guest carrier for its life) |
 | `SADBOX_WS_IDLE_MS` | `1800000` | Close a WebSocket with no bytes either way for this long |
@@ -1743,11 +1743,11 @@ Notes:
 - Egress is HTTP(S) through the proxy; tools find it via `HTTP(S)_PROXY` (curl,
   git, bun, pip do; Node's built-in `fetch` does with `NODE_USE_ENV_PROXY=1`,
   which is set). A program that ignores those variables has no network at all.
-  WebSockets *out of* a VM are **off by default**: enable them in
-  **Settings → Features** (or set `SADBOX_WS_EGRESS=1` for an existing/IaC
-  deployment; `0` is a hard off the UI cannot override). A project needs a grant
-  from its Network panel (expires, 1 h cap) and a `ws` rule per destination, and
-  only `wss://` is accepted. The
+  WebSockets *out of* a VM are **on by default from v0.8.0**: turn them off in
+  **Settings → Features** if the host should not carry them. `SADBOX_WS_EGRESS=0`
+  is a hard off, and `1` forces it on; either one overrides the UI. A project
+  still needs a grant from its Network panel (expires, 1 h cap) and a `ws` rule
+  per destination, and only `wss://` is accepted. The
   handshake is classified like HTTPS (rules, approvals, self/LAN), a
   proxy-injected secret is refused — put it in the VM with a fetch grant if the
   app must hold it — and frames are not inspected or redacted. Query values in a

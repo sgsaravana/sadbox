@@ -32,11 +32,12 @@ database copies on a timer. The sections below are ordered most useful first.
       [`windows-wsl2-beta.md`](windows-wsl2-beta.md) has no recorded result in
       the repo. Run it against the current v0.6.x build; fix blockers before
       calling Windows supported rather than beta.
-- [ ] **Run the outbound WebSocket path on a real VM.** With WebSockets enabled
-      in **Settings → Features** (or `SADBOX_WS_EGRESS=1`): grant WebSockets for a project, add a `ws` rule for a
-      realtime echo, open it from the VM, send a frame, then revoke the rule or
-      let the grant expire and see the socket close. Check the Network panel's
-      grant/socket list and `sadbox doctor`.
+- [ ] **Run the outbound WebSocket path on a real VM.** With WebSockets on by
+      default in **Settings → Features** (`SADBOX_WS_EGRESS=0/1` veto/force):
+      grant WebSockets for a project, add a `ws` rule for a realtime echo, open
+      it from the VM, send a frame, then revoke the rule or let the grant expire
+      and see the socket close. Check the Network panel's grant/socket list and
+      `sadbox doctor`.
 - [ ] **Spike D round 2 (real tokens).** The credential proxy is built; the
       remaining verification is real short-lived tokens and a real Claude
       `/login` + refresh through the proxy. Procedure:
@@ -292,8 +293,8 @@ Built and on `main` (host-based routes):
       A strict handshake check (only `websocket`, `GET`/1.1, no body, duplicate
       headers refused, `Sec-WebSocket-Accept` verified), URL query values masked
       in the log with a keyed fingerprint, socket/rate/volume caps, and no
-      proxy-injected secret on a handshake (a fetch grant instead). Off by
-      default; enabled in **Settings → Features**, with `SADBOX_WS_EGRESS=0/1`
+      proxy-injected secret on a handshake (a fetch grant instead). On by
+      default; the switch is **Settings → Features**, with `SADBOX_WS_EGRESS=0/1`
       as a deployment veto/force. Frames are not inspected. Plan:
       [`WEBSOCKET-EGRESS-PLAN.md`](WEBSOCKET-EGRESS-PLAN.md).
 - [ ] **Vault KEK in Keychain** (macOS) and a compose secret on Linux. Today
