@@ -3227,6 +3227,7 @@ async function renderLinks(id) {
 
 // ---- network activity panel (per-project egress proxy) ----
 let netES = null;
+let netRetry = null;
 let netId = null;
 let netModel = { requests: [], pending: [], rules: [], headerRules: [], cutoff: false, isolated: null, older: [], noOlder: false, summary: null,
   ws: { available: false, until: null, sockets: [] } };
@@ -3273,16 +3274,35 @@ function headerSecretOptions(scope) {
 
 function closeNet() {
   if (netES) { try { netES.close(); } catch {} netES = null; }
+  if (netRetry) { clearTimeout(netRetry); netRetry = null; }
   if (wsTimer) { clearInterval(wsTimer); wsTimer = null; }
   netId = null;
 }
 
 function connectNetStream(id) {
+  if (netRetry) { clearTimeout(netRetry); netRetry = null; }
   const es = new EventSource(`/api/projects/${id}/net/stream`);
   netES = es;
   setNetStatus("connecting…", "");
-  es.onopen = () => setNetStatus("● live", "on");
-  es.onerror = () => setNetStatus("reconnecting…", "off");
+  es.onopen = () => {
+    if (netId !== id) return;
+    if (netRetry) { clearTimeout(netRetry); netRetry = null; }
+    setNetStatus("● live", "on");
+  };
+  // A restarted supervisor can leave the browser's EventSource closed for
+  // good. Re-dial it ourselves: the new stream's first event is a snapshot,
+  // which refreshes activity, rules, headers and the cutoff state together.
+  es.onerror = () => {
+    if (netId !== id) return;
+    setNetStatus("reconnecting…", "off");
+    if (netRetry) return;
+    netRetry = setTimeout(() => {
+      netRetry = null;
+      if (netId !== id) return;
+      try { es.close(); } catch {}
+      connectNetStream(id);
+    }, 4_000);
+  };
   es.onmessage = (e) => {
     if (netId !== id) return;
     let ev; try { ev = JSON.parse(e.data); } catch { return; }
