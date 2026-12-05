@@ -849,8 +849,7 @@ async function refreshProjects() {
       </div>
       <div class="row">
         <button data-details="${p.id}">Details</button>
-        <a class="btn" href="${terminalHref(p.id, p.name)}" target="_blank" rel="noopener">${ICON.terminal}Terminal ↗</a>
-        <a class="btn" href="${editorHref(p.id, p.name)}" target="_blank" rel="noopener">${ICON.editor}Editor ↗</a>
+        ${openButtonsHtml(p.id, p.name, state)}
       </div>
     </div>`;
   }).join("");
@@ -921,6 +920,23 @@ const ICON = {
 // Stop / Start for a project's VM, by its state
 const powerBusy = new Map(); // project id -> label, while a request is out
 const caret = `<span class="caret" aria-hidden="true">${ICON.chevron}</span>`;
+
+/** Terminal and Editor are views into a running VM. While it is not running
+ *  they are disabled buttons, and the app's own tooltip (data-tip, drawn by
+ *  tips.js for disabled controls) says to start the VM first. */
+function startVmTip(what, state) {
+  if (state === "starting") return `The VM is starting — the ${what} opens once it is running`;
+  if (state === "stopping") return `The VM is stopping — start it again to open the ${what}`;
+  return `Start the VM first to open the ${what}`;
+}
+function openButtonsHtml(id, name, state) {
+  if (state !== "running") {
+    return `<button class="btn" type="button" disabled data-tip="${startVmTip("terminal", state)}">${ICON.terminal}Terminal ↗</button>
+      <button class="btn" type="button" disabled data-tip="${startVmTip("editor", state)}">${ICON.editor}Editor ↗</button>`;
+  }
+  return `<a class="btn" href="${terminalHref(id, name)}" target="_blank" rel="noopener">${ICON.terminal}Terminal ↗</a>
+    <a class="btn" href="${editorHref(id, name)}" target="_blank" rel="noopener" title="Browse and edit the workdir">${ICON.editor}Editor ↗</a>`;
+}
 
 /** Sync back / Push to VM, grouped: both move work between the folder on this
  *  machine and the VM's workdir, so they share one button. */
@@ -2920,8 +2936,7 @@ function paintDetail(d) {
     : `<span class="dim">none attached</span>`;
 
   setHtml($("#detail-actions"), `
-    <a class="btn" href="${terminalHref(d.id, d.name)}" target="_blank" rel="noopener">${ICON.terminal}Terminal ↗</a>
-    <a class="btn" href="${editorHref(d.id, d.name)}" target="_blank" rel="noopener" title="Browse and edit the workdir">${ICON.editor}Editor ↗</a>
+    ${openButtonsHtml(d.id, d.name, state)}
     ${syncControl(d)}
     ${powerControl(d)}
     ${manageControl(d)}`);
