@@ -5,9 +5,9 @@ the `gasbyte` project on the Intel mini, whose supervisor is `~/.local/bin/sadbo
 serve` under `~/Library/LaunchAgents/dev.sadbox.supervisor.plist`; the same steps
 work on any host.
 
-The feature is **off by default**. A project needs the host capability (enabled
-in **Settings → Features**), a per-project grant, and a `ws` rule per
-destination. Only `wss://` (TLS) is accepted.
+The feature is **on by default from v0.8.0**; it can be turned off in
+**Settings → Features**. A project needs the host capability, a per-project
+grant, and a `ws` rule per destination. Only `wss://` (TLS) is accepted.
 
 > **Older builds.** v0.7.11 and earlier predate the Settings switch: on those
 > builds set `SADBOX_WS_EGRESS=1` in the launchd job (or the service
@@ -84,7 +84,7 @@ Environment overrides are for deployments that need a hard guarantee:
   override it.
 - `SADBOX_WS_EGRESS=1` — forced on for existing/IaC setups; the UI shows
   “set by SADBOX_WS_EGRESS”.
-- unset — the **Settings → Features** value decides (default off).
+- unset — the **Settings → Features** value decides (default on).
 
 Changing an environment override does need a supervisor restart; changing the
 setting in the UI is live.
@@ -256,16 +256,16 @@ After a supervisor restart, a build with the Network-panel reconnect fix
 re-dials the live feed and refreshes activity, rules, headers and cutoff
 automatically. Older builds may need a page reload.
 
-## 5. After validation: 0.8.0?
+## 5. After validation: 0.8.0
 
-If the tests pass and you want WebSockets on by default, 0.8.0 is the right
-number. That is a code change in the flag definition, not just a tag:
+0.8.0 turns the host capability on by default. That is a code change in the
+flag definition, not just a tag:
 
 ```ts
 // src/core/flags.ts — the wsEgress entry
 default: true,   // on by default; the UI can turn it off per host, 0 is a hard off
 ```
 
-Then update the README, plan and TODO wording, run the suite, and tag `v0.8.0`.
-If it stays opt-in, use the next 0.7.x patch version (v0.7.19 at the time of
-writing).
+The README, plan and TODO wording follow that default. Run the suite and tag
+`v0.8.0`. If the feature is kept opt-in instead, use the next 0.7.x patch
+version (v0.7.19 at the time of writing).

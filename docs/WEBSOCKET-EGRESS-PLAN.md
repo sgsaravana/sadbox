@@ -1,9 +1,10 @@
 # Outbound WebSockets — design and plan
 
-**Status: implemented and released in v0.7.11; off by default.** The host
-capability is a setting in **Settings → Features**, with `SADBOX_WS_EGRESS=0/1`
-as a deployment veto/force (see §4.1). The backend, proxy, API, UI and tests are
-in place; the design below is the reviewed one; §10 records the decisions.
+**Status: implemented and released in v0.7.11; on by default from v0.8.0.** The
+host capability is a setting in **Settings → Features**, with
+`SADBOX_WS_EGRESS=0/1` as a deployment veto/force (see §4.1). The backend, proxy,
+API, UI and tests are in place; the design below is the reviewed one; §10 records
+the decisions.
 
 ## 1. The problem
 
@@ -37,8 +38,8 @@ no approvals, no cutoff and no log.
 2. Authorization is **per destination and per protocol**: an HTTP allow does not
    authorize a socket; a socket allow does not authorize HTTP.
 3. No socket outlives the rule or the project grant that opened it.
-4. Off by default (a host setting, with an env veto/force), with an explicit
-   refusal — never a silent reset — when it is off.
+4. On by default from v0.8.0 (a host setting, with an env veto/force), with an
+   explicit refusal — never a silent reset — when it is off.
 5. Observable and revocable: every handshake logged, open sockets visible in the
    UI, one action closes them.
 6. An agent inside the VM cannot expand its own access. Enabling the feature is
@@ -84,7 +85,7 @@ did not write). The proxy is the boundary.
 
 ```
 SADBOX_WS_EGRESS=0/1        deployment — hard veto / forced on            env, optional
-  └─ Settings → Features    host       — may this host carry WS at all?  setting, default off
+  └─ Settings → Features    host       — may this host carry WS at all?  setting, default on
        └─ ws_egress_until   project    — may this VM, until this instant? DB, capped, revocable
             └─ rule.protocol destination — this host/path, for ws?        per-rule, expiring
                  └─ approval the user said yes to this host               normal flow
@@ -133,7 +134,7 @@ written before WS existed) can produce a WS grant by accident. The grant permits
   `cutoff`), with `{ wsMinutes }` (`0` revokes, absent means unchanged). Clamped
   by `SADBOX_WS_MAX_MIN` (default 60 = 1 h), so a forgotten grant closes itself
   within the hour; a session that outlives it re-enables WebSockets. The
-  capability itself is a host setting (**Settings → Features**, default off):
+  capability itself is a host setting (**Settings → Features**, default on):
   `SADBOX_WS_EGRESS=0` is a hard off the UI cannot override, `SADBOX_WS_EGRESS=1`
   forces it on, and any other value is ignored. The API refuses to set a grant
   while the capability is off, logging the refusal.
@@ -576,7 +577,7 @@ approval/rule shape deliberately grew).
    unit tests. Still no data plane.
 3. **`feature/websocket-egress`** — classification extraction, upgrade path, grant
    table/API/UI, approvals, sweeper, logging/metrics, socket list, integration
-   tests, docs. Host capability in Settings (default off), env veto/force.
+   tests, docs. Host capability in Settings (default on), env veto/force.
 4. **Docs** — README egress/limitations, this plan, `TODO.md` item, `ROADMAP.md`
    backlog line.
 
@@ -600,7 +601,7 @@ Taken while designing this, before the draft:
 
 | Decision | Choice |
 |---|---|
-| Default state | Off by default (host setting in Settings → Features; env 0/1 veto/force); each destination is opt-in per rule. |
+| Default state | On by default from v0.8.0 (host setting in Settings → Features; env 0/1 veto/force); each destination is still opt-in per rule. |
 | Granularity | A `protocol` on rules (host, path, expiry), not a project-wide bypass. |
 | Project grant | Kept, as the second gate and the one control an agent cannot trigger. |
 | Socket lifetime | Continuous re-authorization; a socket is closed within one sweeper tick of losing its rule or grant. |

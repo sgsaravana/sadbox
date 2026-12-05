@@ -10,18 +10,18 @@ beforeEach(clear);
 afterEach(clear);
 
 describe("host capability flags", () => {
-  test("off by default, and the setting is the normal switch", () => {
+  test("on by default, and the setting is the normal switch", () => {
     expect(getFlag("wsEgress")).toMatchObject({
-      value: false, source: "default", editable: true, env: "SADBOX_WS_EGRESS",
+      value: true, source: "default", editable: true, env: "SADBOX_WS_EGRESS",
     });
+    expect(wsEgressEnabled()).toBe(true);
+
+    expect(setFlag("wsEgress", false)).toMatchObject({ value: false, source: "setting", editable: true });
     expect(wsEgressEnabled()).toBe(false);
+    expect(flagsView().find((f) => f.key === "wsEgress")?.value).toBe(false);
 
     expect(setFlag("wsEgress", true)).toMatchObject({ value: true, source: "setting", editable: true });
     expect(wsEgressEnabled()).toBe(true);
-    expect(flagsView().find((f) => f.key === "wsEgress")?.value).toBe(true);
-
-    expect(setFlag("wsEgress", false).value).toBe(false);
-    expect(wsEgressEnabled()).toBe(false);
   });
 
   test("SADBOX_WS_EGRESS=0 is a hard veto the UI cannot override", () => {
