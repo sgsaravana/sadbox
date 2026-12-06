@@ -726,7 +726,8 @@ dd .spinner { display: inline-block; vertical-align: -3px; margin-right: 4px; }
 .link-del:hover { color: var(--bad); }
 
 /* live request log */
-.net-log-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: #0e0e15; }
+.net-log-wrap { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: #0e0e15;
+  overscroll-behavior: contain; }
 table.net-log { width: 100%; border-collapse: collapse; font-size: 12px; }
 table.net-log th {
   position: sticky; top: 0; background: #14141c; text-align: left;
