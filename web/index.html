@@ -170,7 +170,9 @@
               API keys you enter in <code>omp</code> or <code>opencode</code> are copied into new VMs too; their OAuth
               logins are per VM. See <a href="#agents">Agents</a>.</li>
             <li>Agents' <b>history</b> (Claude, omp, opencode sessions) lives outside the VM, keyed to that project — it
-              survives Rebuild and Destroy, and is never handed to another project, even one with the same name. Delete it under <a href="#agents">Agents</a>.</li>
+              survives Rebuild and Destroy, and is never handed to another project, even one with the same name. Delete it under <a href="#agents">Agents</a>.
+              A project's <b>Agent sessions</b> card resumes one in a terminal; with workspace restore on (Settings), a
+              Start also recreates the tmux windows, panes and cwds (agent panes come back as shells).</li>
             <li>Set default VM CPU / memory / disk, global network rules and capabilities (such as WebSocket
               egress) in <a href="#settings">Settings</a>. The detail page plots live CPU, memory, disk and
               network over 3 minutes to 12 hours.</li>
@@ -519,8 +521,8 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
       <section id="view-settings" class="view" hidden>
         <div class="section-head"><h1>Settings</h1></div>
         <div class="panel">
-          <h2>Default VM resources</h2>
-          <p class="hint">Applied to every new project. Changing these does not affect existing projects.</p>
+          <h2>Defaults</h2>
+          <p class="hint">CPU, memory and disk apply to new projects. Workspace restore applies the next time any VM starts.</p>
           <form id="settings-form">
             <div class="field-row">
               <label>CPUs
@@ -530,6 +532,10 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
               <label>Disk (GB)
                 <input name="defaultDiskGB" type="number" min="1" max="500" step="1" required></label>
             </div>
+            <label class="hint" style="display:flex;align-items:center;gap:8px;margin:12px 0">
+              <input name="restoreWorkspace" type="checkbox">
+              Restore each VM's terminal workspace — its tmux windows, panes and working directories — when it starts
+            </label>
             <div class="row">
               <button type="submit" class="primary">Save</button>
               <span id="settings-status" class="hint"></span>

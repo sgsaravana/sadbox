@@ -20,7 +20,8 @@ import { baseImageToolchain } from "../core/toolchain";
 import { latestToolVersions, updateTool } from "../core/toolupdates";
 import { buildBaseImage } from "../core/baseimage";
 import { deleteHistory, listHistory, liveHistoryKeys } from "../core/history";
-import { listAgentSessions, openAgentSession } from "../core/sessions";
+import { listAgentSessions } from "../core/sessions";
+import { openAgentSession } from "../core/sessionopen";
 import { applyToRunning, forgetLogin, listLogins } from "../core/logins";
 import { claudeLogin, refreshClaude } from "../net/claudeoauth";
 import { createRule, deleteRule, isVaultRule, listRules, moveRule, createHeaderRule, deleteHeaderRule, listHeaderRules } from "../net/rules";
@@ -759,7 +760,7 @@ export function startServer() {
           }
           const next = updateSettings({
             defaultCpus: b.defaultCpus, defaultMemoryMB: b.defaultMemoryMB, defaultDiskGB: b.defaultDiskGB,
-            baseTools: b.baseTools,
+            baseTools: b.baseTools, restoreWorkspace: b.restoreWorkspace,
           });
           return json({ ...next, flags: flagsView() });
         }

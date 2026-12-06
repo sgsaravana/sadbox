@@ -10,7 +10,8 @@ import { getDriver } from "../driver";
 import { makeProject } from "../../test/helpers";
 import { historyRoot, prepareHistory } from "./history";
 import { getProject } from "./projects";
-import { listAgentSessions, openAgentSession, resumeCommand, sessionWindowName } from "./sessions";
+import { listAgentSessions, resumeCommand, sessionWindowName } from "./sessions";
+import { openAgentSession } from "./sessionopen";
 
 const CLAUDE_ID = "11111111-1111-4111-8111-111111111111";
 const OMP_ID = "019c625b-b900-7000-8000-000000000001";

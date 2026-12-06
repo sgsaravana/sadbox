@@ -22,9 +22,13 @@ export interface Settings {
   defaultMemoryMB: number;
   defaultDiskGB: number;   // sized volume mounted at the project workdir
   baseTools: BaseToolPins; // versions baked into the base image (and applied to VMs)
+  restoreWorkspace: boolean; // recreate the tmux windows/panes when a VM starts
 }
 
-const DEFAULTS: Settings = { defaultCpus: 4, defaultMemoryMB: 1024, defaultDiskGB: 10, baseTools: BASE_TOOL_DEFAULTS };
+const DEFAULTS: Settings = {
+  defaultCpus: 4, defaultMemoryMB: 1024, defaultDiskGB: 10, baseTools: BASE_TOOL_DEFAULTS,
+  restoreWorkspace: true,
+};
 const LIMITS = { cpus: [1, 16], memoryMB: [256, 65536], diskGB: [1, 500] };
 
 /** A pin the build and the updater can use safely: empty (latest) or a plain
@@ -84,6 +88,7 @@ export function getSettings(): Settings {
     defaultMemoryMB: Number(map.defaultMemoryMB ?? DEFAULTS.defaultMemoryMB),
     defaultDiskGB: Number(map.defaultDiskGB ?? DEFAULTS.defaultDiskGB),
     baseTools,
+    restoreWorkspace: map.restoreWorkspace !== "0",
   };
 }
 
@@ -100,6 +105,7 @@ export function updateSettings(patch: Partial<Settings>): Settings {
     defaultMemoryMB: patch.defaultMemoryMB != null ? clampInt(patch.defaultMemoryMB, LIMITS.memoryMB, cur.defaultMemoryMB) : cur.defaultMemoryMB,
     defaultDiskGB: patch.defaultDiskGB != null ? clampInt(patch.defaultDiskGB, LIMITS.diskGB, cur.defaultDiskGB) : cur.defaultDiskGB,
     baseTools: patch.baseTools != null ? cleanBaseTools(patch.baseTools) : cur.baseTools,
+    restoreWorkspace: patch.restoreWorkspace != null ? !!patch.restoreWorkspace : cur.restoreWorkspace,
   };
   const up = db.query(
     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -109,6 +115,7 @@ export function updateSettings(patch: Partial<Settings>): Settings {
     up.run("defaultMemoryMB", String(next.defaultMemoryMB));
     up.run("defaultDiskGB", String(next.defaultDiskGB));
     up.run("baseTools", JSON.stringify(next.baseTools));
+    up.run("restoreWorkspace", next.restoreWorkspace ? "1" : "0");
   })();
   return next;
 }

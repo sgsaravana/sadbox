@@ -137,13 +137,14 @@ swappable per-platform backends.
    snapshots) is tracked in [`../TODO.md`](../TODO.md); status is summarized in
    [`../ROADMAP.md`](../ROADMAP.md). The performance work has its own measured
    plan on `research/performance-deep-dive`.
-8. **Session restore** — **Phase 1 built 2026-12-06**, on
+8. **Session restore** — **Phase 2 built 2026-12-06**, on
    `feature/agent-session-restore` ([19](19-session-restore.md)). Step 0 keys
    agent history by **project id**, so one VM's conversations can never be
    handed to another (even one of the same name). Phase 1 adds the read-only
-   session index and the *Agent sessions* picker: **Open** starts a stopped VM
-   and resumes the conversation in a terminal. tmux workspace restore (3–5
-   days), auto-resume and an optional Linux-only CH snapshot spike follow.
+   session index and the *Agent sessions* picker. Phase 2 captures the tmux
+   workspace every 30 s (and before a stop) and recreates its windows, panes
+   and cwds on start; agent panes return as shells for now. Phase 3
+   (auto-resume in place) and the optional Linux-only CH snapshot follow.
 
 ## Doc index
 

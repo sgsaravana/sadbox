@@ -297,9 +297,10 @@ Built and on `main` (host-based routes):
         Claude/omp/opencode stores read-only; the *Agent sessions* card links
         to a terminal that resumes the conversation (starting the VM first if
         stopped). Built 2026-12-06 on `feature/agent-session-restore`.
-  - [ ] **Workspace capture + restore.** tmux windows/panes/cwd captured every
-        ~30 s and before stop; restored on start, agents resumed with
-        `--resume` / `-r` / `-s` behind a setting (3–5 days).
+  - [x] **Workspace capture + restore.** tmux windows/panes/cwd captured every
+        ~30 s and before stop; on start the layout is recreated (agent panes
+        return as shells in their old cwd). Built 2026-12-06; *Settings →
+        Restore each VM's terminal workspace* (default on).
   - [ ] **Optional auto-resume on start** (1–2 days).
   - [ ] **CH snapshot spike (Linux only).** Pause/snapshot/restore for true
         suspend; settle virtiofsd and vsock reconnect first (2–3 days spike,

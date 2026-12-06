@@ -1,11 +1,12 @@
 # Session restore — returning to the agent workspace after a restart
 
-> **Status: Phase 1 built 2026-12-06.** Branch `feature/agent-session-restore`.
-> Step 0 (conversation history keyed by project id) and Phase 1 (the session
-> index and picker, with a terminal URL that resumes a conversation) are built.
-> The tmux workspace capture/restore and the Linux CH snapshot are designed
-> here, not built. Companion: [13-agent-sessions.md](13-agent-sessions.md)
-> (where each agent keeps its history, and how it is mounted).
+> **Status: Phase 2 built 2026-12-06.** Branch `feature/agent-session-restore`.
+> Step 0 (history keyed by project id), Phase 1 (the session index and picker)
+> and Phase 2 (the tmux workspace snapshot, captured every 30 s and before a
+> stop, restored on start) are built. Phase 3 (auto-resume) and Phase 4 (the
+> Linux CH snapshot) are designed here, not built. Companion:
+> [13-agent-sessions.md](13-agent-sessions.md) (where each agent keeps its
+> history, and how it is mounted).
 
 ## The brief
 
@@ -173,7 +174,7 @@ Phase 2.
 |---|---|---|---|
 | 0 | History keyed by project id + isolation (`history_key`, marker, legacy move) | **built on this branch** | A VM can never be handed another's conversations |
 | 1 | Session index + picker (`GET /api/projects/:id/sessions`, *Sessions* card) | **built** (2026-12-06) | Resume any conversation, even with the VM stopped |
-| 2 | Capture tmux layout + restore on start (setting) | 3–5 days | The workspace comes back after a restart |
+| 2 | Capture tmux layout + restore on start (setting) | **built** (2026-12-06) | The workspace comes back after a restart |
 | 3 | Optional auto-resume of agent panes on start | 1–2 days | No clicks after a restart |
 | 4 | CH snapshot spike (Linux), only if mid-turn continuity matters | 2–3 days spike | True suspend; never on macOS |
 
@@ -379,6 +380,63 @@ opening).
 auto-resume (Phase 3), and the CH snapshot spike (Phase 4). Phase 2 still needs
 the per-pane mapping (which running process owns which conversation); Phase 1's
 index supplies the ids but not the pane association.
+
+## As built — Phase 2 (workspace snapshot and restore)
+
+**Storage.** `~/.sadbox/agents/sessions/<project-id>/workspace.json`, host-only,
+mode 0600, written atomically. It holds the tmux windows (name, layout, active),
+each pane's guest cwd, and the agent/session id when one could be mapped.
+Never commands or terminal output. `forgetWorkspace()` removes it on Rebuild,
+Destroy and a retried create.
+
+**Capture** (`src/core/workspace.ts`)
+
+- Guest script: `tmux list-windows` / `list-panes` (ids, names, layout, cwd,
+  pid, active) plus `ps` (process tree and elapsed times).
+- Every ~30 s for running VMs (`startWorkspaceLoop`, worker pool of 3), and
+  once in `stopProject` before the VM goes. A force-stop or host crash loses at
+  most the last capture.
+- Agent detection walks the pane's process descendants: native `claude` / `omp`
+  / `opencode` by `comm`; the Bun/Node entry points by their arguments.
+- Session matching uses the Phase 1 index: for a pane's tool + cwd, the newest
+  conversation whose transcript changed since that **agent process** started
+  (30 s grace). If two panes use the same tool and cwd, both are left without a
+  session id rather than risk resuming the wrong conversation. A brand-new
+  conversation with no transcript yet is also left alone.
+- A stopped VM, an unanswered exec, or an absent tmux session returns null and
+  leaves the last snapshot in place.
+
+**Restore** (`startProject`, only when the VM was really stopped and
+`Settings → Restore each VM's terminal workspace` is on):
+
+- Replaces the fresh one-shell session: `new-session` for the first window,
+  `split-window` in pane order, `select-layout` with the saved layout, then
+  `new-window` for the rest.
+- Restores cwds (validated under the guest home), window names, and the active
+  window/pane.
+- **Agent panes come back as shells** in their saved cwd. The pane's agent and
+  session id stay in the snapshot for Phase 3, which will type and run the
+  resume command in place (`claude -r`, `omp --resume`, `opencode -s`). Phase 2
+  leaves them alone so the picker cannot start a second live instance of the
+  same conversation in a restored pane.
+- An unknown/deleted session, or an ambiguous pane, is just a shell in the
+  right cwd. Scrollback is not restored.
+- A restore failure leaves one working shell session and is logged
+  (`workspace.restore.error`); the VM still starts.
+- Calling **Start** on a VM that is already running repairs it and does **not**
+  touch its live workspace.
+
+**Setting.** `restoreWorkspace` (default on), in *Settings → Default VM
+resources*, saved through `PUT /api/settings`.
+
+**Tests.** `src/core/workspace.test.ts` (capture parsing, agent/session
+matching, ambiguity, stopped VM, restore script, setting off, forget, foreign
+snapshot), plus the settings test; the full suite is green.
+
+**Not built yet**: Phase 3 auto-resume (type and run the resume command in the
+restored agent pane; the snapshot already has the id, and a better per-pane
+mapping for two panes of the same tool+cwd — a shell wrapper or
+`/proc/<pid>/fd` is the candidate), and Phase 4 CH snapshots (Linux only).
 
 ## Failure modes
 

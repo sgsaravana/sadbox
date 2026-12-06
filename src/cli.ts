@@ -17,6 +17,7 @@ function sharingNote(): string {
 import { startServer } from "./api/http";
 import { startProxy } from "./net/proxy";
 import { startLoginLoop } from "./core/logins";
+import { startWorkspaceLoop } from "./core/workspace";
 import { join } from "path";
 import { startSnapshotLoop } from "./core/backups";
 import { dbBackupDir, listDbBackups, startDatabaseBackupLoop } from "./core/dbbackup";
@@ -323,6 +324,10 @@ export async function main(argv: string[]) {
       // agent logins: capture from running VMs, and Claude's refresh, owned by sadbox
       startLoginLoop();
       startClaudeRefresher();
+      // every 30 s, keep the terminal layout of each running VM for its next start
+      startWorkspaceLoop(() => db.query<{ id: string; name: string; history_key: string | null }, []>(
+        "SELECT id, name, history_key FROM projects WHERE state = 'running'").all()
+        .map((r) => ({ ...r, ref: refFor(r.name) })));
       // sample resources every 30 s for the detail view's long-range graphs
       startResourceSampler();
       // progress events are kept for SADBOX_EVENTS_DAYS (default 30), pruned hourly

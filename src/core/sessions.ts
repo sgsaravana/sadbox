@@ -7,9 +7,7 @@ import { createHash } from "crypto";
 import { closeSync, openSync, readdirSync, readSync, statSync } from "fs";
 import { join } from "path";
 import { config } from "../config";
-import { getDriver } from "../driver";
-import { historyKeyOf, historyRoot, HISTORY_TOOLS, type HistoryOwner, type HistoryTool } from "./history";
-import { getProject, refFor, startProject } from "./projects";
+import { historyKeyOf, historyRoot, type HistoryOwner, type HistoryTool } from "./history";
 
 export interface AgentSession {
   tool: HistoryTool;
@@ -38,10 +36,8 @@ const HEAD_BYTES = 96 * 1024;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const RESUME_FLAG: Record<HistoryTool, string> = { claude: "-r", omp: "--resume", opencode: "-s" };
 
-const isTool = (v: unknown): v is HistoryTool => typeof v === "string" && (HISTORY_TOOLS as readonly string[]).includes(v);
-
 /** A guest path a resumed agent may run in: under the guest home, no `..`. */
-function guestCwd(v: unknown): string {
+export function guestCwd(v: unknown): string {
   const fallback = config.guestWorkdir;
   if (typeof v !== "string" || !v.startsWith("/") || v.includes("\0")) return fallback;
   if (v.split("/").includes("..")) return fallback;
@@ -229,60 +225,16 @@ export function listAgentSessions(p: HistoryOwner): AgentSessionIndex {
   return { sessions, projectName: p.name, storeKey: key, legacy: key !== p.id };
 }
 
-const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-const tmuxTarget = (window: string) => `${config.tmuxSession}:${window}`;
-
 /** A stable, target-safe window name for one conversation. A hash keeps two
  *  ids that share a prefix apart, and no `:`/`.` can split the tmux target. */
 export function sessionWindowName(tool: HistoryTool, id: string): string {
   return `agent-${tool}-${createHash("sha256").update(id).digest("hex").slice(0, 10)}`;
 }
 
+const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+
 /** The command typed into the pane. Fixed flags; the id is validated and
  *  single-quoted, so nothing from a transcript can become a shell word. */
 export function resumeCommand(tool: HistoryTool, id: string): string {
   return `${tool} ${RESUME_FLAG[tool]} ${shq(id)}`;
-}
-
-async function execOk(ref: string, script: string): Promise<void> {
-  const r = await getDriver().exec(ref, ["sh", "-c", script]);
-  if (r.exitCode !== 0) throw new Error(r.stderr.trim() || `command failed (${r.exitCode})`);
-}
-
-/** Open a conversation in the project's VM: start it if it is stopped, make
- *  sure the tmux session exists, focus the conversation's window (or create it
- *  and type the resume command), and make it the active window. Returns the
- *  tmux window name. Throws when the id is not in this project's index. */
-export async function openAgentSession(projectId: string, tool: unknown, sessionId: unknown): Promise<{ ok: true; window: string }> {
-  if (!isTool(tool)) throw new Error("not an agent tool");
-  if (typeof sessionId !== "string" || !SAFE_ID.test(sessionId)) throw new Error("not a session id");
-  const p = getProject(projectId);
-  if (!p) throw new Error("project not found");
-  if (p.state === "destroyed") throw new Error("project has been destroyed");
-
-  // Never trust the caller's id alone: it has to be a conversation this
-  // project's own store knows, and its cwd comes from that store.
-  const found = listAgentSessions(p).sessions.find((s) => s.tool === tool && s.id === sessionId);
-  if (!found) throw new Error("session not found in this project's history");
-
-  if (p.state !== "running") await startProject(projectId);
-  const ref = refFor(p.name);
-  const session = config.tmuxSession;
-  await execOk(ref, `tmux has-session -t ${shq(session)} 2>/dev/null || ` +
-    `tmux new-session -d -s ${shq(session)} -c ${shq(config.guestWorkdir)}`);
-
-  const window = sessionWindowName(tool, sessionId);
-  const target = tmuxTarget(window);
-  const list = await getDriver().exec(ref, ["tmux", "list-windows", "-t", session, "-F", "#{window_name}"]);
-  if (list.exitCode === 0 && list.stdout.split("\n").map((s) => s.trim()).includes(window)) {
-    await execOk(ref, `tmux select-window -t ${shq(target)}`);
-    return { ok: true, window };
-  }
-
-  await execOk(ref, `tmux new-window -t ${shq(session)} -n ${shq(window)} -c ${shq(found.cwd)}`);
-  // the shell is spawned by tmux's server; one short beat, then type the
-  // command so the pane keeps a shell after the agent exits
-  await execOk(ref, `sleep 0.3; tmux send-keys -t ${shq(target)} -l -- ${shq(resumeCommand(tool, sessionId))}; ` +
-    `tmux send-keys -t ${shq(target)} Enter`);
-  return { ok: true, window };
 }

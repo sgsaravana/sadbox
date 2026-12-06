@@ -788,7 +788,12 @@ over vsock instead.
 - **Terminal**: xterm.js ⇄ WS ⇄ a PTY in the VM running `tmux new -A -s main`
   (on a Mac, `container exec -it` under `Bun.spawn({terminal})`; on Linux, the
   guest agent's PTY over vsock). Sessions live in the VM and
-  survive supervisor restarts. **🔗 Links** in the toolbar lists every link
+  survive supervisor restarts. A **Start** after a stop also puts back the tmux
+  windows, panes and working directories the VM had, when **Settings → Restore
+  each VM's terminal workspace** is on; an agent pane comes back as a shell in
+  its old cwd, and the [Agent sessions](#agent-logins-and-history) card resumes
+  the conversation in a new window. Auto-resuming the pane itself is the next
+  step. Scrollback is not kept. **🔗 Links** in the toolbar lists every link
   currently on the terminal with **Open** and **Copy** buttons — use it for
   sign-in URLs (e.g. when authorizing an agent's provider): a long URL that a
   full-screen program wraps over several rows, often inside a drawn panel, is
@@ -1067,9 +1072,10 @@ over vsock instead.
   The **Agent sessions** card lists the conversations in this project's history
   store (Claude Code, omp, opencode) with their last use and working directory;
   **Open** starts the VM first if it is stopped, then resumes that conversation
-  in a new tmux window. It is the first half of the session-restore plan
-  ([research/19](docs/research/19-session-restore.md)); restoring the whole
-  tmux layout is still to come.
+  in a new tmux window. Together with workspace restore (Settings, and under
+  [Terminal and editor](#terminal-and-editor)) these are the first two phases
+  of [research/19](docs/research/19-session-restore.md); auto-resuming an agent
+  pane in place is next.
   The buttons along the top are **Terminal**, **Editor**, **Sync ▾** (once a folder
   is connected: *Pull to local* and *Push to VM*), **Power ▾** (*Stop* or
   *Restart* while running; **Start** when stopped) and **Manage ▾**
@@ -1078,8 +1084,11 @@ over vsock instead.
   cards on the list carry only **Details**, **Terminal** and **Editor**.
   **Stop** (solid red) shuts the VM down and keeps its disk — files,
   installed packages and logins — while agents and terminals in it end;
-  **Start** (blue) boots it again; **Restart** stops and boots it again in one
-  step (the disk is kept, so a restart does not wait for a workdir copy).
+  **Start** (blue) boots it again and, with workspace restore on (Settings),
+  recreates the tmux windows, panes and working directories it had; agent panes
+  come back as shells, and **Agent sessions** resumes a conversation;
+  **Restart** stops and boots it again in
+  one step (the disk is kept, so a restart does not wait for a workdir copy).
   **Change…** next to Memory or CPUs gives
   that one VM more (or less) memory or more/fewer vCPUs: a running VM is shut
   down and booted again with the new size, so agents and terminals in it end,
@@ -1378,7 +1387,7 @@ On a project's detail view these are three tabs of one **Access** card:
 | GET | `/api/system/status` | whether the VM backend is ready (Apple's `container` service on a Mac; KVM, Cloud Hypervisor and its kernel on Linux), and why not |
 | PUT | `/api/projects/:id/network` | `{cutoff: true\|false}` — cut the VM off from every network, or let it out again |
 | PATCH | `/api/projects/:id/net/rules/:rid` | `{scope: "global"\|"project"}` — move a rule between this project and all projects (a `source: "vault"` allow, id `vault-…`, is read-only: 409) |
-| GET/PUT | `/api/settings` | default VM resources (CPUs, memory, disk) for new projects and the base-image tool pins |
+| GET/PUT | `/api/settings` | default VM resources (CPUs, memory, disk) for new projects, the base-image tool pins, and `restoreWorkspace` (recreate the tmux layout on start) |
 | GET | `/api/toolchain` | agents/tools + versions baked into the base image (`?refresh=1` to re-probe) |
 | GET | `/api/tools/latest` | latest releases of the updatable agent tools (cached; `?refresh=1` to re-check) |
 | POST | `/api/projects/:id/tools/:key/update` | update Claude Code, omp, opencode or Bun inside the VM (`{version}` installs a pin instead of latest) |

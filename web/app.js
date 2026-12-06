@@ -1848,6 +1848,7 @@ async function loadSettings() {
   f.defaultCpus.value = s.defaultCpus;
   f.defaultMemoryMB.value = s.defaultMemoryMB;
   f.defaultDiskGB.value = s.defaultDiskGB;
+  f.restoreWorkspace.checked = s.restoreWorkspace !== false;
   settingsFlags = s.flags || [];
   renderFlags();
   basePins = { ...(s.baseTools || {}) };
@@ -2070,13 +2071,15 @@ $("#settings-form").onsubmit = async (e) => {
         defaultCpus: Number(f.get("defaultCpus")),
         defaultMemoryMB: Number(f.get("defaultMemoryMB")),
         defaultDiskGB: Number(f.get("defaultDiskGB")),
+        restoreWorkspace: f.get("restoreWorkspace") === "on",
       },
     });
     const form = $("#settings-form");
     form.defaultCpus.value = s.defaultCpus;
     form.defaultMemoryMB.value = s.defaultMemoryMB;
     form.defaultDiskGB.value = s.defaultDiskGB;
-    $("#settings-status").textContent = "saved — applies to new projects";
+    form.restoreWorkspace.checked = s.restoreWorkspace !== false;
+    $("#settings-status").textContent = "saved — resources apply to new projects; workspace restore on the next start";
     $("#settings-status").style.color = "var(--ok)";
   } catch (err) {
     $("#settings-status").textContent = err.message;
