@@ -353,7 +353,7 @@ document.addEventListener("click", (e) => {
 });
 addEventListener("scroll", syncHelpToc, { passive: true });
 
-// ---- agents: logins sadbox keeps, history per project name ----
+// ---- agents: logins sadbox keeps, history per project id ----
 const TOOL_NAMES = { claude: "Claude Code", omp: "omp", opencode: "opencode" };
 const agentWhen = (v) => {
   if (v == null) return "—";
@@ -388,15 +388,19 @@ async function refreshAgents() {
     </div>`).join("")
     : `<div class="empty">No logins yet — log in to an agent in any VM and it shows up here within half a minute.</div>`;
   $("#agents-history").innerHTML = a.history.length ? a.history.map((h) => {
-    const live = a.liveNames.includes(h.name);
+    const live = a.liveKeys.includes(h.key);
+    const legacy = h.legacy
+      ? `<span class="tbadge" data-tip="From before history was keyed by project id; it moves to this project's id on its next rebuild or destroy">legacy</span>`
+      : "";
     return `
     <div class="vitem-card">
       <div class="vrow">
         <span class="sec-name">${escapeHtml(h.name)}</span>
+        ${legacy}
         ${live ? `<span class="dbadge fetch">mounted</span>` : `<span class="tbadge">no project</span>`}
         <span class="hint">${h.tools.map((t) => `${escapeHtml(TOOL_NAMES[t.tool] || t.tool)} ${fmtBytes(t.bytes)}`).join(" · ")}</span>
         <span class="vactions">
-          <button type="button" class="mini danger" data-del-history="${escapeHtml(h.name)}" ${live ? `disabled title="Destroy the project first — its VM has this mounted"` : ""}>Delete</button>
+          <button type="button" class="mini danger" data-del-history="${escapeHtml(h.key)}" data-del-history-name="${escapeHtml(h.name)}" ${live ? `disabled title="Destroy the project first — its VM has this mounted"` : ""}>Delete</button>
         </span>
       </div>
       <div class="vrow hint">${fmtBytes(h.bytes)} · last changed ${escapeHtml(agentWhen(h.updatedAt))}</div>
@@ -416,8 +420,9 @@ $("#view-agents").addEventListener("click", async (e) => {
       if (!confirm(`Forget the ${TOOL_NAMES[tool] || tool} login (${provider})? ${what}`)) return;
       await api(`/api/agents/logins/${encodeURIComponent(tool)}/${encodeURIComponent(provider)}`, { method: "DELETE" });
     } else if (b.dataset.delHistory) {
-      if (!confirm(`Delete the agents' conversation history kept for "${b.dataset.delHistory}"? This cannot be undone.`)) return;
-      await api(`/api/agents/history/${encodeURIComponent(b.dataset.delHistory)}`, { method: "DELETE" });
+      const key = b.dataset.delHistory, name = b.dataset.delHistoryName || key;
+      if (!confirm(`Delete the agents' conversation history kept for "${name}"? This cannot be undone.`)) return;
+      await api(`/api/agents/history/${encodeURIComponent(key)}`, { method: "DELETE" });
     } else if (b.hasAttribute("data-refresh-login")) {
       status.textContent = "Refreshing…";
       const r = await api("/api/agents/claude/refresh", { method: "POST" });
@@ -1200,7 +1205,7 @@ document.addEventListener("click", async (e) => {
     } else if (b.dataset.destroy) {
       const id = b.dataset.destroy;
       if (destroying.has(id)) return;
-      if (confirm(`Destroy project "${b.dataset.name}"? The VM and any work in it are deleted after a copy of its workdir is saved on this machine. The agents' conversation history is kept, and comes back if you create a project with the same name.`)) {
+      if (confirm(`Destroy project "${b.dataset.name}"? The VM and any work in it are deleted after a copy of its workdir is saved on this machine. The agents' conversation history is kept with this project; a new project with the same name gets a fresh one.`)) {
         await destroyWithProgress(id, b.dataset.name || id);
       }
     }
@@ -1514,24 +1519,12 @@ function syncSrcMode() {
   form.cloneRemote.required = mode === "git";
 }
 
-// agent history kept per project name: a new project of that name gets it back
-let historyCache = [];
-function showCreateHistory() {
-  const el = $("#create-history");
-  const name = $("#create-form").name.value.toLowerCase().replace(/[^a-z0-9-]/g, "-").replace(/^-+|-+$/g, "");
-  const h = historyCache.find((x) => x.name === name);
-  el.hidden = !h;
-  if (h) el.textContent = `Agent history from an earlier “${name}” will be mounted — ${h.tools.map((t) => t.tool).join(", ")} · ${fmtBytes(h.bytes)}.`;
-}
-$("#create-form").name.addEventListener("input", showCreateHistory);
-
 // ---- create progress: the form turns into a live view of the supervisor's
 // event log while the project is being made (POST /api/projects is long) ----
 let createBusy = false;
 let createWatch = null;
 const CREATE_PHASES = {
   image: "Preparing the VM image",
-  history: "Bringing in agent history",
   "create.start": "Creating the project",
   "vm.ready": "VM booted",
   "proxy.configure": "Connecting the egress proxy",
@@ -1685,7 +1678,6 @@ function openCreateForm() {
   syncSrcMode();
   // fresh items and labels, including ones made on the Vaults page or here
   refreshVault().catch(() => {});
-  api("/api/history").then((h) => { historyCache = h; showCreateHistory(); }).catch(() => {});
 }
 function closeCreateForm() {
   if (createBusy) return;

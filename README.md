@@ -85,8 +85,8 @@ not read: a *proxy* item is only ever a placeholder in the VM, swapped for the
 real value on the way out to the hosts it may reach; a *fetch* item is read on
 demand (`sadbox-vault get`), and a secret asks you first. **Agents**: sadbox
 keeps the agents' logins (Claude's it owns and refreshes, handing VMs
-placeholders) and each project's agent history, which a new VM of the same
-name picks up. See `docs/research/` for the design research and `spikes/` for
+placeholders) and each project's agent history, keyed to that project so no
+other VM — not even one with the same name — can be given it. See `docs/research/` for the design research and `spikes/` for
 the de-risk experiments behind each piece, and [`docs/ROADMAP.md`](docs/ROADMAP.md)
 for what's next. It runs on Apple silicon and Intel Macs, on Linux hosts with
 KVM, and on **Windows 11 x64 through WSL 2** (beta; see
@@ -1004,15 +1004,18 @@ over vsock instead.
   rebuilds the image first even if you did not press the button.
 - **Agent history**: Claude's projects, file history and prompt history, omp's
   sessions and history, and opencode's database and snapshots live on this
-  machine under `~/.sadbox/agents/history/<project name>/`, mounted into the
-  VM. They survive **Rebuild** and **Destroy**, and a new project with the
-  same name gets them back (the create form says so). A VM created before
-  this has its history copied out on its first rebuild. On Linux the mount
-  needs virtiofsd (see [Requirements](#requirements)); without it the history
-  stays on the VM's disk and is copied out to the same place before a rebuild
-  or destroy, but a new VM starts without it. Stored history is
-  listed on the Agents page with **Delete** (not while a project of that name
-  exists). Logins are never part of it.
+  machine under `~/.sadbox/agents/history/<project id>/`, mounted into that
+  project's VM only. A project's history survives its **Rebuild** and
+  **Destroy**, but is never handed to another project — creating a new
+  project under the same name starts with a fresh store. A VM created before
+  history was mounted has its history copied out on its first rebuild; a VM
+  created before history was keyed by project id keeps its old
+  name-keyed store until that rebuild or destroy, when it moves to the id.
+  On Linux the mount needs virtiofsd (see [Requirements](#requirements));
+  without it the history stays on the VM's disk and is copied out to the
+  project's store before a rebuild or destroy, but a new VM starts without
+  it. Stored history is listed on the Agents page with **Delete** (not while
+  a live project has it mounted). Logins are never part of it.
 
 ### Git setup and sync-back
 
@@ -1360,10 +1363,10 @@ On a project's detail view these are three tabs of one **Access** card:
 | PUT | `/api/vault/:id/projects` | `{projectIds}` — the projects that may use the item |
 | POST/DELETE | `/api/vault/:id/bindings`, `/api/vault/:id/bindings/:bid` | add (`{host, path?, method?, header?, expiresAt?}`) / remove a host a proxy item may be sent to |
 | DELETE | `/api/vault/:id/grants/:projectId` | take back a project's "fetch without asking" |
-| GET | `/api/agents` | `{logins, history, liveNames}` — the logins sadbox keeps (never their values) and stored history per project name |
+| GET | `/api/agents` | `{logins, history, liveKeys}` — the logins sadbox keeps (never their values) and stored history per project (`liveKeys` are the store keys a live project has mounted) |
 | POST | `/api/agents/apply`, `/api/agents/claude/refresh` | copy the logins into every running VM now / refresh the Claude login now |
-| DELETE | `/api/agents/logins/:tool/:provider`, `/api/agents/history/:name` | forget a login / delete a name's history (refused while that project exists) |
-| GET | `/api/history` | stored agent history per project name |
+| DELETE | `/api/agents/logins/:tool/:provider`, `/api/agents/history/:key` | forget a login / delete a stored history by its key (refused while a live project has it mounted) |
+| GET | `/api/history` | stored agent history per project (each item's `key`, `projectId`, `name`, `legacy`) |
 | GET | `/api/system/status` | whether the VM backend is ready (Apple's `container` service on a Mac; KVM, Cloud Hypervisor and its kernel on Linux), and why not |
 | PUT | `/api/projects/:id/network` | `{cutoff: true\|false}` — cut the VM off from every network, or let it out again |
 | PATCH | `/api/projects/:id/net/rules/:rid` | `{scope: "global"\|"project"}` — move a rule between this project and all projects (a `source: "vault"` allow, id `vault-…`, is read-only: 409) |
@@ -1727,7 +1730,8 @@ Notes:
     btrfs or xfs clone it instantly.
   - The disk size in Settings caps the whole VM, not only its workdir.
   - Agent history is mounted from the host only with virtiofsd 1.11+ (or as
-    uid 1000); otherwise a new VM of the same name starts without it.
+    uid 1000); otherwise it stays on the VM's disk until a rebuild copies it
+    into the project's store, and a new VM starts without it.
   - Under docker compose, the VMs stop when the container does.
   - The new-project form reads tool versions from the Docker image, so keep it.
   - arm64 hosts are untested.
@@ -1774,9 +1778,12 @@ Notes:
   proxy item with the Anthropic preset still works instead. omp and opencode
   OAuth logins are per VM; a known provider's API key becomes a vault proxy
   item (placeholders in VMs), an unknown one is copied in readable.
-- Agent history is matched by exact project name: renaming means starting
-  fresh (the old name's history stays until deleted). Two agents writing the
-  same history at once is not possible, since a name is one live project.
+- Agent history is keyed by project id: a store is only ever mounted into its
+  own project's VM, and a new project of the same name starts fresh (the old
+  store stays under its project, until deleted on the Agents page). Two VMs
+  writing the same history at once is not possible, since an id is one
+  project. A store from before this keying keeps its old name until that
+  project's next Rebuild or Destroy moves it to the id.
 
 ## Disclaimer and liability
 

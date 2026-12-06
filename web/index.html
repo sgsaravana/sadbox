@@ -169,8 +169,8 @@
               refreshes it; every VM gets placeholders only, swapped for the real token on calls to Claude's API.
               API keys you enter in <code>omp</code> or <code>opencode</code> are copied into new VMs too; their OAuth
               logins are per VM. See <a href="#agents">Agents</a>.</li>
-            <li>Agents' <b>history</b> (Claude, omp, opencode sessions) lives outside the VM, under the project's name — it
-              survives Rebuild and Destroy, and a new project with the same name picks it up. Delete it under <a href="#agents">Agents</a>.</li>
+            <li>Agents' <b>history</b> (Claude, omp, opencode sessions) lives outside the VM, keyed to that project — it
+              survives Rebuild and Destroy, and is never handed to another project, even one with the same name. Delete it under <a href="#agents">Agents</a>.</li>
             <li>Set default VM CPU / memory / disk, global network rules and capabilities (such as WebSocket
               egress) in <a href="#settings">Settings</a>. The detail page plots live CPU, memory, disk and
               network over 3 minutes to 12 hours.</li>
@@ -192,7 +192,6 @@
         <form id="create-form" class="panel create-panel" hidden>
           <h2>New project</h2>
           <label>Name <input name="name" required placeholder="my-feature" pattern="[a-zA-Z0-9-]+"></label>
-          <p id="create-history" class="hint" hidden></p>
           <div class="seg" id="src-mode">
             <label class="seg-opt"><input type="radio" name="srcMode" value="local" checked><span>📁 Local folder</span></label>
             <label class="seg-opt"><input type="radio" name="srcMode" value="git"><span>⎇ Git repository</span></label>
@@ -608,8 +607,8 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
         <div id="agents-logins" class="vault-list"></div>
         <p id="agents-status" class="hint"></p>
         <h2 class="agents-h">Conversation history</h2>
-        <p class="hint vault-intro">Kept per project name and mounted into its VM; a project created again under the same name
-          gets it back. Deleting a project keeps it — delete it here.</p>
+        <p class="hint vault-intro">Kept per project and mounted only into that project's VM. Deleting a project keeps it,
+          but a new project — even one with the same name — starts with its own history. Delete it here.</p>
         <div id="agents-history" class="vault-list"></div>
       </section>
     </main>

@@ -19,7 +19,7 @@ import { flagsView, setFlag, wsEgressEnabled } from "../core/flags";
 import { baseImageToolchain } from "../core/toolchain";
 import { latestToolVersions, updateTool } from "../core/toolupdates";
 import { buildBaseImage } from "../core/baseimage";
-import { deleteHistory, listHistory } from "../core/history";
+import { deleteHistory, listHistory, liveHistoryKeys } from "../core/history";
 import { applyToRunning, forgetLogin, listLogins } from "../core/logins";
 import { claudeLogin, refreshClaude } from "../net/claudeoauth";
 import { createRule, deleteRule, isVaultRule, listRules, moveRule, createHeaderRule, deleteHeaderRule, listHeaderRules } from "../net/rules";
@@ -37,7 +37,6 @@ import { AuthError, authEnabled, clearCookie, crossOrigin, forwardTicket, login,
 import { FileError, commitStaged, deletePath, discardPaths, listStashes, stash, fileIndex, gitStatus, headFile, lastCommit, listBranches, listDir, makeDir, pushBranch, readFile, renamePath, stageFile, stagePaths, switchBranch, writeFile } from "../core/files";
 import { displayHostPath, isWindowsPath, normalizeHostPath, windowsPathToWsl, wslRoots } from "../core/wsl";
 
-const liveProjectNames = () => listProjects().map((p) => p.name);
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 
@@ -686,13 +685,12 @@ export function startServer() {
         // proxy cache hits/misses. Disabled counters report enabled: false.
         if (p === "/api/perf" && req.method === "GET") return json(perfSnapshot());
 
-        // agent history kept per project name (core/history.ts): what a new
-        // project of that name would get mounted
+        // agent history kept per project id (core/history.ts)
         if (p === "/api/history" && req.method === "GET") return json(listHistory());
 
-        // ---- agents: logins sadbox keeps, history per project name (Agents page)
+        // ---- agents: logins sadbox keeps, history per project id (Agents page)
         if (p === "/api/agents" && req.method === "GET") {
-          return json({ logins: listLogins(), history: listHistory(), liveNames: liveProjectNames() });
+          return json({ logins: listLogins(), history: listHistory(), liveKeys: liveHistoryKeys() });
         }
         if (p === "/api/agents/apply" && req.method === "POST") return json(await applyToRunning());
         if (p === "/api/agents/claude/refresh" && req.method === "POST") {
@@ -706,7 +704,7 @@ export function startServer() {
         }
         const hm = p.match(/^\/api\/agents\/history\/([^/]+)$/);
         if (hm && req.method === "DELETE") {
-          try { deleteHistory(decodeURIComponent(hm[1]), liveProjectNames()); } catch (e) { return json({ error: e instanceof Error ? e.message : String(e) }, 400); }
+          try { deleteHistory(decodeURIComponent(hm[1]), liveHistoryKeys()); } catch (e) { return json({ error: e instanceof Error ? e.message : String(e) }, 400); }
           return json({ ok: true });
         }
 
