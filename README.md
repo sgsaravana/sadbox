@@ -1063,8 +1063,14 @@ over vsock instead.
   point. The **Tools & apps** card below it has two sections: the agent tools
   (Claude Code, omp, opencode and Bun), checked against their latest releases
   with an **Update** button, and a **↻ Refresh** that re-probes the VM and
-  re-checks every latest release; and the optional apps that can be added. The
-  buttons along the top are **Terminal**, **Editor**, **Sync ▾** (once a folder
+  re-checks every latest release; and the optional apps that can be added.
+  The **Agent sessions** card lists the conversations in this project's history
+  store (Claude Code, omp, opencode) with their last use and working directory;
+  **Open** starts the VM first if it is stopped, then resumes that conversation
+  in a new tmux window. It is the first half of the session-restore plan
+  ([research/19](docs/research/19-session-restore.md)); restoring the whole
+  tmux layout is still to come.
+  The buttons along the top are **Terminal**, **Editor**, **Sync ▾** (once a folder
   is connected: *Pull to local* and *Push to VM*), **Power ▾** (*Stop* or
   *Restart* while running; **Start** when stopped) and **Manage ▾**
   (*Rebuild…* and *Destroy…*, each asking for confirmation). **Vault…** sits in
@@ -1342,6 +1348,8 @@ On a project's detail view these are three tabs of one **Access** card:
 | POST | `/api/projects/:id/start`, `…/stop`, `…/restart` | boot a stopped VM / shut a running one down / stop and boot it again (its disk is kept) |
 | POST | `/api/projects/:id/sync` | sync-back (`{force?: bool}` overwrites files changed in the folder) |
 | GET | `/api/projects/:id/term/links` | links currently on the project's terminal (wrapped URLs re-joined) |
+| GET | `/api/projects/:id/sessions` | the conversations in this project's history store (`{sessions, projectName, storeKey, legacy}`), newest first; read-only and works while the VM is stopped |
+| POST | `/api/projects/:id/sessions/open` | `{tool, sessionId}` — start the VM if stopped, then resume that conversation in a tmux window (refused unless the id is in this project's store) |
 | POST | `/api/projects/:id/rebuild` | destroy + recreate the VM from the project's original source (keeps vault access, net rules, agent history) |
 | GET | `/api/apps` | optional apps a VM can be given (`{apps}` — Blender) |
 | POST/DELETE | `/api/projects/:id/apps`, `…/apps/:appId` | install an optional app into the running VM (`{id}`) / remove it |

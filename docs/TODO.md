@@ -293,9 +293,10 @@ Built and on `main` (host-based routes):
         carries a marker naming its project; a new project of the same name
         never inherits it. Pre-v0.9 name-keyed stores move to the id on their
         next Rebuild or Destroy. Done on `feature/agent-session-restore`.
-  - [ ] **Session index + picker.** Read Claude/omp/opencode sessions from the
-        stores; a *Sessions* card opens any conversation in a terminal, even
-        with the VM stopped (2–3 days).
+  - [x] **Session index + picker.** `GET /api/projects/:id/sessions` reads
+        Claude/omp/opencode stores read-only; the *Agent sessions* card links
+        to a terminal that resumes the conversation (starting the VM first if
+        stopped). Built 2026-12-06 on `feature/agent-session-restore`.
   - [ ] **Workspace capture + restore.** tmux windows/panes/cwd captured every
         ~30 s and before stop; restored on start, agents resumed with
         `--resume` / `-r` / `-s` behind a setting (3–5 days).

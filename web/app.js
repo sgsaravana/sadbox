@@ -3,6 +3,10 @@ const $ = (s) => document.querySelector(s);
 // depend on the gesture, and an <a> always works.
 const terminalHref = (id, name) => `/terminal?id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}`;
 const editorHref = (id, name) => `/editor?id=${encodeURIComponent(id)}&name=${encodeURIComponent(name)}`;
+// a terminal tab that resumes one conversation: the terminal page does the
+// POST before it connects, so a stopped VM is started first (no popup races)
+const sessionHref = (id, name, tool, sessionId) =>
+  `${terminalHref(id, name)}&tool=${encodeURIComponent(tool)}&session=${encodeURIComponent(sessionId)}`;
 
 // A native <dialog> sits in the top layer, but mobile browsers still let the
 // page behind it scroll. Lock the page while any dialog is open, keeping the
@@ -2206,6 +2210,7 @@ function showDetailSkeleton() {
        <div class="detail-grid">${skeletonPanel(6) + skeletonPanel(5) + skeletonPanel(4)}</div>
      </div>
      <div id="detail-graph"></div>
+     <div id="detail-sessions"></div>
      <div class="detail-columns">
        <div id="detail-tools"></div>
        <div id="detail-conn"></div>
@@ -2670,6 +2675,7 @@ async function openDetail(id) {
   }, 5 * 60_000);
   openConnections(id);
   openNet(id);
+  openSessions(id);
   await renderDetail(id);
   // The page may have moved on while the (slow) details request was out — do
   // not start (or steal) polling for a project that is no longer shown.
@@ -3161,6 +3167,54 @@ function paintDetail(d) {
   refreshTruncTips(stats);
   paintResourceGraph(lastResource);
   if (d.state !== "running" || !d.toolchain || d.toolchain.some((t) => !t.version)) warmBaseToolchain();
+}
+
+// ---- agent sessions: recent conversations from this project's history store ----
+async function openSessions(id) {
+  const el = $("#detail-sessions");
+  if (!el) return;
+  el.innerHTML = `<div class="panel net-panel">
+    <div class="net-head"><h3>Agent sessions</h3><span class="hint">reading this project's history…</span></div>
+  </div>`;
+  let data;
+  try {
+    data = await api(`/api/projects/${id}/sessions`);
+  } catch (e) {
+    if (el.isConnected) el.innerHTML = `<div class="panel net-panel">
+      <div class="net-head"><h3>Agent sessions</h3></div>
+      <div class="empty">${escapeHtml(e.message)}</div></div>`;
+    return;
+  }
+  if (location.hash !== `#project/${id}`) return; // the page moved on meanwhile
+  const name = data.projectName || (lastDetail?.id === id ? lastDetail.name : id);
+  const sessions = data.sessions || [];
+  const shortCwd = (s) => String(s || "").replace(/^\/home\/agent\/?/, "~/");
+  el.innerHTML = `<div class="panel net-panel">
+    <div class="net-head">
+      <h3>Agent sessions</h3>
+      <span class="hint">${sessions.length
+        ? `${sessions.length} conversation${sessions.length === 1 ? "" : "s"} in this project's history`
+        : "this project's history store is empty"}</span>
+      <span class="grow"></span>
+      <button type="button" class="mini" data-sessions-refresh title="Read the store again">↻ Refresh</button>
+    </div>
+    ${data.legacy ? `<p class="hint">This store is from before history was keyed by project id. It moves to this project's id on its next Rebuild or Destroy.</p>` : ""}
+    ${sessions.length ? `<div class="app-list">${sessions.map((s) => `
+      <div class="app-row">
+        <div class="app-what">
+          <b title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</b>
+          <span class="tbadge">${escapeHtml(TOOL_NAMES[s.tool] || s.tool)}</span>
+          <div class="hint">${escapeHtml(shortCwd(s.cwd))} · last used ${escapeHtml(agentWhen(s.updatedAt))}</div>
+        </div>
+        <div class="app-state">
+          <a class="mini" href="${sessionHref(id, name, s.tool, s.id)}" target="_blank" rel="noopener"
+             data-tip="Open a terminal and resume this conversation; the VM starts first if it is stopped">Open ↗</a>
+        </div>
+      </div>`).join("")}</div>`
+      : `<div class="empty">No conversations yet — run <code>claude</code>, <code>omp</code> or <code>opencode</code> in the Terminal. A Rebuild keeps them.</div>`}
+    <p class="hint">Open starts the VM if it is stopped, then resumes the conversation in a new tmux window. Conversations are read from this project's own history store.</p>
+  </div>`;
+  el.onclick = (e) => { if (e.target.closest("[data-sessions-refresh]")) openSessions(id); };
 }
 
 // ---- access: named routes, port forwards and project links in one card ----

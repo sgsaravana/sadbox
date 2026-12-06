@@ -1,9 +1,10 @@
 # Session restore — returning to the agent workspace after a restart
 
-> **Status: proposed 2026-12-06.** Branch `feature/agent-session-restore`.
-> Step 0 — conversation history keyed by project id instead of project name —
-> is built on that branch. The session index, picker and workspace restore are
-> designed here, not built yet. Companion: [13-agent-sessions.md](13-agent-sessions.md)
+> **Status: Phase 1 built 2026-12-06.** Branch `feature/agent-session-restore`.
+> Step 0 (conversation history keyed by project id) and Phase 1 (the session
+> index and picker, with a terminal URL that resumes a conversation) are built.
+> The tmux workspace capture/restore and the Linux CH snapshot are designed
+> here, not built. Companion: [13-agent-sessions.md](13-agent-sessions.md)
 > (where each agent keeps its history, and how it is mounted).
 
 ## The brief
@@ -171,7 +172,7 @@ Phase 2.
 | Phase | Work | Effort | Value |
 |---|---|---|---|
 | 0 | History keyed by project id + isolation (`history_key`, marker, legacy move) | **built on this branch** | A VM can never be handed another's conversations |
-| 1 | Session index + picker (`GET /api/projects/:id/sessions`, *Sessions* card) | 2–3 days | Resume any conversation, even with the VM stopped |
+| 1 | Session index + picker (`GET /api/projects/:id/sessions`, *Sessions* card) | **built** (2026-12-06) | Resume any conversation, even with the VM stopped |
 | 2 | Capture tmux layout + restore on start (setting) | 3–5 days | The workspace comes back after a restart |
 | 3 | Optional auto-resume of agent panes on start | 1–2 days | No clicks after a restart |
 | 4 | CH snapshot spike (Linux), only if mid-turn continuity matters | 2–3 days spike | True suspend; never on macOS |
@@ -322,6 +323,62 @@ redraws on resume; that is the intended continuity.
 - No shell history, no stored command strings, no secrets in snapshots.
 - History stores keep the existing `lstat`/symlink checks; the marker adds
   identity.
+
+## As built — Phase 1 (session index + picker)
+
+**`src/core/sessions.ts`**
+
+- `listAgentSessions(project)` reads only that project's store (the id, or a
+  legacy name), never another's. It returns
+  `{sessions, projectName, storeKey, legacy}`, newest first, capped at 40.
+- **Claude**: `claude/projects/<slug>/<uuid>.jsonl`; the title is the first
+  `summary`, else the first user message; cwd comes from the transcript.
+- **omp**: `omp/sessions/<bucket>/<timestamp>_<id>.jsonl`; reads the fixed
+  title slot, then the `type: "session"` header (`id`, `cwd`, `title`), then
+  the first user message. The filename's id suffix is the resume key.
+- **opencode**: `opencode/db/opencode.db` read-only (`bun:sqlite`), top-level
+  `session` rows ordered by `time_updated`, archived and child sessions
+  filtered. A locked or older DB yields no sessions, not an error.
+- Only 96 KB of each transcript is read, and only the newest files per bucket,
+  so a large store does not turn the page into a scan.
+- A cwd outside the guest home (or with `..`) falls back to the workdir; an id
+  must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, so a transcript name can
+  never become a shell word or a tmux target.
+- `openAgentSession(projectId, tool, sessionId)` re-resolves the index and
+  refuses any id it does not find (no caller-supplied command). It starts the
+  VM when it is stopped, ensures the tmux session, then either selects the
+  conversation's existing window (`agent-<tool>-<hash>`) or creates one in the
+  saved cwd and types the fixed resume command (`claude -r`, `omp --resume`,
+  `opencode -s`). It does not use `omp --restore`.
+
+**API** (`src/api/http.ts`)
+
+- `GET /api/projects/:id/sessions` — read-only, works while stopped.
+- `POST /api/projects/:id/sessions/open` `{tool, sessionId}` — 404 when the
+  id is not in the store, 400 for a bad tool/id or a VM that will not start.
+
+**UI**
+
+- The project page has an **Agent sessions** card (`#detail-sessions`), loaded
+  once when the detail opens, with a **↻ Refresh**. Each row shows the tool,
+  title, cwd and last use, and links to
+  `/terminal?id=…&tool=…&session=…`.
+- The terminal page, when given `tool` and `session`, POSTs `sessions/open`
+  **before** connecting the WebSocket: a stopped VM is started, the window is
+  selected, then the terminal attaches and shows it. A plain Terminal tab is
+  unchanged and still gets the 4010 "start VM" path.
+- The link is a real `<a target="_blank">`, so mobile popup rules do not apply;
+  the resume work happens on the terminal page.
+
+**Tests**: `src/core/sessions.test.ts` (all three parsers, isolation between
+projects, legacy store, cwd/id validation, command/window construction, open
+refuses an unknown id) and `src/api/sessions.test.ts` (auth, listing,
+opening).
+
+**Not built yet**: the tmux layout snapshot and restore on start (Phase 2),
+auto-resume (Phase 3), and the CH snapshot spike (Phase 4). Phase 2 still needs
+the per-pane mapping (which running process owns which conversation); Phase 1's
+index supplies the ids but not the pane association.
 
 ## Failure modes
 

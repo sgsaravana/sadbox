@@ -20,6 +20,7 @@ import { baseImageToolchain } from "../core/toolchain";
 import { latestToolVersions, updateTool } from "../core/toolupdates";
 import { buildBaseImage } from "../core/baseimage";
 import { deleteHistory, listHistory, liveHistoryKeys } from "../core/history";
+import { listAgentSessions, openAgentSession } from "../core/sessions";
 import { applyToRunning, forgetLogin, listLogins } from "../core/logins";
 import { claudeLogin, refreshClaude } from "../net/claudeoauth";
 import { createRule, deleteRule, isVaultRule, listRules, moveRule, createHeaderRule, deleteHeaderRule, listHeaderRules } from "../net/rules";
@@ -315,6 +316,24 @@ export function startServer() {
         m = p.match(/^\/api\/projects\/([\w-]+)\/details$/);
         if (m && req.method === "GET") {
           return json(await projectDetails(m[1], { refresh: url.searchParams.get("refresh") === "1" }));
+        }
+        // the conversations in this project's history store (read-only), and
+        // opening one in the VM (start it if stopped, resume in a tmux window)
+        m = p.match(/^\/api\/projects\/([\w-]+)\/sessions$/);
+        if (m && req.method === "GET") {
+          const pj = getProject(m[1]);
+          if (!pj) return json({ error: "project not found" }, 404);
+          return json(listAgentSessions(pj));
+        }
+        m = p.match(/^\/api\/projects\/([\w-]+)\/sessions\/open$/);
+        if (m && req.method === "POST") {
+          const b = await req.json().catch(() => ({}));
+          try {
+            return json(await openAgentSession(m[1], (b as { tool?: unknown }).tool, (b as { sessionId?: unknown }).sessionId));
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            return json({ error: msg }, /not found in this project/.test(msg) ? 404 : 400);
+          }
         }
         // workdir copies this machine keeps (a rebuild or a destroy makes one,
         // a stop refreshes it) and putting one back into the VM
