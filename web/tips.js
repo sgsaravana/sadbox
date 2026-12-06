@@ -47,6 +47,8 @@
         overflow-wrap: anywhere; box-shadow: 0 10px 28px #000a;
         pointer-events: none;
       }
+      /* a grouped menu explains itself: its own bubble would cover the items */
+      .menu-wrap button:disabled[data-tip]:hover::after { display: none; }
     `;
     document.head.appendChild(style);
     document.body.appendChild(tip);
@@ -133,6 +135,10 @@
     const el = target.closest?.(`[${ATTR}]`);
     if (!el) return null;
     if (el.classList.contains("has-tip")) return null;
+    // A grouped menu (Sync / Power / Manage) already explains itself, item by
+    // item. Its trigger's long tip lands on top of the open list (or above it,
+    // where the panel clips it), so no tooltip is drawn anywhere inside one.
+    if (el.closest(".menu-wrap")) return null;
     if (el.closest("#sidenav") && el.matches(".nav-item, .nav-sub, .nav-collapse")) return null;
     if (el.matches(":disabled")) return null; // CSS bubble above
     return el;
