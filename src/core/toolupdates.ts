@@ -58,24 +58,46 @@ export async function latestToolVersions(force = false): Promise<LatestTool[]> {
   return data;
 }
 
-const UPDATES: Record<string, { label: string; command: string }> = {
+const UPDATES: Record<string, { label: string; command: (version: string) => string }> = {
   claude: {
     label: "Claude Code",
-    command: `if command -v claude >/dev/null 2>&1; then unset DISABLE_AUTOUPDATER; claude update; else curl -fsSL https://claude.ai/install.sh | bash; fi`,
+    command: (version) => version
+      ? `curl -fsSL https://claude.ai/install.sh | bash -s ${version}`
+      : `if command -v claude >/dev/null 2>&1; then unset DISABLE_AUTOUPDATER; claude update; else curl -fsSL https://claude.ai/install.sh | bash; fi`,
   },
-  omp: { label: "omp", command: "bun install -g @oh-my-pi/pi-coding-agent@latest" },
-  opencode: { label: "opencode", command: "bun install -g opencode-ai@latest" },
-  bun: { label: "Bun", command: "bun upgrade" },
+  omp: { label: "omp", command: (version) => `bun install -g @oh-my-pi/pi-coding-agent@${version || "latest"}` },
+  opencode: { label: "opencode", command: (version) => `bun install -g opencode-ai@${version || "latest"}` },
+  bun: {
+    label: "Bun",
+    command: (version) => version
+      ? `curl -fsSL https://bun.com/install | bash -s "bun-v${version}"`
+      : "bun upgrade",
+  },
 };
+
+/** A version a pin or an update request may name: empty means latest, and
+ *  anything else must be a plain version token (never shell input). */
+export function cleanToolVersion(v: unknown): string {
+  const s = String(v ?? "").trim();
+  if (!s) return "";
+  if (s.length > 40 || !/^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(s)) {
+    throw new Error(`not a version: ${JSON.stringify(s)} (use a number like 1.4.5, or leave it empty for latest)`);
+  }
+  return s;
+}
 
 const busy = new Set<string>(); // project ids with an update running
 
 /** Update one agent tool inside its running VM, then probe the new versions.
- *  The VM's egress rules apply: the known hosts are allowed by default, and
- *  anything else waits for an approval on the project page. */
-export async function updateTool(projectId: string, key: string): Promise<{ ok: true; tools: unknown }> {
+ *  With `version`, that release is installed instead of the latest (Settings →
+ *  Base image uses this to apply a pin). The VM's egress rules apply: the known
+ *  hosts are allowed by default, and anything else waits for an approval on the
+ *  project page. */
+export async function updateTool(projectId: string, key: string, version?: unknown): Promise<{ ok: true; tools: unknown }> {
   const spec = UPDATES[key];
   if (!spec) throw new Error(`unknown updatable tool: ${key}`);
+  // the installers take a bare version; a leading "v" is a common way to write one
+  const want = cleanToolVersion(version).replace(/^v(?=\d)/i, "");
   const p = getProject(projectId);
   if (!p || p.state === "destroyed") throw new Error("project not found");
   const ref = refFor(p.name);
@@ -85,7 +107,7 @@ export async function updateTool(projectId: string, key: string): Promise<{ ok: 
   try {
     const env = `[ -f ${config.guestNetEnvFile} ] && . ${config.guestNetEnvFile}; ` +
       `export CI=1 PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.nvm/current/bin:$PATH"; `;
-    const r = await driver.exec(ref, ["sh", "-c", env + spec.command], { timeoutMs: TOOL_UPDATE_MS });
+    const r = await driver.exec(ref, ["sh", "-c", env + spec.command(want)], { timeoutMs: TOOL_UPDATE_MS });
     if (r.exitCode !== 0) {
       const out = redactLog((r.stderr || r.stdout || "").trim()).slice(-2_000);
       throw new Error(`${spec.label} update failed (exit ${r.exitCode}): ${out || "no output"}`);

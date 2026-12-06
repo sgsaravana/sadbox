@@ -84,8 +84,9 @@ export interface ImageStore {
   recipe(image: string): Promise<string | null | undefined>;
   /** Build `image` from a Dockerfile in `contextDir`, labelled with `recipe`.
    *  `inherit` shows the build on this terminal; otherwise its tail is in the
-   *  error. */
-  build(contextDir: string, image: string, recipe: string, opts?: { inherit?: boolean }): Promise<void>;
+   *  error. `args` are extra `--build-arg` values (the tool versions pinned in
+   *  Settings). */
+  build(contextDir: string, image: string, recipe: string, opts?: { inherit?: boolean; args?: Record<string, string> }): Promise<void>;
   /** Run a shell snippet once against the image, in something thrown away
    *  afterwards (the toolchain probe for the new-project form). */
   probe(image: string, shellCmd: string): Promise<ExecResult>;

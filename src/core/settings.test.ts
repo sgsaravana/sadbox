@@ -1,0 +1,35 @@
+import { describe, expect, test } from "bun:test";
+import { BASE_TOOL_DEFAULTS, cleanBaseTools, getSettings, updateSettings } from "./settings";
+
+describe("base image version pins", () => {
+  test("nothing pinned means latest (LTS for node), with the nvm release it ships", () => {
+    const tools = getSettings().baseTools;
+    expect(tools.bun).toBe("");
+    expect(tools.node).toBe("");
+    expect(tools.nvm).toBe("v0.40.8");
+  });
+
+  test("a pin is saved and read back, and a blank clears it", () => {
+    updateSettings({ baseTools: { ...getSettings().baseTools, claude: "2.1.3", node: "24.11.0" } });
+    expect(getSettings().baseTools).toMatchObject({ claude: "2.1.3", node: "24.11.0" });
+    updateSettings({ baseTools: { ...getSettings().baseTools, claude: "", node: "" } });
+    expect(getSettings().baseTools.claude).toBe("");
+    expect(getSettings().baseTools.node).toBe("");
+  });
+
+  test("a value that is not a plain version token is refused", () => {
+    expect(() => updateSettings({ baseTools: { ...BASE_TOOL_DEFAULTS, bun: "1.4.5; rm -rf /" } }))
+      .toThrow(/not a version/);
+    expect(() => updateSettings({ baseTools: { ...BASE_TOOL_DEFAULTS, opencode: "$(whoami)" } }))
+      .toThrow(/not a version/);
+  });
+
+  test("an empty nvm pin keeps the release the image ships with", () => {
+    expect(cleanBaseTools({ nvm: "" }).nvm).toBe(BASE_TOOL_DEFAULTS.nvm);
+  });
+
+  test("a leading v is dropped for the tools whose installers reject it, kept for nvm", () => {
+    expect(cleanBaseTools({ claude: "v2.1.3", bun: "v1.4.5", nvm: "0.40.8" }))
+      .toMatchObject({ claude: "2.1.3", bun: "1.4.5", nvm: "v0.40.8" });
+  });
+});

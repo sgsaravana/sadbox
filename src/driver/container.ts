@@ -293,9 +293,9 @@ const images: ImageStore = {
 
   async build(contextDir, image, recipe, opts) {
     // not --quiet: on container 1.4.1 a quiet build never finishes
-    await runBuild([BIN, "build", "--progress", "plain", "-t", image,
-      "--build-arg", `VERSION=${VERSION}`,
-      "--label", `${RECIPE_LABEL}=${recipe}`, contextDir],
+    const args = ["build", "--progress", "plain", "-t", image, "--build-arg", `VERSION=${VERSION}`];
+    for (const [key, value] of Object.entries(opts?.args ?? {})) args.push("--build-arg", `${key}=${value}`);
+    await runBuild([BIN, ...args, "--label", `${RECIPE_LABEL}=${recipe}`, contextDir],
       "base image build", opts?.inherit);
     recipeCache.delete(image); // the label changed
   },

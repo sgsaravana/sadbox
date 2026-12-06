@@ -547,6 +547,21 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
         </div>
 
         <div class="panel" style="margin-top:16px">
+          <h2>Base image</h2>
+          <p class="hint">The tools baked into the image every new VM boots from. Leave a field empty for the
+            latest release when the image is built (the LTS line for Node.js). <b>Rebuild image</b> builds
+            those versions now; existing VMs keep their own copy until a Rebuild, or use
+            <b>Apply pins to running VMs</b> for the agent tools.</p>
+          <div id="settings-base-tools" class="base-tool-list"></div>
+          <p id="settings-base-status" class="hint"></p>
+          <div class="row">
+            <button type="button" id="settings-base-save" class="primary">Save versions</button>
+            <button type="button" id="settings-base-build">Rebuild image</button>
+            <button type="button" id="settings-base-apply">Apply pins to running VMs</button>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top:16px">
           <h2>Network allow / deny list</h2>
           <p class="hint">Global egress rules applied to every VM. Block wins over allow; a host
             with no matching rule prompts for approval on first use. Per-project rules and header

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { ensureBaseImage, recipeHash } from "./baseimage";
+import { getSettings, updateSettings } from "./settings";
 import { __resetImageCacheForTest } from "../driver/container";
 
 const builds = () => {
@@ -30,5 +31,16 @@ describe("ensureBaseImage", () => {
     const before = builds();
     await Promise.all([ensureBaseImage(), ensureBaseImage(), ensureBaseImage()]);
     expect(builds()).toBe(before + 1);
+  });
+
+  test("a version pin changes the recipe, so the next create rebuilds", async () => {
+    __resetImageCacheForTest();
+    const settings = getSettings();
+    const before = await recipeHash();
+    updateSettings({ baseTools: { ...settings.baseTools, bun: "1.4.5" } });
+    const pinned = await recipeHash();
+    expect(pinned).not.toBe(before);
+    updateSettings({ baseTools: settings.baseTools });
+    expect(await recipeHash()).toBe(before);
   });
 });
