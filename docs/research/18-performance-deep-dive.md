@@ -368,10 +368,10 @@ Other lifecycle costs:
   so KVM starts 7 `virtiofsd` processes and both KVM and vz replay **7
   sequential mounts** on every boot (`kvm/index.ts:141-145,174-176`,
   `vz/index.ts:160-161,204-206`). One shared root would cut that to one.
-- `historyOf(name)` recursively `lstat`s the whole history store on **every
-  create** (`projects.ts:599` → `history.ts:199-239`), and `listHistory()` does
-  it for every project on `/api/agents` and `/api/history`. Cache sizes by
-  mtime/TTL.
+- `historyOf(key)` recursively `lstat`s the whole history store, and
+  `listHistory()` does it for every project on `/api/agents` and `/api/history`.
+  (The create-time call was removed when history moved to project-id keys;
+  caching sizes by mtime/TTL is still the fix for the list paths.)
 - The base image is built in five unpinned network layers (Bun, Claude, omp,
   opencode, Node/nvm — `images/base/Dockerfile:21-41`), so changing an early
   layer re-downloads all of them. The disk build copies the whole rootfs with

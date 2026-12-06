@@ -42,11 +42,14 @@ describe("/api/agents", () => {
   test("logins (never their values) and history", async () => {
     saveClaudeLogin({ accessToken: "sk-ant-oat01-" + "S".repeat(80), refreshToken: "sk-ant-ort01-" + "T".repeat(80), expiresAt: Date.now() + 36e5 }, "proj-agapi");
     store("old-thing");
+    store("proj-agapi"); // a name-keyed store: a live project's id is what counts
     const r = await call("GET", "/api/agents");
     expect(r.body.logins).toEqual([expect.objectContaining({ tool: "claude", provider: "claude.ai", kind: "oauth", shared: "placeholders", fromProject: "proj-agapi" })]);
     expect(JSON.stringify(r.body)).not.toContain("SSSS");
     expect(r.body.history.map((h: any) => h.name)).toContain("old-thing");
-    expect(r.body.liveNames).toContain("proj-agapi");
+    expect(r.body.history.find((h: any) => h.key === "proj-agapi").legacy).toBe(true);
+    expect(r.body.liveKeys).toContain("agapi");
+    expect(r.body.liveKeys).not.toContain("proj-agapi");
   });
 
   test("forget a login", async () => {
@@ -55,13 +58,15 @@ describe("/api/agents", () => {
     expect((await call("DELETE", "/api/agents/logins/claude/claude.ai")).status).toBe(404);
   });
 
-  test("delete history — not a live project's", async () => {
-    store("old-thing"); store("proj-agapi");
+  test("delete history — not a live project's, and never by name", async () => {
+    store("old-thing"); store("agapi"); store("proj-agapi");
     expect((await call("DELETE", "/api/agents/history/old-thing")).body).toEqual({ ok: true });
     expect(existsSync(join(historyRoot(), "old-thing"))).toBe(false);
-    const live = await call("DELETE", "/api/agents/history/proj-agapi");
+    const live = await call("DELETE", "/api/agents/history/agapi");
     expect(live.status).toBe(400);
     expect(live.body.error).toMatch(/destroy it first/);
+    // a legacy name-keyed folder is not the live project's key
+    expect((await call("DELETE", "/api/agents/history/proj-agapi")).body).toEqual({ ok: true });
     expect((await call("DELETE", "/api/agents/history/Bad_Name")).status).toBe(400);
   });
 

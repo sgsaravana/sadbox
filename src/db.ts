@@ -74,7 +74,7 @@ if (refsOldTable("secrets") || refsOldTable("project_secrets")) {
 // Bump when createSchema() gains a table, column or index. An existing
 // database then applies the DDL once and records it in PRAGMA user_version,
 // so every later start pays a single PRAGMA read instead of ~30 statements.
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 const schemaVersion = db.query<{ user_version: number }, []>("PRAGMA user_version")
   .get()?.user_version ?? 0;
 
@@ -116,6 +116,11 @@ function createSchema(): void {
     // history_mounted: 1 = the VM was created with the project's agent history
     // mounted (research/13, A2); 0 = an older VM that keeps it on its own disk
     ["history_mounted", "history_mounted INTEGER NOT NULL DEFAULT 0"],
+    // history_key: the folder under agents/history that holds this project's
+    // history. NULL = its own id (new projects, research/19). A pre-v0.9 row
+    // keeps its old project-name folder until the VM is next rebuilt or
+    // destroyed, when core/history.ts moves it to the id.
+    ["history_key", "history_key TEXT"],
     // empty: 1 = created with neither a folder nor a git remote — the VM starts
     // with an empty workdir and repositories are cloned into it from the terminal
     ["empty", "empty INTEGER NOT NULL DEFAULT 0"],
@@ -474,6 +479,14 @@ function createSchema(): void {
 if (schemaVersion < SCHEMA_VERSION) {
   db.transaction(() => {
     createSchema();
+    // Version 3 keys agent history by project id instead of project name: a
+    // store can only ever be mounted into the one VM that owns the id. Rows
+    // whose VM already has a name-keyed store mounted keep that key until the
+    // VM is rebuilt or destroyed — renaming it under a running VM would break
+    // the mounts its backend recorded at create. core/history.ts adopts it then.
+    if (schemaVersion < 3) {
+      db.run("UPDATE projects SET history_key = name WHERE history_mounted = 1 AND history_key IS NULL");
+    }
     db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   })();
 }

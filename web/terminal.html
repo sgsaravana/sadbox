@@ -131,6 +131,10 @@
     const params = new URLSearchParams(location.search);
     const projectId = params.get("id");
     const name = params.get("name") || projectId;
+    // a terminal opened for one conversation: resume it (and start the VM, if
+    // it is stopped) before attaching, then show the window it selected
+    const openTool = params.get("tool");
+    const openSession = params.get("session");
     document.title = `${name} — sadbox`;
 
     const term = new Terminal({
@@ -433,7 +437,28 @@
     term.onBinary((d) => { sendWs(Uint8Array.from(d, (c) => c.charCodeAt(0))); });
     term.onResize(({ cols, rows }) => { sendWs(JSON.stringify({ type: "resize", cols, rows })); });
     addEventListener("resize", () => fit.fit());
-    connect();
+
+    // A session link opens the conversation first: the supervisor starts a
+    // stopped VM, creates/selects the tmux window and types the resume command.
+    // Only then attach, so a stopped VM does not bounce through the 4010 path.
+    async function openConversation() {
+      if (!openSession) return true;
+      term.write("\r\n\x1b[90m[opening this conversation…]\x1b[0m\r\n");
+      try {
+        const r = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sessions/open`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ tool: openTool, sessionId: openSession }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+        return true;
+      } catch (e) {
+        term.write(`\x1b[31mCould not open the conversation: ${e.message}\x1b[0m\r\n`);
+        return false;
+      }
+    }
+    openConversation().then((ok) => { if (ok) connect(); });
 
     // --- links on screen -----------------------------------------------------
     // Selecting a long URL out of a full-screen program is unreliable (it is

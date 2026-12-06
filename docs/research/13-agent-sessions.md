@@ -230,3 +230,27 @@ stand-in token server; F.5 did the refresh by hand).
 7. Docs and the home page's "Good to know". ✓ README (Vaults, Agent logins,
    Agent history, env files, Push to VM, API, limitations), home page tips
    and feature cards, research index.
+
+## Update 2026-12-06 — history is keyed by project id, not name
+
+A2's name keying meant a project destroyed and recreated under the same name
+got the old conversations back. That is no longer wanted: a store must belong
+to one VM, and a new project — even one with the same name — must start with
+its own. The owner asked for this before session restore
+([19-session-restore.md](19-session-restore.md)).
+
+| # | Decision | Why |
+|---|---|---|
+| A8 | The store is `~/.sadbox/agents/history/<project-id>/`, and only that project row can mount it. A new project never looks at a name-keyed folder. | One store, one VM. A recreated name is a different project. |
+| A9 | A `.sadbox-history.json` marker at the store root names its project. `prepareHistory()` refuses a store whose marker names another project. | A folder copied or renamed into the wrong place cannot be mounted. |
+| A10 | `projects.history_key` (schema v3) is `NULL` for new rows (use the id). A pre-v0.9 row whose VM had history mounted keeps its old **name** until its next Rebuild or Destroy, when `adoptHistory()` moves the folder to the id and clears the key. A row with history on its own disk already copies out to the id. | Renaming a folder under a running VM breaks the mounts its backend recorded at create; lazy migration keeps old VMs startable. |
+| A11 | The Agents page deletes by store key; `liveHistoryKeys()` refuses a key a live project has mounted. The create form's "history from an earlier name" hint is gone. | No by-name inheritance, no accidental delete of a mounted store. |
+
+**What this supersedes:** A1/A2's `<project-name>` path, A3's copy-out target
+(now always the id), A6's create-form hint, and the README/API wording that
+promised history to "a new project of the same name".
+
+**Tests:** `src/core/history.test.ts` (separate stores for two projects of the
+same name; marker mismatch refused; legacy adoption), `historyrescue.test.ts`
+(a legacy store moves on Destroy and a later same-name project does not get
+it), `src/api/agents.test.ts` (`liveKeys`, delete by key).

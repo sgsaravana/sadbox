@@ -169,8 +169,11 @@
               refreshes it; every VM gets placeholders only, swapped for the real token on calls to Claude's API.
               API keys you enter in <code>omp</code> or <code>opencode</code> are copied into new VMs too; their OAuth
               logins are per VM. See <a href="#agents">Agents</a>.</li>
-            <li>Agents' <b>history</b> (Claude, omp, opencode sessions) lives outside the VM, under the project's name — it
-              survives Rebuild and Destroy, and a new project with the same name picks it up. Delete it under <a href="#agents">Agents</a>.</li>
+            <li>Agents' <b>history</b> (Claude, omp, opencode sessions) lives outside the VM, keyed to that project — it
+              survives Rebuild and Destroy, and is never handed to another project, even one with the same name. Delete it under <a href="#agents">Agents</a>.
+              A project's <b>Agent Sessions (N)</b> button opens every conversation in its history and resumes one in a
+              terminal; with workspace restore on (Settings), a Start also recreates the tmux windows, panes and cwds,
+              and with agent resume on it opens each conversation in its old pane (nothing is sent to it).</li>
             <li>Set default VM CPU / memory / disk, global network rules and capabilities (such as WebSocket
               egress) in <a href="#settings">Settings</a>. The detail page plots live CPU, memory, disk and
               network over 3 minutes to 12 hours.</li>
@@ -192,7 +195,6 @@
         <form id="create-form" class="panel create-panel" hidden>
           <h2>New project</h2>
           <label>Name <input name="name" required placeholder="my-feature" pattern="[a-zA-Z0-9-]+"></label>
-          <p id="create-history" class="hint" hidden></p>
           <div class="seg" id="src-mode">
             <label class="seg-opt"><input type="radio" name="srcMode" value="local" checked><span>📁 Local folder</span></label>
             <label class="seg-opt"><input type="radio" name="srcMode" value="git"><span>⎇ Git repository</span></label>
@@ -520,8 +522,8 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
       <section id="view-settings" class="view" hidden>
         <div class="section-head"><h1>Settings</h1></div>
         <div class="panel">
-          <h2>Default VM resources</h2>
-          <p class="hint">Applied to every new project. Changing these does not affect existing projects.</p>
+          <h2>Defaults</h2>
+          <p class="hint">CPU, memory and disk apply to new projects. Workspace restore applies the next time any VM starts.</p>
           <form id="settings-form">
             <div class="field-row">
               <label>CPUs
@@ -531,6 +533,14 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
               <label>Disk (GB)
                 <input name="defaultDiskGB" type="number" min="1" max="500" step="1" required></label>
             </div>
+            <label class="hint" style="display:flex;align-items:center;gap:8px;margin:12px 0 6px">
+              <input name="restoreWorkspace" type="checkbox">
+              Restore each VM's terminal workspace — its tmux windows, panes and working directories — when it starts
+            </label>
+            <label class="hint" style="display:flex;align-items:center;gap:8px;margin:0 0 12px">
+              <input name="resumeAgents" type="checkbox">
+              Resume the agents in their restored panes (a conversation opens; nothing is sent to it)
+            </label>
             <div class="row">
               <button type="submit" class="primary">Save</button>
               <span id="settings-status" class="hint"></span>
@@ -608,8 +618,8 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
         <div id="agents-logins" class="vault-list"></div>
         <p id="agents-status" class="hint"></p>
         <h2 class="agents-h">Conversation history</h2>
-        <p class="hint vault-intro">Kept per project name and mounted into its VM; a project created again under the same name
-          gets it back. Deleting a project keeps it — delete it here.</p>
+        <p class="hint vault-intro">Kept per project and mounted only into that project's VM. Deleting a project keeps it,
+          but a new project — even one with the same name — starts with its own history. Delete it here.</p>
         <div id="agents-history" class="vault-list"></div>
       </section>
     </main>
@@ -714,6 +724,19 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
         <button type="button" id="restore-go" class="primary">Restore</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="sessions-dialog">
+    <div class="picker-head">
+      <strong id="sessions-title">Agent sessions</strong>
+      <button type="button" id="sessions-close">✕</button>
+    </div>
+    <p class="hint" id="sessions-hint"></p>
+    <div id="sessions-list" class="sessions-list"></div>
+    <div class="row picker-foot">
+      <span id="sessions-status" class="hint"></span>
+      <button type="button" id="sessions-refresh" class="mini">↻ Refresh</button>
+    </div>
   </dialog>
 
   <dialog id="gitremote">

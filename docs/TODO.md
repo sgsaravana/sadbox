@@ -51,8 +51,9 @@ database copies on a timer. The sections below are ordered most useful first.
       demand, and on changes to the driver, the guest agent or the images. The
       label can be `macos-15-intel` if `macos-26-intel` is not offered.
 - [ ] **Test agent history directly.** Add a check to `test/e2e-linux.ts`:
-      history written in the VM appears on the host, and a new project with the
-      same name gets it back. Today the compose run only shows the mounts
+      history written in the VM appears on the host under the project's id, and
+      a new project with the same name does **not** get it. Today the compose
+      run only shows the mounts
       succeed (`sharedMount` is off on the native CI runner: uid 1001, and
       Ubuntu's virtiofsd can't translate ids).
 - [ ] **One contract suite for all three drivers** (`container`, `kvm`, `vz`)
@@ -286,6 +287,27 @@ Built and on `main` (host-based routes):
 
 ## Feature backlog
 
+- [ ] **Session restore** — return to the agent workspace after a VM restart
+      ([research/19](research/19-session-restore.md)).
+  - [x] **History keyed by project id.** A store is `agents/history/<id>` and
+        carries a marker naming its project; a new project of the same name
+        never inherits it. Pre-v0.9 name-keyed stores move to the id on their
+        next Rebuild or Destroy. Done on `feature/agent-session-restore`.
+  - [x] **Session index + picker.** `GET /api/projects/:id/sessions` reads
+        Claude/omp/opencode stores read-only; the *Agent sessions* card links
+        to a terminal that resumes the conversation (starting the VM first if
+        stopped). Built 2026-12-06 on `feature/agent-session-restore`.
+  - [x] **Workspace capture + restore.** tmux windows/panes/cwd captured every
+        ~30 s and before stop; on start the layout is recreated (agent panes
+        return as shells in their old cwd). Built 2026-12-06; *Settings →
+        Restore each VM's terminal workspace* (default on).
+  - [x] **Auto-resume on start.** With *Resume the agents in their restored
+        panes* on (default), each restored agent pane runs its resume command;
+        the picker selects that pane instead of opening a second instance.
+        Built 2026-12-07.
+  - [ ] **CH snapshot spike (Linux only).** Pause/snapshot/restore for true
+        suspend; settle virtiofsd and vsock reconnect first (2–3 days spike,
+        then a separate decision).
 - [x] **Outbound WebSockets through the proxy.** `wss://` only, through the same
       classification as HTTPS: a protocol-scoped rule per host, a per-project
       grant (1 h cap), and continuous authorization (a socket is re-checked every
@@ -313,8 +335,8 @@ Built and on `main` (host-based routes):
       which can't reflink. Try a qcow2 overlay on the shared image disk, if
       Cloud Hypervisor's qcow2 support handles backing files.
 - [ ] **Non-root-less virtiofs detection.** Agent history is mounted only with
-      virtiofsd 1.11+ (or a uid-1000 host); without it a new VM of the same name
-      starts without history. Either bundle a mapping virtiofsd or copy history
+      virtiofsd 1.11+ (or a uid-1000 host); without it a new VM starts without
+      its history mounted. Either bundle a mapping virtiofsd or copy history
       in/out through the agent on every lifecycle.
 - [ ] **Windows one-click installer / distro image.** Today the beta needs
       `install.sh` run inside WSL by hand.

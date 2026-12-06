@@ -85,8 +85,8 @@ not read: a *proxy* item is only ever a placeholder in the VM, swapped for the
 real value on the way out to the hosts it may reach; a *fetch* item is read on
 demand (`sadbox-vault get`), and a secret asks you first. **Agents**: sadbox
 keeps the agents' logins (Claude's it owns and refreshes, handing VMs
-placeholders) and each project's agent history, which a new VM of the same
-name picks up. See `docs/research/` for the design research and `spikes/` for
+placeholders) and each project's agent history, keyed to that project so no
+other VM — not even one with the same name — can be given it. See `docs/research/` for the design research and `spikes/` for
 the de-risk experiments behind each piece, and [`docs/ROADMAP.md`](docs/ROADMAP.md)
 for what's next. It runs on Apple silicon and Intel Macs, on Linux hosts with
 KVM, and on **Windows 11 x64 through WSL 2** (beta; see
@@ -788,7 +788,14 @@ over vsock instead.
 - **Terminal**: xterm.js ⇄ WS ⇄ a PTY in the VM running `tmux new -A -s main`
   (on a Mac, `container exec -it` under `Bun.spawn({terminal})`; on Linux, the
   guest agent's PTY over vsock). Sessions live in the VM and
-  survive supervisor restarts. **🔗 Links** in the toolbar lists every link
+  survive supervisor restarts. A **Start** after a stop also puts back the tmux
+  windows, panes and working directories the VM had, when **Settings → Restore
+  each VM's terminal workspace** is on. With **Resume the agents in their
+  restored panes** on as well (the default), each agent pane runs its own resume
+  command and the conversation opens where it was; nothing is sent to it.
+  With that off, the pane is a shell in its old cwd and the
+  **Agent Sessions (N)** list resumes the conversation.
+  Scrollback is not kept. **🔗 Links** in the toolbar lists every link
   currently on the terminal with **Open** and **Copy** buttons — use it for
   sign-in URLs (e.g. when authorizing an agent's provider): a long URL that a
   full-screen program wraps over several rows, often inside a drawn panel, is
@@ -1004,15 +1011,18 @@ over vsock instead.
   rebuilds the image first even if you did not press the button.
 - **Agent history**: Claude's projects, file history and prompt history, omp's
   sessions and history, and opencode's database and snapshots live on this
-  machine under `~/.sadbox/agents/history/<project name>/`, mounted into the
-  VM. They survive **Rebuild** and **Destroy**, and a new project with the
-  same name gets them back (the create form says so). A VM created before
-  this has its history copied out on its first rebuild. On Linux the mount
-  needs virtiofsd (see [Requirements](#requirements)); without it the history
-  stays on the VM's disk and is copied out to the same place before a rebuild
-  or destroy, but a new VM starts without it. Stored history is
-  listed on the Agents page with **Delete** (not while a project of that name
-  exists). Logins are never part of it.
+  machine under `~/.sadbox/agents/history/<project id>/`, mounted into that
+  project's VM only. A project's history survives its **Rebuild** and
+  **Destroy**, but is never handed to another project — creating a new
+  project under the same name starts with a fresh store. A VM created before
+  history was mounted has its history copied out on its first rebuild; a VM
+  created before history was keyed by project id keeps its old
+  name-keyed store until that rebuild or destroy, when it moves to the id.
+  On Linux the mount needs virtiofsd (see [Requirements](#requirements));
+  without it the history stays on the VM's disk and is copied out to the
+  project's store before a rebuild or destroy, but a new VM starts without
+  it. Stored history is listed on the Agents page with **Delete** (not while
+  a live project has it mounted). Logins are never part of it.
 
 ### Git setup and sync-back
 
@@ -1060,8 +1070,19 @@ over vsock instead.
   point. The **Tools & apps** card below it has two sections: the agent tools
   (Claude Code, omp, opencode and Bun), checked against their latest releases
   with an **Update** button, and a **↻ Refresh** that re-probes the VM and
-  re-checks every latest release; and the optional apps that can be added. The
-  buttons along the top are **Terminal**, **Editor**, **Sync ▾** (once a folder
+  re-checks every latest release; and the optional apps that can be added.
+  **Agent Sessions (N)** opens this project's conversation list (Claude Code,
+  omp, opencode) in a dialog, with each one's last use and working directory;
+  **Open** starts the VM first if it is stopped, then opens the conversation,
+  and **Delete** removes it from the project's store (conversation only, not
+  the project's whole history).
+  If workspace restore already resumed it in its old pane, that pane is
+  selected instead of starting a second instance; otherwise it gets a new tmux
+  window. This and the workspace restore under
+  [Terminal and editor](#terminal-and-editor) are the first three phases of
+  [research/19](docs/research/19-session-restore.md); only the optional Linux
+  snapshot remains.
+  The buttons along the top are **Terminal**, **Editor**, **Sync ▾** (once a folder
   is connected: *Pull to local* and *Push to VM*), **Power ▾** (*Stop* or
   *Restart* while running; **Start** when stopped) and **Manage ▾**
   (*Rebuild…* and *Destroy…*, each asking for confirmation). **Vault…** sits in
@@ -1069,8 +1090,11 @@ over vsock instead.
   cards on the list carry only **Details**, **Terminal** and **Editor**.
   **Stop** (solid red) shuts the VM down and keeps its disk — files,
   installed packages and logins — while agents and terminals in it end;
-  **Start** (blue) boots it again; **Restart** stops and boots it again in one
-  step (the disk is kept, so a restart does not wait for a workdir copy).
+  **Start** (blue) boots it again and, with workspace restore on (Settings),
+  recreates the tmux windows, panes and working directories it had; with agent
+  resume on, each agent's conversation opens in its restored pane. **Restart**
+  stops and boots it again in one step (the disk is kept, so a restart does not
+  wait for a workdir copy).
   **Change…** next to Memory or CPUs gives
   that one VM more (or less) memory or more/fewer vCPUs: a running VM is shut
   down and booted again with the new size, so agents and terminals in it end,
@@ -1339,6 +1363,9 @@ On a project's detail view these are three tabs of one **Access** card:
 | POST | `/api/projects/:id/start`, `…/stop`, `…/restart` | boot a stopped VM / shut a running one down / stop and boot it again (its disk is kept) |
 | POST | `/api/projects/:id/sync` | sync-back (`{force?: bool}` overwrites files changed in the folder) |
 | GET | `/api/projects/:id/term/links` | links currently on the project's terminal (wrapped URLs re-joined) |
+| GET | `/api/projects/:id/sessions` | the conversations in this project's history store (`{sessions, projectName, storeKey, legacy}`), newest first; read-only and works while the VM is stopped |
+| POST | `/api/projects/:id/sessions/open` | `{tool, sessionId}` — start the VM if stopped, then resume that conversation in a tmux window (refused unless the id is in this project's store) |
+| DELETE | `/api/projects/:id/sessions/:tool/:sessionId` | delete one saved conversation from this project's store (transcript, Claude's rewind history, or the opencode rows); only an id the index lists |
 | POST | `/api/projects/:id/rebuild` | destroy + recreate the VM from the project's original source (keeps vault access, net rules, agent history) |
 | GET | `/api/apps` | optional apps a VM can be given (`{apps}` — Blender) |
 | POST/DELETE | `/api/projects/:id/apps`, `…/apps/:appId` | install an optional app into the running VM (`{id}`) / remove it |
@@ -1360,14 +1387,14 @@ On a project's detail view these are three tabs of one **Access** card:
 | PUT | `/api/vault/:id/projects` | `{projectIds}` — the projects that may use the item |
 | POST/DELETE | `/api/vault/:id/bindings`, `/api/vault/:id/bindings/:bid` | add (`{host, path?, method?, header?, expiresAt?}`) / remove a host a proxy item may be sent to |
 | DELETE | `/api/vault/:id/grants/:projectId` | take back a project's "fetch without asking" |
-| GET | `/api/agents` | `{logins, history, liveNames}` — the logins sadbox keeps (never their values) and stored history per project name |
+| GET | `/api/agents` | `{logins, history, liveKeys}` — the logins sadbox keeps (never their values) and stored history per project (`liveKeys` are the store keys a live project has mounted) |
 | POST | `/api/agents/apply`, `/api/agents/claude/refresh` | copy the logins into every running VM now / refresh the Claude login now |
-| DELETE | `/api/agents/logins/:tool/:provider`, `/api/agents/history/:name` | forget a login / delete a name's history (refused while that project exists) |
-| GET | `/api/history` | stored agent history per project name |
+| DELETE | `/api/agents/logins/:tool/:provider`, `/api/agents/history/:key` | forget a login / delete a stored history by its key (refused while a live project has it mounted) |
+| GET | `/api/history` | stored agent history per project (each item's `key`, `projectId`, `name`, `legacy`) |
 | GET | `/api/system/status` | whether the VM backend is ready (Apple's `container` service on a Mac; KVM, Cloud Hypervisor and its kernel on Linux), and why not |
 | PUT | `/api/projects/:id/network` | `{cutoff: true\|false}` — cut the VM off from every network, or let it out again |
 | PATCH | `/api/projects/:id/net/rules/:rid` | `{scope: "global"\|"project"}` — move a rule between this project and all projects (a `source: "vault"` allow, id `vault-…`, is read-only: 409) |
-| GET/PUT | `/api/settings` | default VM resources (CPUs, memory, disk) for new projects and the base-image tool pins |
+| GET/PUT | `/api/settings` | default VM resources (CPUs, memory, disk) for new projects, the base-image tool pins, `restoreWorkspace` (recreate the tmux layout on start) and `resumeAgents` (run each pane's resume command) |
 | GET | `/api/toolchain` | agents/tools + versions baked into the base image (`?refresh=1` to re-probe) |
 | GET | `/api/tools/latest` | latest releases of the updatable agent tools (cached; `?refresh=1` to re-check) |
 | POST | `/api/projects/:id/tools/:key/update` | update Claude Code, omp, opencode or Bun inside the VM (`{version}` installs a pin instead of latest) |
@@ -1727,7 +1754,8 @@ Notes:
     btrfs or xfs clone it instantly.
   - The disk size in Settings caps the whole VM, not only its workdir.
   - Agent history is mounted from the host only with virtiofsd 1.11+ (or as
-    uid 1000); otherwise a new VM of the same name starts without it.
+    uid 1000); otherwise it stays on the VM's disk until a rebuild copies it
+    into the project's store, and a new VM starts without it.
   - Under docker compose, the VMs stop when the container does.
   - The new-project form reads tool versions from the Docker image, so keep it.
   - arm64 hosts are untested.
@@ -1774,9 +1802,12 @@ Notes:
   proxy item with the Anthropic preset still works instead. omp and opencode
   OAuth logins are per VM; a known provider's API key becomes a vault proxy
   item (placeholders in VMs), an unknown one is copied in readable.
-- Agent history is matched by exact project name: renaming means starting
-  fresh (the old name's history stays until deleted). Two agents writing the
-  same history at once is not possible, since a name is one live project.
+- Agent history is keyed by project id: a store is only ever mounted into its
+  own project's VM, and a new project of the same name starts fresh (the old
+  store stays under its project, until deleted on the Agents page). Two VMs
+  writing the same history at once is not possible, since an id is one
+  project. A store from before this keying keeps its old name until that
+  project's next Rebuild or Destroy moves it to the id.
 
 ## Disclaimer and liability
 

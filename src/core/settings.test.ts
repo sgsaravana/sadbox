@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { BASE_TOOL_DEFAULTS, cleanBaseTools, getSettings, updateSettings } from "./settings";
 
+describe("workspace restore", () => {
+  test("layout and agent resume are on by default and can be turned off", () => {
+    updateSettings({ restoreWorkspace: true, resumeAgents: true });
+    expect(getSettings()).toMatchObject({ restoreWorkspace: true, resumeAgents: true });
+    updateSettings({ restoreWorkspace: false, resumeAgents: false });
+    expect(getSettings()).toMatchObject({ restoreWorkspace: false, resumeAgents: false });
+    updateSettings({ restoreWorkspace: true, resumeAgents: true }); // leave the default for other tests
+  });
+});
+
 describe("base image version pins", () => {
   test("nothing pinned means latest (LTS for node), with the nvm release it ships", () => {
     const tools = getSettings().baseTools;

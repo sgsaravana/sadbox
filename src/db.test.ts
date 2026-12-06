@@ -47,6 +47,28 @@ describe("the schema", () => {
     expect(second.err).toBe("");
   });
 
+  test("history moves from project name to project id in the v3 migration", async () => {
+    const data = tempData();
+    expect((await openIn(data)).out).toBe(String(SCHEMA_VERSION));
+    // an older database: no history_key, and a VM that had history mounted
+    const old = await openIn(data, `
+      db.run("INSERT INTO projects (id, name, image, state, source_path, history_mounted) VALUES ('a1', 'proj-a1', 'img', 'stopped', '', 1)");
+      db.run("INSERT INTO projects (id, name, image, state, source_path, history_mounted) VALUES ('b2', 'proj-b2', 'img', 'running', '', 0)");
+      db.run("ALTER TABLE projects DROP COLUMN history_key");
+      db.run("PRAGMA user_version = 2");
+    `);
+    expect(old.code).toBe(0);
+    const now = await openIn(data, `
+      const rows = db.query("SELECT id, history_key FROM projects ORDER BY id").all();
+      console.log(JSON.stringify(rows));
+    `);
+    expect(now.err).toBe("");
+    // the mounted row keeps its name key until it is rebuilt; the other uses
+    // its id (NULL) so an older VM's history is copied out to the id store
+    expect(now.out).toContain('{"id":"a1","history_key":"proj-a1"}');
+    expect(now.out).toContain('{"id":"b2","history_key":null}');
+  }, 20_000);
+
   test("an older database is brought forward once", async () => {
     const data = tempData();
     expect((await openIn(data)).out).toBe(String(SCHEMA_VERSION));

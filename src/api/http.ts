@@ -19,7 +19,9 @@ import { flagsView, setFlag, wsEgressEnabled } from "../core/flags";
 import { baseImageToolchain } from "../core/toolchain";
 import { latestToolVersions, updateTool } from "../core/toolupdates";
 import { buildBaseImage } from "../core/baseimage";
-import { deleteHistory, listHistory } from "../core/history";
+import { deleteHistory, listHistory, liveHistoryKeys } from "../core/history";
+import { deleteAgentSession, listAgentSessions } from "../core/sessions";
+import { openAgentSession } from "../core/sessionopen";
 import { applyToRunning, forgetLogin, listLogins } from "../core/logins";
 import { claudeLogin, refreshClaude } from "../net/claudeoauth";
 import { createRule, deleteRule, isVaultRule, listRules, moveRule, createHeaderRule, deleteHeaderRule, listHeaderRules } from "../net/rules";
@@ -37,7 +39,6 @@ import { AuthError, authEnabled, clearCookie, crossOrigin, forwardTicket, login,
 import { FileError, commitStaged, deletePath, discardPaths, listStashes, stash, fileIndex, gitStatus, headFile, lastCommit, listBranches, listDir, makeDir, pushBranch, readFile, renamePath, stageFile, stagePaths, switchBranch, writeFile } from "../core/files";
 import { displayHostPath, isWindowsPath, normalizeHostPath, windowsPathToWsl, wslRoots } from "../core/wsl";
 
-const liveProjectNames = () => listProjects().map((p) => p.name);
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
 
@@ -316,6 +317,35 @@ export function startServer() {
         m = p.match(/^\/api\/projects\/([\w-]+)\/details$/);
         if (m && req.method === "GET") {
           return json(await projectDetails(m[1], { refresh: url.searchParams.get("refresh") === "1" }));
+        }
+        // the conversations in this project's history store (read-only), and
+        // opening one in the VM (start it if stopped, resume in a tmux window)
+        m = p.match(/^\/api\/projects\/([\w-]+)\/sessions$/);
+        if (m && req.method === "GET") {
+          const pj = getProject(m[1]);
+          if (!pj) return json({ error: "project not found" }, 404);
+          return json(listAgentSessions(pj));
+        }
+        m = p.match(/^\/api\/projects\/([\w-]+)\/sessions\/open$/);
+        if (m && req.method === "POST") {
+          const b = await req.json().catch(() => ({}));
+          try {
+            return json(await openAgentSession(m[1], (b as { tool?: unknown }).tool, (b as { sessionId?: unknown }).sessionId));
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            return json({ error: msg }, /not found in this project/.test(msg) ? 404 : 400);
+          }
+        }
+        m = p.match(/^\/api\/projects\/([\w-]+)\/sessions\/([a-z]+)\/([^/]+)$/);
+        if (m && req.method === "DELETE") {
+          const pj = getProject(m[1]);
+          if (!pj) return json({ error: "project not found" }, 404);
+          try {
+            return json(deleteAgentSession(pj, m[2], decodeURIComponent(m[3])));
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            return json({ error: msg }, /not found in this project/.test(msg) ? 404 : 400);
+          }
         }
         // workdir copies this machine keeps (a rebuild or a destroy makes one,
         // a stop refreshes it) and putting one back into the VM
@@ -686,13 +716,12 @@ export function startServer() {
         // proxy cache hits/misses. Disabled counters report enabled: false.
         if (p === "/api/perf" && req.method === "GET") return json(perfSnapshot());
 
-        // agent history kept per project name (core/history.ts): what a new
-        // project of that name would get mounted
+        // agent history kept per project id (core/history.ts)
         if (p === "/api/history" && req.method === "GET") return json(listHistory());
 
-        // ---- agents: logins sadbox keeps, history per project name (Agents page)
+        // ---- agents: logins sadbox keeps, history per project id (Agents page)
         if (p === "/api/agents" && req.method === "GET") {
-          return json({ logins: listLogins(), history: listHistory(), liveNames: liveProjectNames() });
+          return json({ logins: listLogins(), history: listHistory(), liveKeys: liveHistoryKeys() });
         }
         if (p === "/api/agents/apply" && req.method === "POST") return json(await applyToRunning());
         if (p === "/api/agents/claude/refresh" && req.method === "POST") {
@@ -706,7 +735,7 @@ export function startServer() {
         }
         const hm = p.match(/^\/api\/agents\/history\/([^/]+)$/);
         if (hm && req.method === "DELETE") {
-          try { deleteHistory(decodeURIComponent(hm[1]), liveProjectNames()); } catch (e) { return json({ error: e instanceof Error ? e.message : String(e) }, 400); }
+          try { deleteHistory(decodeURIComponent(hm[1]), liveHistoryKeys()); } catch (e) { return json({ error: e instanceof Error ? e.message : String(e) }, 400); }
           return json({ ok: true });
         }
 
@@ -742,7 +771,7 @@ export function startServer() {
           }
           const next = updateSettings({
             defaultCpus: b.defaultCpus, defaultMemoryMB: b.defaultMemoryMB, defaultDiskGB: b.defaultDiskGB,
-            baseTools: b.baseTools,
+            baseTools: b.baseTools, restoreWorkspace: b.restoreWorkspace, resumeAgents: b.resumeAgents,
           });
           return json({ ...next, flags: flagsView() });
         }

@@ -137,6 +137,15 @@ swappable per-platform backends.
    snapshots) is tracked in [`../TODO.md`](../TODO.md); status is summarized in
    [`../ROADMAP.md`](../ROADMAP.md). The performance work has its own measured
    plan on `research/performance-deep-dive`.
+8. **Session restore** — **Phase 3 built 2026-12-07**, on
+   `feature/agent-session-restore` ([19](19-session-restore.md)). Step 0 keys
+   agent history by **project id**, so one VM's conversations can never be
+   handed to another (even one of the same name). Phase 1 adds the read-only
+   session index and the *Agent sessions* picker. Phase 2 captures the tmux
+   workspace every 30 s (and before a stop) and recreates its windows, panes
+   and cwds on start. Phase 3 runs each agent's resume command in its restored
+   pane (setting, default on), and the picker selects that pane rather than
+   opening a duplicate. Only the optional Linux-only CH snapshot remains.
 
 ## Doc index
 
@@ -160,3 +169,4 @@ swappable per-platform backends.
 | [16-windows.md](16-windows.md) | Windows support: WSL 2 (shipped first) and a native OpenVMM/WHP driver; Hyper-V, Docker Sandboxes, and the host port |
 | [17-named-routes.md](17-named-routes.md) | Named routes for port forwards behind Caddy: path vs host routing, app compatibility, same-origin security, recommendation |
 | [18-performance-deep-dive.md](18-performance-deep-dive.md) | Performance review of the shipped code: telemetry, drivers, proxy, DB, frontend; stack assessment and a prioritized plan |
+| [19-session-restore.md](19-session-restore.md) | Session restore: per-project-id history isolation, session index and picker, tmux workspace restore, and the Linux CH snapshot option |

@@ -25,7 +25,8 @@ import { type ToolInfo } from "./toolchain";
 import { ensureBaseImage } from "./baseimage";
 import { isEnvFile } from "./envfiles";
 import { displayHostPath, gitConfigFor, normalizeHostPath } from "./wsl";
-import { copyOutHistory, historyLinkScript, historyOf, historyOwnScript, prepareHistory } from "./history";
+import { adoptHistory, copyOutHistory, historyLinkScript, historyOwnScript, prepareHistory } from "./history";
+import { captureWorkspace, forgetWorkspace, restoreWorkspace } from "./workspace";
 import { backupWorkdir, backupsFor, listBackups, snapshotOnStop } from "./backups";
 import { applyLoginsQuietly, loginTick, purgeProjectLogins } from "./logins";
 import { forgetInspect, forgetToolchain, forgetVitals, inspectCached, liveStats, liveToolchain, QUERY_TIMEOUT_MS } from "./vitals";
@@ -68,6 +69,7 @@ export interface ProjectRow {
   net_cutoff: number;         // 1 = all egress refused by the proxy (see net/cutoff.ts)
   ws_egress_until: number | null; // outbound-WebSocket grant, epoch ms (see net/wsgrant.ts)
   history_mounted: number;    // 1 = agent history is mounted from the store (core/history.ts)
+  history_key: string | null; // the store folder (NULL = this project's id; a name for pre-v0.9 rows)
   empty: number;              // 1 = no folder, no remote: an empty workdir to clone into
   error: string | null;
   created_at: string;
@@ -484,12 +486,12 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
   // a new VM starts on its own branch (an empty one on none: its workdir is no repository)
   if (empty) db.query("UPDATE projects SET branch = NULL WHERE id = ?").run(p.id);
   else noteBranch(p.id, branchFor(p.name));
-  // the agents' history for this project name, kept on the host (and whatever
-  // an earlier project of the same name left there) — where the backend can
-  // share folders into VMs; otherwise it stays on the VM's disk and is copied
-  // out before the VM goes (rescueHistory)
+  // the agents' history for this project id, kept on the host — one store per
+  // project, never shared with another VM. Where the backend can share folders
+  // into VMs it is mounted; otherwise it stays on the VM's disk and is copied
+  // out before the VM goes (rescueHistory).
   const shared = driver.capabilities.sharedMount;
-  const mounts = shared ? prepareHistory(p.name) : [];
+  const mounts = shared ? prepareHistory(p) : [];
   try {
     await driver.create(ref, p.image, {
       cpus, memoryMB, diskGB: s.defaultDiskGB, network: config.network,
@@ -729,8 +731,8 @@ export async function createProject(opts: {
     }
   }
   for (const n of notes) logEvent(id, "image", n);
-  const earlier = historyOf(name);
-  if (earlier) logEvent(id, "history", `agent history of an earlier ${name} mounted (${earlier.tools.map((t) => t.tool).join(", ")}, ${mb(earlier.bytes)})`);
+  // a new project starts its own history store (keyed by its id): nothing an
+  // earlier project of the same name left behind is mounted into it
   logEvent(id, "create.start", redactLog(empty ? `${name}, empty workdir` : cloneMode ? `${name} cloning ${gitRemote}` : `${name} from ${sourcePath}`));
 
   try {
@@ -739,6 +741,11 @@ export async function createProject(opts: {
       // vault access is exactly what this create asked for
       await driver.destroy(refFor(name));
       forgetVm(refFor(name));
+      forgetWorkspace(id); // the failed attempt's terminal layout is not this VM's
+      // the failed VM is gone: a pre-v0.9 name-keyed store can move to this id
+      const adopted = adoptHistory(getProject(id)!);
+      if (adopted.moved) logEvent(id, "history.adopt", "agent history moved to this project's id store");
+      else if (adopted.reason) logEvent(id, "history.adopt", adopted.reason);
       clearProjectApprovals(id, "retrying the create");
       clearProjectFeed(id);
       closeProjectSocket(id);
@@ -1238,7 +1245,7 @@ async function rescueHistory(p: ProjectRow): Promise<void> {
     }
   }
   try {
-    const n = await copyOutHistory(p.name, ref);
+    const n = await copyOutHistory(p, ref);
     logEvent(p.id, "history.copyout", n ? `${n} file(s) of agent history copied out of the VM, kept for ${p.name}` : "the VM had no agent history");
   } catch (e) {
     logEvent(p.id, "history.copyout.error", String(e));
@@ -1281,6 +1288,13 @@ export async function destroyProject(id: string, opts: { force?: boolean } = {})
     await keepWorkdir(p, "destroy", opts.force);
     await driver.destroy(refFor(p.name));
     logEvent(id, "destroy.vm", "VM removed");
+    forgetWorkspace(id); // the terminal layout was that VM's
+    // the VM is gone, so a pre-v0.9 name-keyed store can move to this id: it
+    // stays this project's history (listed under its name), never a new
+    // project's, even one created with the same name
+    const adopted = adoptHistory(p);
+    if (adopted.moved) logEvent(id, "history.adopt", "agent history moved to this project's id store");
+    else if (adopted.reason) logEvent(id, "history.adopt", adopted.reason);
     purgeProjectVault(id);   // its vault access and placeholders go; the items stay
     purgeProjectLogins(id);  // …and its login placeholders; the logins stay
     purgeProjectNet(id);     // per-project net rules die with the VM too
@@ -1339,6 +1353,12 @@ export async function rebuildProject(id: string, opts: { force?: boolean } = {})
   try {
     await driver.destroy(refFor(p.name)); // tear down the old VM; keep row + secrets + rules
     forgetVm(refFor(p.name));
+    forgetWorkspace(id); // a rebuild starts a fresh terminal workspace
+    // the VM that had a pre-v0.9 name-keyed store is gone: move that store to
+    // this project's id before the fresh VM is created with id mounts
+    const adopted = adoptHistory(getProject(id)!);
+    if (adopted.moved) logEvent(id, "history.adopt", `agent history moved to this project's id store`);
+    else if (adopted.reason) logEvent(id, "history.adopt", adopted.reason);
     clearProjectApprovals(id);
     clearProjectFeed(id);
     await provisionVM(getProject(id)!); // fresh row (current image) → secrets re-injected inside
@@ -1394,6 +1414,12 @@ export async function stopProject(id: string, opts: { backup?: boolean } = {}): 
   db.query("UPDATE projects SET state = 'stopping' WHERE id = ?").run(id);
   publishState(id, "stopping");
   try {
+    // what the terminal looked like, while the VM can still answer; the
+    // periodic capture covers a force-stop or a crash
+    if (p.state === "running") {
+      await captureWorkspace({ id: p.id, name: p.name, history_key: p.history_key, ref })
+        .catch((e) => logEvent(id, "workspace.capture.error", String(e)));
+    }
     // a stop is the last moment the disk is idle: keep what changed since the
     // last copy, so work done outside an agent survives what comes next. A
     // restart skips it: the disk is not replaced, and a wedged VM must not
@@ -1419,8 +1445,9 @@ export async function stopProject(id: string, opts: { backup?: boolean } = {}): 
 }
 
 /** Boot a project's stopped VM and put back what does not survive a shutdown:
- *  the proxy relay (its only way out), current secrets, and the tmux session.
- *  Also safe on a VM that is already up — it just repairs those. */
+ *  the proxy relay (its only way out), current secrets, the tmux session, and
+ *  the terminal workspace it last had. Also safe on a VM that is already up —
+ *  it just repairs those, and leaves the running workspace alone. */
 export async function startProject(id: string): Promise<ProjectRow> {
   const p = getProject(id);
   if (!p || p.state === "destroyed") throw new Error("project not found");
@@ -1430,11 +1457,12 @@ export async function startProject(id: string): Promise<ProjectRow> {
   if (before.state === "unknown") {
     throw new Error("this project's VM no longer exists — use Rebuild to recreate it from its source");
   }
+  const booted = before.state !== "running"; // this call really starts it
   changing.add(id);
   db.query("UPDATE projects SET state = 'starting', error = NULL WHERE id = ?").run(id);
   publishState(id, "starting");
   try {
-    if (before.state !== "running") await driver.start(ref);
+    if (booted) await driver.start(ref);
     // The KVM/vz boot waits for the agent's announcement, so one ping proves
     // it. The CLI backend has no agent: poll it (a short ping, not a full
     // shell probe) until it answers (S-03).
@@ -1475,6 +1503,15 @@ export async function startProject(id: string): Promise<ProjectRow> {
       `tmux has-session -t ${config.tmuxSession} 2>/dev/null || ` +
       `tmux new-session -d -s ${config.tmuxSession} -c ${config.guestWorkdir}`]);
     if (tmux.exitCode !== 0) throw new Error(`tmux start failed: ${tmux.stderr}`);
+    // put back the windows/panes this project had when it stopped (a setting;
+    // a failure leaves the one fresh shell and is logged). Only on a real
+    // boot: calling Start on a running VM repairs it and must not replace the
+    // agents its terminal is using.
+    if (booted) {
+      const restored = await restoreWorkspace({ id: p.id, name: p.name, history_key: p.history_key, ref })
+        .catch((e) => { logEvent(id, "workspace.restore.error", String(e)); return { restored: false, windows: 0, panes: 0 }; });
+      if (restored.restored) logEvent(id, "workspace.restore", `${restored.windows} window(s), ${restored.panes} pane(s)`);
+    }
     db.query("UPDATE projects SET state = 'running' WHERE id = ?").run(id);
     publishState(id, "running");
     logEvent(id, "vm.start");

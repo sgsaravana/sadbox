@@ -1,7 +1,7 @@
 // An older VM (created before agent history was mounted) has its history on
 // its own disk: Rebuild and Destroy copy it out first (research/13, A3).
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { db } from "../db";
@@ -34,7 +34,7 @@ describe("an older VM's history is copied out before it goes", () => {
   test("on Destroy", async () => {
     const id = makeProject("hr-old");
     await destroyProject(id);
-    expect(readFileSync(session("proj-hr-old"), "utf8")).toBe("old session\n");
+    expect(readFileSync(session("hr-old"), "utf8")).toBe("old session\n");
     expect(events(id).at(-1)).toEqual({ type: "history.copyout", detail: "1 file(s) of agent history copied out of the VM, kept for proj-hr-old" });
   });
 
@@ -51,6 +51,25 @@ describe("an older VM's history is copied out before it goes", () => {
     await destroyProject(id);
     expect(destroy).toHaveBeenCalled();
     expect(events(id).at(-1)?.type).toBe("history.copyout.error");
+  });
+
+  test("a legacy name-keyed store moves to the id on Destroy, and is not inherited by a new name", async () => {
+    const id = makeProject("hr-legacy");
+    db.query("UPDATE projects SET history_mounted = 1, history_key = 'proj-hr-legacy' WHERE id = ?").run(id);
+    mkdirSync(join(historyRoot(), "proj-hr-legacy", "claude/projects/-home-agent-workdir"), { recursive: true });
+    writeFileSync(join(historyRoot(), "proj-hr-legacy", "claude/projects/-home-agent-workdir/s1.jsonl"), "kept\n");
+
+    await destroyProject(id);
+    expect(existsSync(join(historyRoot(), "proj-hr-legacy"))).toBe(false);
+    expect(readFileSync(session("hr-legacy"), "utf8")).toBe("kept\n");
+    expect(db.query<{ history_key: string | null }, [string]>(
+      "SELECT history_key FROM projects WHERE id = ?").get(id)!.history_key).toBeNull();
+
+    // a project created later under the same name has its own id and no history
+    const next = makeProject("hr-legacy-next");
+    db.query("UPDATE projects SET name = 'proj-hr-legacy' WHERE id = ?").run(next);
+    expect(db.query<{ history_key: string | null }, [string]>(
+      "SELECT history_key FROM projects WHERE id = ?").get(next)!.history_key).toBeNull();
   });
 
   test("a Rebuild does not: the VM and its history are left as they were", async () => {
