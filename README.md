@@ -75,7 +75,7 @@ v0 — the full vertical slice works: create → browser tmux terminal →
 vault → agent logins & history → git sync-back → destroy, with a browser editor that can stage,
 commit, push, switch branches, stash and discard inside the VM. The web UI opens on a **Home** overview
 (intro, feature tour, and quick-start) and has a side nav with a nested
-project list, Vaults, Agents, and Settings (default VM CPU/memory/disk for new projects),
+project list, Vaults, Agents, and Settings (default VM CPU/memory/disk for new projects, base-image tool versions),
 plus a per-project detail view with live CPU/memory/disk/network usage and
 tmux state. Every VM's egress is routed through the supervisor as a **filtering
 MITM proxy** — block-by-default with interactive, time-boxed approvals, allow/
@@ -983,14 +983,25 @@ over vsock instead.
   (or `sadbox setup`) refreshes it for the next create or rebuild. In a running
   VM, the detail view's **Tools & apps** card checks the latest releases
   (Claude Code, omp, opencode and Bun) every few minutes, compares them with
-  the installed versions, and offers an **Update** button. The update runs in
-  the VM; if it needs a host the proxy is not already letting through, the
-  approval appears in the same card (and in the Network panel). The same
-  commands are available in the terminal: `claude update`,
+  the installed versions, and offers an **Update** button (plus **Update all**
+  when more than one is behind). The update runs in the VM; if it needs a host
+  the proxy is not already letting through, the approval appears in the same
+  card (and in the Network panel). The same commands are available in the
+  terminal: `claude update`,
   `bun install -g @oh-my-pi/pi-coding-agent@latest`,
   `bun install -g opencode-ai@latest` and `bun upgrade`.
   `api.anthropic.com`, `claude.ai`, `downloads.claude.ai` and
   `registry.npmjs.org` are allowed by default.
+- **Pinning base-image versions** (*Settings → Base image*): Claude Code, omp,
+  opencode, Bun, Node.js and nvm each show the version in the current image and
+  the latest upstream release. Leave a field empty for the latest release when
+  the image is built (the LTS line for Node.js); nvm always names its own
+  release. **Save versions** stores the pins and **Rebuild image** builds the
+  image now — new VMs use it, while existing VMs keep their own copy until a
+  **Rebuild**. **Apply pins to running VMs** installs the pinned agent tools in
+  every running VM straight away (one at a time; Node.js and nvm need a Rebuild).
+  Pins are part of the image's recipe, so creating a project after a change
+  rebuilds the image first even if you did not press the button.
 - **Agent history**: Claude's projects, file history and prompt history, omp's
   sessions and history, and opencode's database and snapshots live on this
   machine under `~/.sadbox/agents/history/<project name>/`, mounted into the
@@ -1356,10 +1367,11 @@ On a project's detail view these are three tabs of one **Access** card:
 | GET | `/api/system/status` | whether the VM backend is ready (Apple's `container` service on a Mac; KVM, Cloud Hypervisor and its kernel on Linux), and why not |
 | PUT | `/api/projects/:id/network` | `{cutoff: true\|false}` — cut the VM off from every network, or let it out again |
 | PATCH | `/api/projects/:id/net/rules/:rid` | `{scope: "global"\|"project"}` — move a rule between this project and all projects (a `source: "vault"` allow, id `vault-…`, is read-only: 409) |
-| GET/PUT | `/api/settings` | default VM resources (CPUs, memory, disk) for new projects |
+| GET/PUT | `/api/settings` | default VM resources (CPUs, memory, disk) for new projects and the base-image tool pins |
 | GET | `/api/toolchain` | agents/tools + versions baked into the base image (`?refresh=1` to re-probe) |
 | GET | `/api/tools/latest` | latest releases of the updatable agent tools (cached; `?refresh=1` to re-check) |
-| POST | `/api/projects/:id/tools/:key/update` | update Claude Code, omp, opencode or Bun inside the VM |
+| POST | `/api/projects/:id/tools/:key/update` | update Claude Code, omp, opencode or Bun inside the VM (`{version}` installs a pin instead of latest) |
+| POST | `/api/base-image/build` | build the base image now with the saved version pins |
 | GET | `/api/fs/dirs?path=` | folder picker (lists subdirs, flags git repos) |
 | WS | `/projects/:id/term?cols&rows` | terminal (binary = bytes, text = JSON control) |
 | GET | `/api/projects/:id/net/stream` | SSE live feed: snapshot + request/pending/resolved events |

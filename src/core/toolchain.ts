@@ -10,15 +10,17 @@ export interface ToolInfo {
   version: string | null; // null ⇒ not installed in this VM/image
 }
 
-// order = display order; `cmd` is the version invocation run in the guest
-const TOOLS: { key: string; label: string; cmd: string }[] = [
+// order = display order; `cmd` is the version invocation run in the guest.
+// `shell` marks a command that is a shell function, not a binary on PATH (nvm):
+// the probe runs it under bash, because nvm.sh refuses to load in POSIX sh.
+const TOOLS: { key: string; label: string; cmd: string; shell?: boolean }[] = [
   { key: "claude",   label: "Claude Code", cmd: "claude --version" },
   { key: "omp",      label: "omp",         cmd: "omp --version" },
   { key: "opencode", label: "opencode",    cmd: "opencode --version" },
   { key: "bun",      label: "Bun",         cmd: "bun --version" },
   { key: "node",     label: "Node.js",     cmd: "node --version" },
   { key: "npm",      label: "npm",         cmd: "npm --version" },
-  { key: "nvm",      label: "nvm",         cmd: "nvm --version" },
+  { key: "nvm",      label: "nvm",         cmd: "nvm --version", shell: true },
   { key: "git",      label: "git",         cmd: "git --version" },
   { key: "rg",       label: "ripgrep",     cmd: "rg --version" },
   { key: "jq",       label: "jq",          cmd: "jq --version" },
@@ -34,17 +36,20 @@ const VM_TOOLS = TOOLS.filter((t) => VM_KEYS.has(t.key));
 // A POSIX-sh script that prints "<key>\t<first line of version output>" for
 // each tool. PATH is set explicitly (the agents live in ~/.local/bin and
 // ~/.bun/bin, node under ~/.nvm/current/bin) so this works under a plain
-// `sh -c`, not just a login shell. nvm is a shell function: sourced, not run.
-function probeScript(tools: { key: string; label: string; cmd: string }[] = TOOLS): string {
+// `sh -c`, not just a login shell. A shell-function tool (nvm) runs in bash:
+// nvm.sh does not load in dash, which is what `sh` is on Debian.
+export function probeScript(tools: { key: string; label: string; cmd: string; shell?: boolean }[] = TOOLS): string {
   // One slow or stuck tool must not swallow the rest of the answer: each
   // command is capped. (Starting an agent can take a few seconds on an Intel
   // Mac; `head -1` closes the pipe as soon as it prints.)
   const lines = tools.map((t) => {
+    if (t.shell) {
+      return `[ -s "$HOME/.nvm/nvm.sh" ] && printf '${t.key}\\t%s\\n' "$(bash -c '. "$HOME/.nvm/nvm.sh" --no-use >/dev/null 2>&1; ${t.cmd} 2>/dev/null' | head -1)"`;
+    }
     const bin = t.cmd.split(" ")[0];
     return `command -v ${bin} >/dev/null 2>&1 && printf '${t.key}\\t%s\\n' "$($TO ${t.cmd} 2>/dev/null | head -1)"`;
   });
   return `export PATH="$HOME/.local/bin:$HOME/.bun/bin:$HOME/.nvm/current/bin:$PATH"
-[ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh" --no-use
 TO=""; command -v timeout >/dev/null 2>&1 && TO="timeout 4s"
 ${lines.join("\n")}`;
 }

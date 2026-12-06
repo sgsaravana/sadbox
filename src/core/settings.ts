@@ -1,14 +1,58 @@
 import { totalmem } from "os";
 import { db } from "../db";
 
+export interface BaseToolPins {
+  claude: string;     // "" = latest release at build time
+  omp: string;
+  opencode: string;
+  bun: string;
+  node: string;       // "" = the Node.js LTS line
+  nvm: string;        // the nvm release itself (a plain version like v0.40.8)
+}
+
+/** What the base image bakes in when nothing is pinned. */
+export const BASE_TOOL_DEFAULTS: BaseToolPins = {
+  claude: "", omp: "", opencode: "", bun: "", node: "", nvm: "v0.40.8",
+};
+
+export const BASE_TOOL_KEYS = ["claude", "omp", "opencode", "bun", "node", "nvm"] as const;
+
 export interface Settings {
   defaultCpus: number;
   defaultMemoryMB: number;
   defaultDiskGB: number;   // sized volume mounted at the project workdir
+  baseTools: BaseToolPins; // versions baked into the base image (and applied to VMs)
 }
 
-const DEFAULTS: Settings = { defaultCpus: 4, defaultMemoryMB: 1024, defaultDiskGB: 10 };
+const DEFAULTS: Settings = { defaultCpus: 4, defaultMemoryMB: 1024, defaultDiskGB: 10, baseTools: BASE_TOOL_DEFAULTS };
 const LIMITS = { cpus: [1, 16], memoryMB: [256, 65536], diskGB: [1, 500] };
+
+/** A pin the build and the updater can use safely: empty (latest) or a plain
+ *  version token. Anything else is a typo, not a shell fragment. */
+function cleanPin(v: unknown): string {
+  const s = String(v ?? "").trim();
+  if (!s) return "";
+  if (s.length > 40 || !/^[0-9A-Za-z][0-9A-Za-z._+-]*$/.test(s)) {
+    throw new Error(`not a version: ${JSON.stringify(s)} (use a number like 1.4.5, or leave it empty for latest)`);
+  }
+  return s;
+}
+
+/** Stored pins, filled in from the defaults. A missing nvm pin keeps the nvm
+ *  release the image has always shipped with. The installers differ about a
+ *  leading `v` (nvm's URL needs one; Claude's script rejects it), so it is
+ *  normalised here rather than left to each build step. */
+export function cleanBaseTools(input: unknown): BaseToolPins {
+  const raw = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+  const out = { ...BASE_TOOL_DEFAULTS };
+  for (const key of BASE_TOOL_KEYS) {
+    if (!(key in raw)) continue;
+    const pin = cleanPin(raw[key]);
+    out[key] = key === "nvm" ? (pin ? `v${pin.replace(/^v/i, "")}` : "") : pin.replace(/^v(?=\d)/i, "");
+  }
+  out.nvm = out.nvm || BASE_TOOL_DEFAULTS.nvm;
+  return out;
+}
 
 /** A memory size someone asked for, checked: whole MB, within what sadbox
  *  allows and what this machine has. */
@@ -33,10 +77,13 @@ export function validCpus(v: unknown): number {
 export function getSettings(): Settings {
   const rows = db.query<{ key: string; value: string }, []>("SELECT key, value FROM settings").all();
   const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  let baseTools = { ...BASE_TOOL_DEFAULTS };
+  try { baseTools = cleanBaseTools(JSON.parse(map.baseTools || "{}")); } catch {}
   return {
     defaultCpus: Number(map.defaultCpus ?? DEFAULTS.defaultCpus),
     defaultMemoryMB: Number(map.defaultMemoryMB ?? DEFAULTS.defaultMemoryMB),
     defaultDiskGB: Number(map.defaultDiskGB ?? DEFAULTS.defaultDiskGB),
+    baseTools,
   };
 }
 
@@ -52,6 +99,7 @@ export function updateSettings(patch: Partial<Settings>): Settings {
     defaultCpus: patch.defaultCpus != null ? clampInt(patch.defaultCpus, LIMITS.cpus, cur.defaultCpus) : cur.defaultCpus,
     defaultMemoryMB: patch.defaultMemoryMB != null ? clampInt(patch.defaultMemoryMB, LIMITS.memoryMB, cur.defaultMemoryMB) : cur.defaultMemoryMB,
     defaultDiskGB: patch.defaultDiskGB != null ? clampInt(patch.defaultDiskGB, LIMITS.diskGB, cur.defaultDiskGB) : cur.defaultDiskGB,
+    baseTools: patch.baseTools != null ? cleanBaseTools(patch.baseTools) : cur.baseTools,
   };
   const up = db.query(
     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -60,6 +108,7 @@ export function updateSettings(patch: Partial<Settings>): Settings {
     up.run("defaultCpus", String(next.defaultCpus));
     up.run("defaultMemoryMB", String(next.defaultMemoryMB));
     up.run("defaultDiskGB", String(next.defaultDiskGB));
+    up.run("baseTools", JSON.stringify(next.baseTools));
   })();
   return next;
 }

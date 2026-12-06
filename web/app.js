@@ -1180,6 +1180,8 @@ document.addEventListener("click", async (e) => {
         b.disabled = false;
         b.innerHTML = label;
       }
+    } else if (b.dataset.updateAll) {
+      await updateAllTools(b.dataset.updateAll);
     } else if (b.dataset.updateTool) {
       await updateToolFromUi(b.dataset.updateTool, b.dataset.project);
     } else if (b.dataset.rebuild) {
@@ -1852,10 +1854,148 @@ async function loadSettings() {
   f.defaultDiskGB.value = s.defaultDiskGB;
   settingsFlags = s.flags || [];
   renderFlags();
+  basePins = { ...(s.baseTools || {}) };
+  renderSettingsBaseTools();
+  loadBaseToolVersions();
   $("#settings-status").textContent = "";
   $("#settings-flags-status").textContent = "";
+  $("#settings-base-status").textContent = "";
   loadGlobalRules();
 }
+
+// ---- settings: versions baked into the base image ----
+// Order and labels match core/settings.ts and the image's tool list. A blank
+// value means "latest at build time" (Node: the LTS line); nvm has a release
+// of its own and always needs one.
+const BASE_TOOL_FIELDS = [
+  ["claude", "Claude Code"], ["omp", "omp"], ["opencode", "opencode"],
+  ["bun", "Bun"], ["node", "Node.js"], ["nvm", "nvm"],
+];
+const AGENT_TOOL_FIELDS = BASE_TOOL_FIELDS.slice(0, 4); // updateable in a VM
+const BASE_NVM_FALLBACK = "v0.40.8";
+let basePins = {};
+let baseToolVersions = {}; // key -> { image, latest }
+
+function readBasePinsFromForm() {
+  const out = {};
+  document.querySelectorAll("#settings-base-tools [data-base-tool]").forEach((i) => {
+    out[i.dataset.baseTool] = i.value.trim();
+  });
+  return out;
+}
+
+function renderSettingsBaseTools() {
+  const el = $("#settings-base-tools");
+  if (!el) return;
+  el.innerHTML = BASE_TOOL_FIELDS.map(([key, label]) => {
+    const v = baseToolVersions[key] || {};
+    const meta = [v.image ? `image ${escapeHtml(v.image)}` : "image —", v.latest ? `latest ${escapeHtml(v.latest)}` : ""]
+      .filter(Boolean).join(" · ");
+    const placeholder = key === "node" ? "LTS" : key === "nvm" ? BASE_NVM_FALLBACK : "latest";
+    return `<label class="base-tool-row">
+      <span class="bt-meta"><b>${label}</b><span class="hint">${meta}</span></span>
+      <input data-base-tool="${key}" value="${escapeHtml(basePins[key] || "")}" placeholder="${placeholder}"
+        spellcheck="false" autocomplete="off">
+    </label>`;
+  }).join("");
+}
+
+/** The versions in the current base image and the latest releases, shown beside
+ *  each pin. Both endpoints are cached; a failure leaves what is already shown. */
+async function loadBaseToolVersions(force = false) {
+  try {
+    const [image, latest] = await Promise.all([
+      api(`/api/toolchain${force ? "?refresh=1" : ""}`),
+      api(`/api/tools/latest${force ? "?refresh=1" : ""}`),
+    ]);
+    const inImage = Object.fromEntries(((image && image.tools) || []).map((t) => [t.key, t.version]));
+    const newest = Object.fromEntries((latest || []).map((t) => [t.key, t.latest]));
+    baseToolVersions = {};
+    for (const [key] of BASE_TOOL_FIELDS) baseToolVersions[key] = { image: inImage[key], latest: newest[key] };
+  } catch {}
+  renderSettingsBaseTools();
+}
+
+$("#settings-base-save").onclick = async () => {
+  const st = $("#settings-base-status");
+  try {
+    const s = await api("/api/settings", { method: "PUT", body: { baseTools: readBasePinsFromForm() } });
+    basePins = { ...(s.baseTools || {}) };
+    renderSettingsBaseTools();
+    st.textContent = "saved — new VMs rebuild the image on their next create; Rebuild image now to do it here";
+    st.style.color = "var(--ok)";
+  } catch (err) {
+    st.textContent = err.message;
+    st.style.color = "var(--bad)";
+  }
+};
+
+$("#settings-base-build").onclick = async () => {
+  const st = $("#settings-base-status");
+  const btn = $("#settings-base-build");
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Rebuilding…";
+  st.style.color = "";
+  st.textContent = "building the base image — this can take a few minutes";
+  try {
+    await api("/api/base-image/build", { method: "POST", body: {} });
+    st.textContent = "base image rebuilt — new VMs use it; Rebuild a project to move it over";
+    st.style.color = "var(--ok)";
+    baseToolchain = null; // the panel's copy is from the old image
+    baseToolchainAt = 0;
+    await loadBaseToolchain(true).catch(() => {});
+    await loadBaseToolVersions(true);
+  } catch (err) {
+    st.textContent = err.message;
+    st.style.color = "var(--bad)";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+};
+
+/** Install the pinned agent-tool versions in every running VM, one tool at a
+ *  time (the supervisor allows one update per VM). Node/nvm are left to the
+ *  image: changing the interpreter under running agents is a Rebuild's job. */
+$("#settings-base-apply").onclick = async () => {
+  const st = $("#settings-base-status");
+  const pins = readBasePinsFromForm();
+  const tools = AGENT_TOOL_FIELDS.filter(([key]) => pins[key]);
+  if (!tools.length) {
+    st.textContent = "nothing to apply — pin a version for Claude Code, omp, opencode or Bun first";
+    st.style.color = "var(--bad)";
+    return;
+  }
+  let running;
+  try { running = (await api("/api/projects")).filter((p) => p.state === "running"); }
+  catch (err) { st.textContent = err.message; st.style.color = "var(--bad)"; return; }
+  if (!running.length) { st.textContent = "no running VMs"; st.style.color = ""; return; }
+  if (!confirm(`Install ${tools.map(([, label]) => label).join(", ")} at the pinned versions in ${running.length} running VM(s)?\n\nThis runs one tool at a time and can take several minutes.`)) return;
+  const btn = $("#settings-base-apply");
+  btn.disabled = true;
+  const failures = [];
+  try {
+    for (const p of running) {
+      for (const [key, label] of tools) {
+        st.textContent = `${p.name}: ${label} → ${pins[key]}…`;
+        st.style.color = "";
+        try {
+          await api(`/api/projects/${p.id}/tools/${key}/update`, { method: "POST", body: { version: pins[key] } });
+        } catch (err) {
+          failures.push(`${p.name} ${label}: ${err.message}`);
+        }
+      }
+    }
+    st.textContent = failures.length
+      ? `${failures.length} update(s) failed — see the alert`
+      : "pinned versions installed in every running VM";
+    st.style.color = failures.length ? "var(--bad)" : "var(--ok)";
+  } finally {
+    btn.disabled = false;
+  }
+  if (failures.length) alert(`Some updates did not finish:\n\n${failures.join("\n")}`);
+};
 
 $("#settings-flags").addEventListener("change", async (e) => {
   const cb = e.target.closest("[data-flag]");
@@ -2685,6 +2825,17 @@ function toolStateHtml(d, t) {
   return `<span class="warn">latest ${escapeHtml(l.latest)}</span> ${btn}`;
 }
 
+/** The agent tools in this VM that have a newer release than the one installed
+ *  (an install of a missing tool is not counted: it is not an update). */
+function toolUpdatesPending(d) {
+  if (d.state !== "running" || !d.toolchain) return [];
+  return d.toolchain.filter((t) => {
+    if (!UPDATABLE_TOOLS.has(t.key) || !t.version) return false;
+    const latest = latestTools[t.key]?.latest;
+    return !!latest && toolVersionCmp(t.version, latest) < 0;
+  });
+}
+
 function agentToolsHtml(d) {
   const tools = (d.toolchain || []).filter((t) => UPDATABLE_TOOLS.has(t.key));
   return `<div class="tool-grid">${tools.map((t) => `<div class="agent-tool">
@@ -2774,6 +2925,38 @@ async function updateToolFromUi(key, projectId) {
   }
 }
 
+/** Update every outdated agent tool in this VM. The supervisor allows one
+ *  update per VM at a time, so they run one after another rather than in
+ *  parallel; the panel keeps a spinner on each and reports failures at the end.
+ *  Only offered when more than one tool has a newer release. */
+async function updateAllTools(projectId) {
+  const d = lastDetail?.id === projectId ? lastDetail : null;
+  const pending = d ? toolUpdatesPending(d) : [];
+  if (pending.length < 2) return;
+  if ([...toolBusy].some((k) => k.startsWith(`${projectId}:`))) return;
+  for (const t of pending) toolBusy.add(`${projectId}:${t.key}`);
+  if (d) paintTools(d);
+  const failed = [];
+  try {
+    for (const t of pending) {
+      try {
+        const r = await api(`/api/projects/${projectId}/tools/${t.key}/update`, { method: "POST", body: {} });
+        if (lastDetail?.id === projectId && r.tools) lastDetail.toolchain = r.tools;
+      } catch (err) {
+        failed.push(`${t.label}: ${err.message}`);
+      }
+      toolBusy.delete(`${projectId}:${t.key}`);
+      if (lastDetail?.id === projectId) paintTools(lastDetail);
+    }
+  } finally {
+    for (const t of pending) toolBusy.delete(`${projectId}:${t.key}`);
+    if (location.hash === `#project/${projectId}`) await renderDetail(projectId);
+    loadLatestTools(true);
+    if (lastDetail?.id === projectId) paintTools(lastDetail);
+  }
+  if (failed.length) alert(`Some tools could not be updated:\n\n${failed.join("\n")}`);
+}
+
 function optionalAppsSection(d) {
   const apps = d.optional_apps || [];
   const running = d.state === "running";
@@ -2807,6 +2990,13 @@ function toolsAndAppsHtml(d) {
     ? (d.toolchain ? null : `<span class="hint">${d.partial ? "checking…" : "could not probe"}</span>`)
     : `<span class="hint">start the VM to detect</span>`;
   const refreshTitle = running ? "Re-probe this VM and check the latest releases" : "Start the VM to re-probe it";
+  const pending = toolUpdatesPending(d);
+  const anyBusy = [...toolBusy].some((k) => k.startsWith(`${d.id}:`));
+  const updateAll = pending.length > 1
+    ? `<button type="button" class="mini tone-connect" data-update-all="${d.id}"
+        title="Update ${pending.length} tools one after another${anyBusy ? " (an update is already running)" : ""}"
+        ${anyBusy ? "disabled" : ""}>Update all (${pending.length})</button>`
+    : "";
   return `<div class="panel tools-panel">
     <div class="net-head"><h3>Tools & apps</h3><span class="hint">the agent toolchain and optional software</span>
       <span class="grow"></span>
@@ -2815,7 +3005,7 @@ function toolsAndAppsHtml(d) {
     </div>
     <div id="tools-asks"></div>
     <section class="tools-section">
-      <h4 class="tools-h tools-h-agent">Agent tools</h4>
+      <h4 class="tools-h tools-h-agent">Agent tools <span class="grow"></span>${updateAll}</h4>
       <p class="hint tools-note">Compared with their latest releases and updated in place here. If the update needs a host the proxy is not letting through, the approval appears above.</p>
       ${detected ?? agentToolsHtml(d)}
     </section>

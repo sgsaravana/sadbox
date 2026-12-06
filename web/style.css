@@ -41,6 +41,14 @@ h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 1px; color: var
 .nav-item:hover { background: #17172130; color: var(--text); }
 .nav-item.active { background: #1d2f57; color: #dbe4ff; }
 .nav-ico { width: 16px; text-align: center; }
+/* each primary tab colours its own icon, but only while that tab is the open
+   one; otherwise the icon stays neutral like the label */
+.nav-item.active[data-view="home"] .nav-ico { color: #6ea8ff; }
+.nav-item.active[data-view="projects"] .nav-ico { color: var(--ok); }
+.nav-item.active[data-view="vaults"] .nav-ico { color: var(--warn); }
+.nav-item.active[data-view="agents"] .nav-ico { color: #c48bff; }
+.nav-item.active[data-view="help"] .nav-ico { color: #56cfe1; }
+.nav-item.active[data-view="settings"] .nav-ico { color: #c3cbe3; }
 /* the icon rail's name bubble; fixed so the project list's scroller cannot clip it */
 .nav-tip {
   position: fixed; z-index: 80; pointer-events: none;
@@ -456,12 +464,23 @@ button.mini.eye { margin-left: 0; }
 .tools-h { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; font-size: 13px; font-weight: 600;
   letter-spacing: .5px; text-transform: uppercase; color: var(--text); }
 .tools-h::before { content: ""; flex: 0 0 auto; width: 3px; height: 15px; border-radius: 2px; background: var(--accent); }
+.tools-h .grow { flex: 1; }
+.tools-h .mini { text-transform: none; letter-spacing: normal; }
 .tools-h-base::before { background: #8a8aa0; }
 .tools-h-apps::before { background: var(--ok); }
 .tools-note { margin: 0 0 10px; }
 .tools-extra { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 10px 0 0; }
 .tools-extra dt { color: var(--dim); font-size: 12px; }
 .tools-extra dd { margin: 0; font-size: 13px; word-break: break-word; }
+
+/* Settings → Base image: one row per pinned tool */
+.base-tool-list { display: grid; gap: 8px; margin: 4px 0 10px; }
+.base-tool-row { display: grid; grid-template-columns: minmax(150px, 240px) minmax(0, 320px); gap: 2px 14px; align-items: center; }
+.base-tool-row .bt-meta { display: flex; flex-direction: column; min-width: 0; }
+.base-tool-row .bt-meta b { font-weight: 600; }
+.base-tool-row .bt-meta .hint { font-size: 11px; }
+.base-tool-row input { width: 100%; }
+@media (max-width: 640px) { .base-tool-row { grid-template-columns: 1fr; } }
 
 /* the agent tools are tiles; the image tools are compact chips */
 .tool-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
@@ -640,6 +659,15 @@ dd .spinner { display: inline-block; vertical-align: -3px; margin-right: 4px; }
   box-shadow: 0 12px 32px #0009;
 }
 .menu-wrap.open > .menu { display: block; }
+/* a hovered menu opens without a click (mouse only; touch and keyboard keep
+   the click). The 6px gap between the trigger and the menu is bridged so the
+   pointer can cross it: without that, :hover ends in the gap and it closes. */
+@media (hover: hover) and (pointer: fine) {
+  .menu-wrap:hover > button[data-menu-toggle] { border-color: var(--accent); }
+  .menu-wrap:hover > button[data-menu-toggle] .caret { transform: rotate(180deg); color: var(--accent); }
+  .menu-wrap:hover > .menu { display: block; }
+  .menu-wrap > .menu::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; height: 6px; }
+}
 .menu-wrap .menu button {
   display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 9px;
   background: none; border: 1px solid transparent; border-radius: 6px;

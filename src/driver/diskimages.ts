@@ -121,8 +121,9 @@ export function diskImages(imagesDir: string): DiskImages {
     async build(contextDir, image, recipe, opts) {
       // --load: a buildx builder other than docker's own would otherwise keep
       // the tagged image inside itself, where the disk build cannot see it
-      await runBuild(await dockerBuildArgs(["--load", "-t", image, "--label", `${RECIPE_LABEL}=${recipe}`, contextDir]),
-        "base image build", opts?.inherit);
+      const args = ["--load", "-t", image, "--label", `${RECIPE_LABEL}=${recipe}`];
+      for (const [key, value] of Object.entries(opts?.args ?? {})) args.push("--build-arg", `${key}=${value}`);
+      await runBuild(await dockerBuildArgs([...args, contextDir]), "base image build", opts?.inherit);
       await buildDisk(image, recipe, opts);
     },
 

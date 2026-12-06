@@ -38,14 +38,24 @@ COPY --from=agent /sadbox-agent /usr/local/bin/sadbox-agent
 USER agent
 WORKDIR /home/agent
 
-# Bun (official installer → ~/.bun/bin)
-RUN curl -fsSL https://bun.com/install | bash
+# Tool versions, set from Settings → Base image (empty = latest at build time;
+# the Node.js pin empty means the LTS line). The supervisor passes these as
+# build args and includes them in the image's recipe hash.
+ARG BUN_VERSION=
+ARG CLAUDE_VERSION=
+ARG OMP_VERSION=
+ARG OPENCODE_VERSION=
+ARG NODE_VERSION=
+ARG NVM_VERSION=v0.40.8
+
+# Bun (official installer → ~/.bun/bin); a pinned version is "bun-v<version>"
+RUN if [ -n "$BUN_VERSION" ]; then curl -fsSL https://bun.com/install | bash -s "bun-v$BUN_VERSION"; else curl -fsSL https://bun.com/install | bash; fi
 # Claude Code (official native installer → ~/.local/bin)
-RUN curl -fsSL https://claude.ai/install.sh | bash
+RUN if [ -n "$CLAUDE_VERSION" ]; then curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_VERSION"; else curl -fsSL https://claude.ai/install.sh | bash; fi
 # omp coding agent (https://omp.sh — README-recommended Bun install)
-RUN ~/.bun/bin/bun install -g @oh-my-pi/pi-coding-agent
+RUN ~/.bun/bin/bun install -g "@oh-my-pi/pi-coding-agent${OMP_VERSION:+@$OMP_VERSION}"
 # opencode coding agent (https://opencode.ai — documented npm package)
-RUN ~/.bun/bin/bun install -g opencode-ai
+RUN ~/.bun/bin/bun install -g "opencode-ai${OPENCODE_VERSION:+@$OPENCODE_VERSION}"
 
 # nvm + the current Node.js LTS (with npm; node needs libatomic1, above). nvm
 # is a shell function that bash picks up from ~/.bashrc (the installer adds
@@ -53,10 +63,9 @@ RUN ~/.bun/bin/bun install -g opencode-ai
 # in every shell, sh -c included.
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV NVM_DIR=/home/agent/.nvm
-RUN curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.8/install.sh | bash \
+RUN curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION:-v0.40.8}/install.sh" | bash \
  && . "$NVM_DIR/nvm.sh" \
- && nvm install --lts \
- && nvm alias default 'lts/*' \
+ && if [ -n "$NODE_VERSION" ]; then nvm install "$NODE_VERSION" && nvm alias default "$NODE_VERSION"; else nvm install --lts && nvm alias default 'lts/*'; fi \
  && ln -s "$(dirname "$(dirname "$(nvm which default)")")" "$NVM_DIR/current" \
  && "$NVM_DIR/current/bin/node" --version && "$NVM_DIR/current/bin/npm" --version \
  && nvm cache clear
