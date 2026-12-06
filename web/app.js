@@ -301,6 +301,7 @@ function route() {
   if (!(head === "project" && arg)) { closeNet(); closeLive(); }
 
   const detail = head === "project" && arg;
+  if (!detail && sessionsDlg?.open) sessionsDlg.close(); // the list belongs to a project
   const isProjects = head === "projects";
   const isVaults = head === "vaults";
   const isSettings = head === "settings";
@@ -1849,6 +1850,7 @@ async function loadSettings() {
   f.defaultMemoryMB.value = s.defaultMemoryMB;
   f.defaultDiskGB.value = s.defaultDiskGB;
   f.restoreWorkspace.checked = s.restoreWorkspace !== false;
+  f.resumeAgents.checked = s.resumeAgents !== false;
   settingsFlags = s.flags || [];
   renderFlags();
   basePins = { ...(s.baseTools || {}) };
@@ -2072,6 +2074,7 @@ $("#settings-form").onsubmit = async (e) => {
         defaultMemoryMB: Number(f.get("defaultMemoryMB")),
         defaultDiskGB: Number(f.get("defaultDiskGB")),
         restoreWorkspace: f.get("restoreWorkspace") === "on",
+        resumeAgents: f.get("resumeAgents") === "on",
       },
     });
     const form = $("#settings-form");
@@ -2079,6 +2082,7 @@ $("#settings-form").onsubmit = async (e) => {
     form.defaultMemoryMB.value = s.defaultMemoryMB;
     form.defaultDiskGB.value = s.defaultDiskGB;
     form.restoreWorkspace.checked = s.restoreWorkspace !== false;
+    form.resumeAgents.checked = s.resumeAgents !== false;
     $("#settings-status").textContent = "saved — resources apply to new projects; workspace restore on the next start";
     $("#settings-status").style.color = "var(--ok)";
   } catch (err) {
@@ -2667,6 +2671,7 @@ function startResourceWatch(id) {
 }
 
 async function openDetail(id) {
+  if (sessionsDlg?.open) sessionsDlg.close(); // a dialog belongs to the project it was opened on
   showDetailSkeleton();
   startLive(id);
   startResourceWatch(id);
@@ -3172,53 +3177,139 @@ function paintDetail(d) {
   if (d.state !== "running" || !d.toolchain || d.toolchain.some((t) => !t.version)) warmBaseToolchain();
 }
 
-// ---- agent sessions: recent conversations from this project's history store ----
-async function openSessions(id) {
+// ---- agent sessions: a compact strip, with the full list in a dialog ----
+const sessionsDlg = $("#sessions-dialog");
+let sessionsState = { id: null, name: "", data: null };
+const shortGuestCwd = (s) => String(s || "").replace(/^\/home\/agent\/?/, "~/");
+
+function sessionsListHtml(id, data) {
+  const name = data.projectName || sessionsState.name || id;
+  const sessions = data.sessions || [];
+  if (!sessions.length) {
+    return `<div class="empty">No conversations yet — run <code>claude</code>, <code>omp</code> or <code>opencode</code> in the Terminal. A Rebuild keeps them.</div>`;
+  }
+  return `<div class="app-list">${sessions.map((s) => `
+    <div class="app-row">
+      <div class="app-what">
+        <b title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</b>
+        <span class="tbadge">${escapeHtml(TOOL_NAMES[s.tool] || s.tool)}</span>
+        <div class="hint">${escapeHtml(shortGuestCwd(s.cwd))} · last used ${escapeHtml(agentWhen(s.updatedAt))}</div>
+      </div>
+      <div class="app-state">
+        <button type="button" class="mini" data-session-open="${escapeHtml(sessionHref(id, name, s.tool, s.id))}"
+          data-tip="Open a terminal and resume this conversation; the VM starts first if it is stopped">Open ↗</button>
+        <button type="button" class="mini danger" data-session-delete data-session-tool="${escapeHtml(s.tool)}"
+          data-session-id="${escapeHtml(s.id)}" data-tip="Delete this conversation from this project's history store">Delete</button>
+      </div>
+    </div>`).join("")}</div>`;
+}
+
+function renderSessionsStrip(id, data) {
   const el = $("#detail-sessions");
   if (!el) return;
-  el.innerHTML = `<div class="panel net-panel">
-    <div class="net-head"><h3>Agent sessions</h3><span class="hint">reading this project's history…</span></div>
+  const sessions = data.sessions || [];
+  const latest = sessions[0]?.updatedAt;
+  el.innerHTML = `<div class="panel sessions-strip">
+    <h3>Agent sessions</h3>
+    <span class="hint" title="${sessions.length ? `Last used ${escapeHtml(agentWhen(latest))}` : ""}">${sessions.length
+      ? `${sessions.length} conversation${sessions.length === 1 ? "" : "s"} · last used ${escapeHtml(agentWhen(latest))}`
+      : "none yet — run claude, omp or opencode in the Terminal"}</span>
+    <span class="grow"></span>
+    <button type="button" class="mini" data-sessions-open ${sessions.length ? "" : "disabled"}
+      title="${sessions.length ? "Show every conversation in this project's history" : "No conversations yet"}">Agent Sessions (${sessions.length})</button>
   </div>`;
+  el.onclick = (e) => { if (e.target.closest("[data-sessions-open]")) showSessions(id); };
+}
+
+function renderSessionsModal(id, data) {
+  const name = data.projectName || sessionsState.name || id;
+  $("#sessions-title").textContent = `Agent sessions — ${name}`;
+  $("#sessions-hint").textContent = data.legacy
+    ? "This store is from before history was keyed by project id. It moves to this project's id on its next Rebuild or Destroy."
+    : "Conversations in this project's history. Open starts the VM if it is stopped, then resumes one in a terminal.";
+  $("#sessions-list").innerHTML = sessionsListHtml(id, data);
+}
+
+async function loadSessions(id) {
+  const el = $("#detail-sessions");
+  if (el && sessionsState.id !== id) {
+    el.innerHTML = `<div class="panel sessions-strip"><h3>Agent sessions</h3>
+      <span class="hint">reading this project's history…</span></div>`;
+  }
+  if (sessionsDlg.open && sessionsState.id === id) $("#sessions-list").innerHTML = `<div class="empty">Reading the store…</div>`;
   let data;
   try {
     data = await api(`/api/projects/${id}/sessions`);
   } catch (e) {
-    if (el.isConnected) el.innerHTML = `<div class="panel net-panel">
-      <div class="net-head"><h3>Agent sessions</h3></div>
-      <div class="empty">${escapeHtml(e.message)}</div></div>`;
+    const msg = escapeHtml(e.message);
+    if (location.hash === `#project/${id}` && el) {
+      el.innerHTML = `<div class="panel sessions-strip"><h3>Agent sessions</h3>
+        <span class="hint" style="color:var(--bad)">${msg}</span></div>`;
+    }
+    if (sessionsDlg.open && sessionsState.id === id) $("#sessions-list").innerHTML = `<div class="empty">${msg}</div>`;
     return;
   }
   if (location.hash !== `#project/${id}`) return; // the page moved on meanwhile
-  const name = data.projectName || (lastDetail?.id === id ? lastDetail.name : id);
-  const sessions = data.sessions || [];
-  const shortCwd = (s) => String(s || "").replace(/^\/home\/agent\/?/, "~/");
-  el.innerHTML = `<div class="panel net-panel">
-    <div class="net-head">
-      <h3>Agent sessions</h3>
-      <span class="hint">${sessions.length
-        ? `${sessions.length} conversation${sessions.length === 1 ? "" : "s"} in this project's history`
-        : "this project's history store is empty"}</span>
-      <span class="grow"></span>
-      <button type="button" class="mini" data-sessions-refresh title="Read the store again">↻ Refresh</button>
-    </div>
-    ${data.legacy ? `<p class="hint">This store is from before history was keyed by project id. It moves to this project's id on its next Rebuild or Destroy.</p>` : ""}
-    ${sessions.length ? `<div class="app-list">${sessions.map((s) => `
-      <div class="app-row">
-        <div class="app-what">
-          <b title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</b>
-          <span class="tbadge">${escapeHtml(TOOL_NAMES[s.tool] || s.tool)}</span>
-          <div class="hint">${escapeHtml(shortCwd(s.cwd))} · last used ${escapeHtml(agentWhen(s.updatedAt))}</div>
-        </div>
-        <div class="app-state">
-          <a class="mini" href="${sessionHref(id, name, s.tool, s.id)}" target="_blank" rel="noopener"
-             data-tip="Open a terminal and resume this conversation; the VM starts first if it is stopped">Open ↗</a>
-        </div>
-      </div>`).join("")}</div>`
-      : `<div class="empty">No conversations yet — run <code>claude</code>, <code>omp</code> or <code>opencode</code> in the Terminal. A Rebuild keeps them.</div>`}
-    <p class="hint">Open starts the VM if it is stopped, then resumes the conversation in a new tmux window. Conversations are read from this project's own history store.</p>
-  </div>`;
-  el.onclick = (e) => { if (e.target.closest("[data-sessions-refresh]")) openSessions(id); };
+  sessionsState = { id, name: data.projectName || (lastDetail?.id === id ? lastDetail.name : id), data };
+  renderSessionsStrip(id, data);
+  if (sessionsDlg.open) renderSessionsModal(id, data);
 }
+
+async function openSessions(id) { await loadSessions(id); }
+
+async function showSessions(id) {
+  if (!sessionsDlg) return;
+  if (sessionsState.id !== id) sessionsState = { id, name: "", data: null };
+  $("#sessions-status").textContent = "";
+  if (!sessionsDlg.open) sessionsDlg.showModal();
+  if (sessionsState.data) renderSessionsModal(id, sessionsState.data);
+  else {
+    $("#sessions-title").textContent = "Agent sessions";
+    $("#sessions-hint").textContent = "Reading this project's history…";
+    $("#sessions-list").innerHTML = `<div class="empty">Reading the store…</div>`;
+  }
+  await loadSessions(id);
+}
+
+$("#sessions-close").onclick = () => sessionsDlg.close();
+$("#sessions-refresh").onclick = () => { if (sessionsState.id) loadSessions(sessionsState.id); };
+async function deleteAgentSessionRow(btn) {
+  const projectId = sessionsState.id;
+  const tool = btn.dataset.sessionTool, sessionId = btn.dataset.sessionId;
+  if (!projectId || !tool || !sessionId) return;
+  const label = TOOL_NAMES[tool] || tool;
+  if (!confirm(`Delete this ${label} conversation?\n\nIts transcript is removed from this project's history store. If it is open in the VM, stop that agent first. This cannot be undone.`)) return;
+  const status = $("#sessions-status");
+  btn.disabled = true;
+  btn.textContent = "Deleting…";
+  status.textContent = "";
+  status.style.color = "";
+  try {
+    await api(`/api/projects/${encodeURIComponent(projectId)}/sessions/${encodeURIComponent(tool)}/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+    status.textContent = "Deleted.";
+    status.style.color = "var(--ok)";
+    await loadSessions(projectId);
+  } catch (e) {
+    status.textContent = e.message;
+    status.style.color = "var(--bad)";
+    btn.disabled = false;
+    btn.textContent = "Delete";
+  }
+}
+
+$("#sessions-list").addEventListener("click", (e) => {
+  const del = e.target.closest("[data-session-delete]");
+  if (del) { deleteAgentSessionRow(del); return; }
+  const b = e.target.closest("[data-session-open]");
+  if (!b) return;
+  const href = b.dataset.sessionOpen;
+  sessionsDlg.close();
+  // A real button, but still a user-gesture popup: if the browser blocks the
+  // new tab, follow it in this one rather than doing nothing.
+  const tab = window.open(href, "_blank");
+  if (tab) { try { tab.opener = null; } catch {} }
+  else location.href = href;
+});
 
 // ---- access: named routes, port forwards and project links in one card ----
 let connTab = "routes";

@@ -20,7 +20,7 @@ import { baseImageToolchain } from "../core/toolchain";
 import { latestToolVersions, updateTool } from "../core/toolupdates";
 import { buildBaseImage } from "../core/baseimage";
 import { deleteHistory, listHistory, liveHistoryKeys } from "../core/history";
-import { listAgentSessions } from "../core/sessions";
+import { deleteAgentSession, listAgentSessions } from "../core/sessions";
 import { openAgentSession } from "../core/sessionopen";
 import { applyToRunning, forgetLogin, listLogins } from "../core/logins";
 import { claudeLogin, refreshClaude } from "../net/claudeoauth";
@@ -331,6 +331,17 @@ export function startServer() {
           const b = await req.json().catch(() => ({}));
           try {
             return json(await openAgentSession(m[1], (b as { tool?: unknown }).tool, (b as { sessionId?: unknown }).sessionId));
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            return json({ error: msg }, /not found in this project/.test(msg) ? 404 : 400);
+          }
+        }
+        m = p.match(/^\/api\/projects\/([\w-]+)\/sessions\/([a-z]+)\/([^/]+)$/);
+        if (m && req.method === "DELETE") {
+          const pj = getProject(m[1]);
+          if (!pj) return json({ error: "project not found" }, 404);
+          try {
+            return json(deleteAgentSession(pj, m[2], decodeURIComponent(m[3])));
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             return json({ error: msg }, /not found in this project/.test(msg) ? 404 : 400);
@@ -760,7 +771,7 @@ export function startServer() {
           }
           const next = updateSettings({
             defaultCpus: b.defaultCpus, defaultMemoryMB: b.defaultMemoryMB, defaultDiskGB: b.defaultDiskGB,
-            baseTools: b.baseTools, restoreWorkspace: b.restoreWorkspace,
+            baseTools: b.baseTools, restoreWorkspace: b.restoreWorkspace, resumeAgents: b.resumeAgents,
           });
           return json({ ...next, flags: flagsView() });
         }

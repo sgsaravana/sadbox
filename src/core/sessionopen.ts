@@ -6,6 +6,8 @@ import { getDriver } from "../driver";
 import { HISTORY_TOOLS, type HistoryTool } from "./history";
 import { getProject, refFor, startProject } from "./projects";
 import { listAgentSessions, resumeCommand, sessionWindowName } from "./sessions";
+import { getSettings } from "./settings";
+import { findSessionPane } from "./workspace";
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const isTool = (v: unknown): v is HistoryTool => typeof v === "string" && (HISTORY_TOOLS as readonly string[]).includes(v);
@@ -15,6 +17,20 @@ const target = (window: string) => `${config.tmuxSession}:${window}`;
 async function execOk(ref: string, script: string): Promise<void> {
   const r = await getDriver().exec(ref, ["sh", "-c", script]);
   if (r.exitCode !== 0) throw new Error(r.stderr.trim() || `command failed (${r.exitCode})`);
+}
+
+/** Is that pane already running the tool? Waits a moment for the resume
+ *  command restoreWorkspace typed to take over the shell. */
+async function paneHasAgent(ref: string, window: number, pane: number, tool: HistoryTool): Promise<boolean> {
+  const target = `${config.tmuxSession}:${window}.${pane}`;
+  const want = tool === "claude" ? /claude|node|bun/i : tool === "omp" ? /omp|bun|node/i : /opencode|bun|node/i;
+  for (let i = 0; i < 15; i++) {
+    const r = await getDriver().exec(ref, ["tmux", "display-message", "-p", "-t", target, "#{pane_current_command}"]);
+    if (r.exitCode !== 0) return false; // the window/pane is not there (restore was skipped or failed)
+    if (want.test(r.stdout.trim())) return true;
+    await Bun.sleep(200);
+  }
+  return false;
 }
 
 /** Open a conversation in the project's VM: start it if it is stopped, make
@@ -39,6 +55,18 @@ export async function openAgentSession(projectId: string, tool: unknown, session
   await execOk(ref, `tmux has-session -t ${shq(session)} 2>/dev/null || ` +
     `tmux new-session -d -s ${shq(session)} -c ${shq(config.guestWorkdir)}`);
 
+  // Phase 3: restoreWorkspace may already have resumed this conversation in
+  // its old pane. Select that instead of starting a second live instance.
+  const s = getSettings();
+  if (s.restoreWorkspace && s.resumeAgents) {
+    const pane = findSessionPane(p.id, tool, sessionId);
+    if (pane && await paneHasAgent(ref, pane.window, pane.pane, tool)) {
+      await execOk(ref, `tmux select-window -t ${shq(`${session}:${pane.window}`)}; ` +
+        `tmux select-pane -t ${shq(`${session}:${pane.window}.${pane.pane}`)}`);
+      return { ok: true, window: pane.name };
+    }
+  }
+
   const window = sessionWindowName(tool, sessionId);
   const list = await getDriver().exec(ref, ["tmux", "list-windows", "-t", session, "-F", "#{window_name}"]);
   if (list.exitCode === 0 && list.stdout.split("\n").map((s) => s.trim()).includes(window)) {
@@ -46,7 +74,9 @@ export async function openAgentSession(projectId: string, tool: unknown, session
     return { ok: true, window };
   }
 
-  await execOk(ref, `tmux new-window -t ${shq(session)} -n ${shq(window)} -c ${shq(found.cwd)}`);
+  // a cwd deleted inside the VM falls back to the workdir
+  await execOk(ref, `cd=${shq(found.cwd)}; [ -d "$cd" ] || cd=${shq(config.guestWorkdir)}; ` +
+    `tmux new-window -t ${shq(session)} -n ${shq(window)} -c "$cd"`);
   // the shell is spawned by tmux's server; one short beat, then type the
   // command so the pane keeps a shell after the agent exits
   await execOk(ref, `sleep 0.3; tmux send-keys -t ${shq(target(window))} -l -- ${shq(resumeCommand(tool, sessionId))}; ` +

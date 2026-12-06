@@ -1,7 +1,7 @@
 // The session picker's routes: the index is read-only, opening needs a session
 // this project's store knows, and both need a signed-in session.
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { config } from "../config";
 import { getDriver } from "../driver";
@@ -46,6 +46,7 @@ const call = async (method: string, path: string, body?: unknown) => {
 describe("/api/projects/:id/sessions", () => {
   test("needs a session", async () => {
     expect((await fetch(`${base}/api/projects/${project}/sessions`)).status).toBe(401);
+    expect((await fetch(`${base}/api/projects/${project}/sessions/claude/${ID}`, { method: "DELETE" })).status).toBe(401);
   });
 
   test("lists this project's conversations", async () => {
@@ -64,5 +65,17 @@ describe("/api/projects/:id/sessions", () => {
     expect(bad.body.error).toMatch(/not found in this project/);
     const wrong = await call("POST", `/api/projects/${project}/sessions/open`, { tool: "nope", sessionId: ID });
     expect(wrong.status).toBe(400);
+  });
+
+  test("deletes one saved conversation", async () => {
+    const delId = "55555555-5555-4555-8555-555555555555";
+    const file = join(historyRoot(), project, "claude/projects/-home-agent-workdir", `${delId}.jsonl`);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ type: "user", message: { role: "user", content: "throwaway" }, cwd: config.guestWorkdir, sessionId: delId }) + "\n");
+    expect((await call("DELETE", `/api/projects/${project}/sessions/claude/${delId}`)).body).toEqual({ ok: true });
+    expect(existsSync(file)).toBe(false);
+    const again = await call("DELETE", `/api/projects/${project}/sessions/claude/${delId}`);
+    expect(again.status).toBe(404);
+    expect((await call("GET", `/api/projects/${project}/sessions`)).body.sessions.map((s: any) => s.id)).not.toContain(delId);
   });
 });

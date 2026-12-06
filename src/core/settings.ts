@@ -23,11 +23,12 @@ export interface Settings {
   defaultDiskGB: number;   // sized volume mounted at the project workdir
   baseTools: BaseToolPins; // versions baked into the base image (and applied to VMs)
   restoreWorkspace: boolean; // recreate the tmux windows/panes when a VM starts
+  resumeAgents: boolean;     // run each pane's resume command in the restored workspace
 }
 
 const DEFAULTS: Settings = {
   defaultCpus: 4, defaultMemoryMB: 1024, defaultDiskGB: 10, baseTools: BASE_TOOL_DEFAULTS,
-  restoreWorkspace: true,
+  restoreWorkspace: true, resumeAgents: true,
 };
 const LIMITS = { cpus: [1, 16], memoryMB: [256, 65536], diskGB: [1, 500] };
 
@@ -89,6 +90,7 @@ export function getSettings(): Settings {
     defaultDiskGB: Number(map.defaultDiskGB ?? DEFAULTS.defaultDiskGB),
     baseTools,
     restoreWorkspace: map.restoreWorkspace !== "0",
+    resumeAgents: map.resumeAgents !== "0",
   };
 }
 
@@ -106,6 +108,7 @@ export function updateSettings(patch: Partial<Settings>): Settings {
     defaultDiskGB: patch.defaultDiskGB != null ? clampInt(patch.defaultDiskGB, LIMITS.diskGB, cur.defaultDiskGB) : cur.defaultDiskGB,
     baseTools: patch.baseTools != null ? cleanBaseTools(patch.baseTools) : cur.baseTools,
     restoreWorkspace: patch.restoreWorkspace != null ? !!patch.restoreWorkspace : cur.restoreWorkspace,
+    resumeAgents: patch.resumeAgents != null ? !!patch.resumeAgents : cur.resumeAgents,
   };
   const up = db.query(
     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -116,6 +119,7 @@ export function updateSettings(patch: Partial<Settings>): Settings {
     up.run("defaultDiskGB", String(next.defaultDiskGB));
     up.run("baseTools", JSON.stringify(next.baseTools));
     up.run("restoreWorkspace", next.restoreWorkspace ? "1" : "0");
+    up.run("resumeAgents", next.resumeAgents ? "1" : "0");
   })();
   return next;
 }

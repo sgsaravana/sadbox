@@ -301,7 +301,10 @@ Built and on `main` (host-based routes):
         ~30 s and before stop; on start the layout is recreated (agent panes
         return as shells in their old cwd). Built 2026-12-06; *Settings →
         Restore each VM's terminal workspace* (default on).
-  - [ ] **Optional auto-resume on start** (1–2 days).
+  - [x] **Auto-resume on start.** With *Resume the agents in their restored
+        panes* on (default), each restored agent pane runs its resume command;
+        the picker selects that pane instead of opening a second instance.
+        Built 2026-12-07.
   - [ ] **CH snapshot spike (Linux only).** Pause/snapshot/restore for true
         suspend; settle virtiofsd and vsock reconnect first (2–3 days spike,
         then a separate decision).

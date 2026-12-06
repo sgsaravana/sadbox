@@ -171,8 +171,9 @@
               logins are per VM. See <a href="#agents">Agents</a>.</li>
             <li>Agents' <b>history</b> (Claude, omp, opencode sessions) lives outside the VM, keyed to that project — it
               survives Rebuild and Destroy, and is never handed to another project, even one with the same name. Delete it under <a href="#agents">Agents</a>.
-              A project's <b>Agent sessions</b> card resumes one in a terminal; with workspace restore on (Settings), a
-              Start also recreates the tmux windows, panes and cwds (agent panes come back as shells).</li>
+              A project's <b>Agent Sessions (N)</b> button opens every conversation in its history and resumes one in a
+              terminal; with workspace restore on (Settings), a Start also recreates the tmux windows, panes and cwds,
+              and with agent resume on it opens each conversation in its old pane (nothing is sent to it).</li>
             <li>Set default VM CPU / memory / disk, global network rules and capabilities (such as WebSocket
               egress) in <a href="#settings">Settings</a>. The detail page plots live CPU, memory, disk and
               network over 3 minutes to 12 hours.</li>
@@ -532,9 +533,13 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
               <label>Disk (GB)
                 <input name="defaultDiskGB" type="number" min="1" max="500" step="1" required></label>
             </div>
-            <label class="hint" style="display:flex;align-items:center;gap:8px;margin:12px 0">
+            <label class="hint" style="display:flex;align-items:center;gap:8px;margin:12px 0 6px">
               <input name="restoreWorkspace" type="checkbox">
               Restore each VM's terminal workspace — its tmux windows, panes and working directories — when it starts
+            </label>
+            <label class="hint" style="display:flex;align-items:center;gap:8px;margin:0 0 12px">
+              <input name="resumeAgents" type="checkbox">
+              Resume the agents in their restored panes (a conversation opens; nothing is sent to it)
             </label>
             <div class="row">
               <button type="submit" class="primary">Save</button>
@@ -719,6 +724,19 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
         <button type="button" id="restore-go" class="primary">Restore</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="sessions-dialog">
+    <div class="picker-head">
+      <strong id="sessions-title">Agent sessions</strong>
+      <button type="button" id="sessions-close">✕</button>
+    </div>
+    <p class="hint" id="sessions-hint"></p>
+    <div id="sessions-list" class="sessions-list"></div>
+    <div class="row picker-foot">
+      <span id="sessions-status" class="hint"></span>
+      <button type="button" id="sessions-refresh" class="mini">↻ Refresh</button>
+    </div>
   </dialog>
 
   <dialog id="gitremote">

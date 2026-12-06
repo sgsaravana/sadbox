@@ -4,10 +4,10 @@
 // command there. Nothing here writes the stores: the agents own them.
 import { Database } from "bun:sqlite";
 import { createHash } from "crypto";
-import { closeSync, openSync, readdirSync, readSync, statSync } from "fs";
+import { closeSync, lstatSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync } from "fs";
 import { join } from "path";
 import { config } from "../config";
-import { historyKeyOf, historyRoot, type HistoryOwner, type HistoryTool } from "./history";
+import { historyKeyOf, historyRoot, HISTORY_TOOLS, type HistoryOwner, type HistoryTool } from "./history";
 
 export interface AgentSession {
   tool: HistoryTool;
@@ -30,6 +30,8 @@ export interface AgentSessionIndex {
 
 /** How many conversations the picker shows (newest first). */
 const MAX_SESSIONS = 40;
+const STORE_KEY = /^[a-z0-9][a-z0-9-]*$/;
+const isTool = (v: unknown): v is HistoryTool => typeof v === "string" && (HISTORY_TOOLS as readonly string[]).includes(v);
 /** How much of a transcript to read for its header/title. */
 const HEAD_BYTES = 96 * 1024;
 /** A session id must be safe to put on a command line and in a tmux target. */
@@ -209,7 +211,7 @@ export function listAgentSessions(p: HistoryOwner): AgentSessionIndex {
   const key = historyKeyOf(p);
   const root = join(historyRoot(), key);
   // a history key is an 8-hex id or a legacy project name; never a path
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(key)) return { sessions: [], projectName: p.name, storeKey: key, legacy: true };
+  if (!STORE_KEY.test(key)) return { sessions: [], projectName: p.name, storeKey: key, legacy: true };
   const all = [...claudeSessions(root), ...ompSessions(root), ...opencodeSessions(root)];
   // the same id twice (a re-created file) keeps the newest reading
   const seen = new Set<string>();
@@ -237,4 +239,84 @@ const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
  *  single-quoted, so nothing from a transcript can become a shell word. */
 export function resumeCommand(tool: HistoryTool, id: string): string {
   return `${tool} ${RESUME_FLAG[tool]} ${shq(id)}`;
+}
+
+// ---- deleting one conversation ----------------------------------------------
+
+/** Remove a Claude conversation: its transcript under every cwd bucket, and
+ *  the file history `/rewind` uses for it. Links are never followed. */
+function deleteClaude(root: string, id: string): void {
+  const projects = join(root, "claude", "projects");
+  for (const bucket of dirsIn(projects)) {
+    const file = join(bucket, `${id}.jsonl`);
+    try { if (lstatSync(file).isFile()) unlinkSync(file); } catch {}
+    // tool-results and subagent transcripts live in a sibling session folder
+    const artifacts = join(bucket, id);
+    try { if (lstatSync(artifacts).isDirectory()) rmSync(artifacts, { recursive: true, force: true }); } catch {}
+  }
+  const history = join(root, "claude", "file-history", id);
+  try { if (lstatSync(history).isDirectory()) rmSync(history, { recursive: true, force: true }); } catch {}
+}
+
+/** Remove an omp conversation: the JSONL file whose id suffix is this id. Its
+ *  title index in history.db is left alone; omp ignores an entry with no file. */
+function deleteOmp(root: string, id: string): void {
+  for (const bucket of dirsIn(join(root, "omp", "sessions"))) {
+    for (const e of readdirSync(bucket, { withFileTypes: true })) {
+      if (!e.isFile() || !e.name.endsWith(".jsonl")) continue;
+      const base = e.name.slice(0, -".jsonl".length);
+      const fileId = base.includes("_") ? base.slice(base.lastIndexOf("_") + 1) : base;
+      if (fileId !== id) continue;
+      const file = join(bucket, e.name);
+      try { unlinkSync(file); } catch {}
+      // omp keeps a session's artifacts in a sibling directory named after the
+      // transcript without the .jsonl extension
+      const artifacts = file.slice(0, -".jsonl".length);
+      try { if (lstatSync(artifacts).isDirectory()) rmSync(artifacts, { recursive: true, force: true }); } catch {}
+    }
+  }
+}
+
+/** Remove an opencode conversation and everything SQLite cascades from it
+ *  (messages, parts, todos, share rows). */
+function deleteOpencode(root: string, id: string): void {
+  const path = join(root, "opencode", "db", "opencode.db");
+  let st;
+  try { st = lstatSync(path); } catch { return; }
+  if (!st.isFile()) throw new Error("opencode's database is not a plain file — refusing to delete from it");
+  let db: Database | null = null;
+  try {
+    db = new Database(path);
+    db.run("PRAGMA busy_timeout = 5000");
+    db.run("PRAGMA foreign_keys = ON");
+    const tables = new Set(db.query<{ name: string }, []>(
+      "SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r.name));
+    db.transaction(() => {
+      if (tables.has("session")) db!.run("DELETE FROM session WHERE id = ?", [id]);
+      if (tables.has("session_v2")) db!.run("DELETE FROM session_v2 WHERE id = ?", [id]);
+    })();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/locked|busy/i.test(msg)) throw new Error("opencode is using this database — close opencode in the VM and try again");
+    throw e;
+  } finally {
+    try { db?.close(); } catch {}
+  }
+}
+
+/** Delete one saved conversation from a project's own store. Only an id the
+ *  project's index lists is accepted, so no path or other project is reachable.
+ *  A live agent's file is removed too; the caller warns the user. */
+export function deleteAgentSession(p: HistoryOwner, tool: unknown, sessionId: unknown): { ok: true } {
+  if (!isTool(tool)) throw new Error("not an agent tool");
+  if (typeof sessionId !== "string" || !SAFE_ID.test(sessionId)) throw new Error("not a session id");
+  const key = historyKeyOf(p);
+  if (!STORE_KEY.test(key)) throw new Error("this project has no history store");
+  const found = listAgentSessions(p).sessions.find((s) => s.tool === tool && s.id === sessionId);
+  if (!found) throw new Error("session not found in this project's history");
+  const root = join(historyRoot(), key);
+  if (tool === "claude") deleteClaude(root, sessionId);
+  else if (tool === "omp") deleteOmp(root, sessionId);
+  else deleteOpencode(root, sessionId);
+  return { ok: true };
 }

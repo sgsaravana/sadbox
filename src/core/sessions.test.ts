@@ -2,7 +2,7 @@
 // opening a conversation only ever resumes an id that store knows.
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { config } from "../config";
 import { db } from "../db";
@@ -10,8 +10,9 @@ import { getDriver } from "../driver";
 import { makeProject } from "../../test/helpers";
 import { historyRoot, prepareHistory } from "./history";
 import { getProject } from "./projects";
-import { listAgentSessions, resumeCommand, sessionWindowName } from "./sessions";
+import { deleteAgentSession, listAgentSessions, resumeCommand, sessionWindowName } from "./sessions";
 import { openAgentSession } from "./sessionopen";
+import { updateSettings } from "./settings";
 
 const CLAUDE_ID = "11111111-1111-4111-8111-111111111111";
 const OMP_ID = "019c625b-b900-7000-8000-000000000001";
@@ -113,6 +114,70 @@ describe("the session index", () => {
   });
 });
 
+describe("deleting a conversation", () => {
+  test("removes a Claude transcript and its rewind history", () => {
+    const p = project("sess-del-claude");
+    const file = join(rootOf(p.id), "claude/projects/-home-agent-workdir", `${CLAUDE_ID}.jsonl`);
+    put(file, jsonl([{ type: "user", message: { role: "user", content: "delete me" }, cwd: config.guestWorkdir, sessionId: CLAUDE_ID }]));
+    const history = join(rootOf(p.id), "claude/file-history", CLAUDE_ID);
+    mkdirSync(history, { recursive: true });
+    writeFileSync(join(history, "a@v1"), "old\n");
+    const artifacts = join(rootOf(p.id), "claude/projects/-home-agent-workdir", CLAUDE_ID, "tool-results");
+    mkdirSync(artifacts, { recursive: true });
+    writeFileSync(join(artifacts, "r1"), "result\n");
+    expect(deleteAgentSession(p, "claude", CLAUDE_ID)).toEqual({ ok: true });
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(history)).toBe(false);
+    expect(existsSync(artifacts)).toBe(false);
+    expect(listAgentSessions(p).sessions).toEqual([]);
+  });
+
+  test("removes an omp session file by its id suffix", () => {
+    const p = project("sess-del-omp");
+    const dir = join(rootOf(p.id), "omp/sessions/-workdir");
+    const file = join(dir, `20261206T100000_${OMP_ID}.jsonl`);
+    put(file, jsonl([{ type: "session", version: 3, id: OMP_ID, cwd: config.guestWorkdir }]));
+    const artifacts = join(dir, `20261206T100000_${OMP_ID}`);
+    mkdirSync(artifacts, { recursive: true });
+    writeFileSync(join(artifacts, "spill"), "artifact\n");
+    deleteAgentSession(p, "omp", OMP_ID);
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(artifacts)).toBe(false);
+  });
+
+  test("removes an opencode session and its messages with SQLite cascades", () => {
+    const p = project("sess-del-oc");
+    const path = join(rootOf(p.id), "opencode/db/opencode.db");
+    mkdirSync(dirname(path), { recursive: true });
+    const oc = new Database(path);
+    oc.run("PRAGMA foreign_keys = ON");
+    oc.run("CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER)");
+    oc.run("CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT REFERENCES session(id) ON DELETE CASCADE)");
+    oc.run("CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT REFERENCES message(id) ON DELETE CASCADE)");
+    oc.run("INSERT INTO session VALUES (?, NULL, ?, ?, ?, NULL)", [OC_ID, config.guestWorkdir, "Delete me", 1_770_000_000_000]);
+    oc.run("INSERT INTO message VALUES ('m1', ?)", [OC_ID]);
+    oc.run("INSERT INTO part VALUES ('p1', 'm1')");
+    oc.close();
+    deleteAgentSession(p, "opencode", OC_ID);
+    const check = new Database(path, { readonly: true });
+    expect(check.query<{ n: number }, []>("SELECT count(*) AS n FROM session").get()!.n).toBe(0);
+    expect(check.query<{ n: number }, []>("SELECT count(*) AS n FROM message").get()!.n).toBe(0);
+    expect(check.query<{ n: number }, []>("SELECT count(*) AS n FROM part").get()!.n).toBe(0);
+    check.close();
+  });
+
+  test("never touches another project or an id it does not know", () => {
+    const a = project("sess-del-a");
+    const b = project("sess-del-b");
+    const file = join(rootOf(a.id), "claude/projects/-home-agent-workdir", `${CLAUDE_ID}.jsonl`);
+    put(file, jsonl([{ type: "user", message: { role: "user", content: "mine" }, cwd: config.guestWorkdir, sessionId: CLAUDE_ID }]));
+    expect(() => deleteAgentSession(b, "claude", CLAUDE_ID)).toThrow(/not found in this project/);
+    expect(existsSync(file)).toBe(true);
+    expect(() => deleteAgentSession(a, "nope", CLAUDE_ID)).toThrow(/not an agent tool/);
+    expect(() => deleteAgentSession(a, "claude", "../etc/passwd")).toThrow(/not a session id/);
+  });
+});
+
 describe("opening a conversation", () => {
   test("the resume command and window name are built from a validated id", () => {
     expect(resumeCommand("claude", CLAUDE_ID)).toBe(`claude -r '${CLAUDE_ID}'`);
@@ -139,6 +204,33 @@ describe("opening a conversation", () => {
       const scripts = calls.filter((c) => c[0] === "sh").map((c) => c[2]);
       expect(scripts.some((s) => s.includes("tmux new-window") && s.includes(config.guestWorkdir))).toBe(true);
       expect(scripts.some((s) => s.includes("tmux send-keys") && s.includes("claude -r"))).toBe(true);
+    } finally { exec.mockRestore(); }
+  });
+
+  test("selects the pane auto-resume already opened instead of starting a second one", async () => {
+    const p = project("sess-reuse");
+    put(join(rootOf(p.id), "claude/projects/-home-agent-workdir", `${CLAUDE_ID}.jsonl`), jsonl([
+      { type: "user", message: { role: "user", content: "already back" }, cwd: config.guestWorkdir, sessionId: CLAUDE_ID },
+    ]));
+    const snap = join(config.dataDir, "agents", "sessions", p.id, "workspace.json");
+    mkdirSync(dirname(snap), { recursive: true });
+    writeFileSync(snap, JSON.stringify({
+      version: 1, projectId: p.id, capturedAt: new Date().toISOString(),
+      windows: [{ name: "claude", layout: "", active: true, panes: [
+        { cwd: config.guestWorkdir, agent: "claude", sessionId: CLAUDE_ID, active: true },
+      ] }],
+    }));
+    updateSettings({ restoreWorkspace: true, resumeAgents: true });
+    const calls: string[][] = [];
+    const exec = spyOn(driver, "exec").mockImplementation(async (_ref, cmd) => {
+      calls.push(cmd);
+      if (cmd[0] === "tmux" && cmd[1] === "display-message") return { exitCode: 0, stdout: "claude\n", stderr: "" };
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+    try {
+      expect((await openAgentSession(p.id, "claude", CLAUDE_ID)).ok).toBe(true);
+      expect(calls.some((c) => c[0] === "tmux" && c[1] === "new-window")).toBe(false);
+      expect(calls.some((c) => c[0] === "sh" && c[2].includes("select-window"))).toBe(true);
     } finally { exec.mockRestore(); }
   });
 

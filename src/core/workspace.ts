@@ -14,7 +14,7 @@ import { join } from "path";
 import { config } from "../config";
 import { getDriver } from "../driver";
 import type { HistoryOwner, HistoryTool } from "./history";
-import { guestCwd, listAgentSessions } from "./sessions";
+import { guestCwd, listAgentSessions, resumeCommand } from "./sessions";
 import { getSettings } from "./settings";
 
 export interface PaneState {
@@ -239,6 +239,28 @@ function cleanName(v: unknown, i: number): string {
   return s || `window-${i}`;
 }
 
+export interface SessionPane { window: number; pane: number; name: string; cwd: string }
+
+/** Where a restored conversation should be, if the snapshot has it. The
+ *  picker uses this to select the pane auto-resume already started instead of
+ *  opening a second live instance of the same conversation. */
+export function findSessionPane(id: string, tool: HistoryTool, sessionId: string): SessionPane | null {
+  const snap = readWorkspace(id);
+  if (!snap) return null;
+  const windows = snap.windows
+    .slice(0, MAX_WINDOWS)
+    .map((w) => ({ ...w, panes: w.panes.slice(0, MAX_PANES_PER_WINDOW) }))
+    .filter((w) => w.panes.length);
+  for (const [wi, w] of windows.entries()) {
+    for (const [pi, p] of w.panes.entries()) {
+      if (p.agent === tool && p.sessionId === sessionId) {
+        return { window: wi, pane: pi, name: cleanName(w.name, wi), cwd: guestCwd(p.cwd) };
+      }
+    }
+  }
+  return null;
+}
+
 /** Recreate the stored workspace in the VM's tmux session. The fresh session
  *  that startProject made is replaced. Returns whether anything was restored;
  *  a failure leaves a single shell session behind and is logged by the caller. */
@@ -253,20 +275,38 @@ export async function restoreWorkspace(o: WorkspaceOwner): Promise<{ restored: b
     .filter((w) => w.panes.length);
   if (!windows.length) return { restored: false };
 
-  const cmds = ["set -e", `tmux kill-session -t ${q(SESSION)} 2>/dev/null || true`];
+  const resume = getSettings().resumeAgents;
+  const have = resume ? new Set(listAgentSessions(o).sessions.map((s) => `${s.tool}\0${s.id}`)) : null;
+  // a cwd deleted inside the VM falls back to the workdir instead of failing
+  const cdir = (c: string) => `"$(cdir ${q(guestCwd(c))})"`;
+  const cmds = [
+    "set -e",
+    `cdir() { [ -d "$1" ] && printf '%s' "$1" || printf '%s' ${q(config.guestWorkdir)}; }`,
+    `tmux kill-session -t ${q(SESSION)} 2>/dev/null || true`,
+  ];
   let made = false, paneCount = 0;
   for (const [wi, w] of windows.entries()) {
     if (!made) {
-      cmds.push(`tmux new-session -d -s ${q(SESSION)} -n ${q(cleanName(w.name, wi))} -c ${q(guestCwd(w.panes[0].cwd))}`);
+      cmds.push(`tmux new-session -d -s ${q(SESSION)} -n ${q(cleanName(w.name, wi))} -c ${cdir(w.panes[0].cwd)}`);
       made = true;
     } else {
-      cmds.push(`tmux new-window -t ${q(SESSION)} -n ${q(cleanName(w.name, wi))} -c ${q(guestCwd(w.panes[0].cwd))}`);
+      cmds.push(`tmux new-window -t ${q(SESSION)} -n ${q(cleanName(w.name, wi))} -c ${cdir(w.panes[0].cwd)}`);
     }
     for (let pi = 1; pi < w.panes.length; pi++) {
-      cmds.push(`tmux split-window -t ${q(`${SESSION}:${wi}`)} -c ${q(guestCwd(w.panes[pi].cwd))}`);
+      cmds.push(`tmux split-window -t ${q(`${SESSION}:${wi}`)} -c ${cdir(w.panes[pi].cwd)}`);
     }
     if (w.panes.length > 1 && LAYOUT.test(w.layout)) {
       cmds.push(`tmux select-layout -t ${q(`${SESSION}:${wi}`)} ${q(w.layout)} || true`);
+    }
+    if (have) {
+      for (const [pi, pane] of w.panes.entries()) {
+        if (pane.agent !== "claude" && pane.agent !== "omp" && pane.agent !== "opencode") continue;
+        if (!pane.sessionId || !SAFE_ID.test(pane.sessionId)) continue;
+        if (!have.has(`${pane.agent}\0${pane.sessionId}`)) continue;
+        const target = q(`${SESSION}:${wi}.${pi}`);
+        cmds.push(`tmux send-keys -t ${target} -l -- ${q(resumeCommand(pane.agent, pane.sessionId))} || true`);
+        cmds.push(`tmux send-keys -t ${target} Enter || true`);
+      }
     }
     paneCount += w.panes.length;
   }

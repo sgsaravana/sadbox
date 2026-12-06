@@ -11,7 +11,7 @@ import { makeProject } from "../../test/helpers";
 import { historyRoot, prepareHistory } from "./history";
 import { getProject } from "./projects";
 import { updateSettings } from "./settings";
-import { captureScript, captureWorkspace, forgetWorkspace, readWorkspace, restoreWorkspace, type WorkspaceState } from "./workspace";
+import { captureScript, captureWorkspace, findSessionPane, forgetWorkspace, readWorkspace, restoreWorkspace, type WorkspaceState } from "./workspace";
 
 const ID = "44444444-4444-4444-8444-444444444444";
 const driver = getDriver();
@@ -60,6 +60,7 @@ describe("capturing", () => {
         ],
       }]);
       expect(readWorkspace(p.id)).toEqual(snap);
+      expect(findSessionPane(p.id, "claude", ID)).toMatchObject({ window: 0, pane: 0, cwd: config.guestWorkdir });
       expect(JSON.parse(readFileSync(snapshotFile(p.id), "utf8")).windows).toHaveLength(1);
     } finally { exec.mockRestore(); }
   });
@@ -114,7 +115,7 @@ describe("restoring", () => {
     const p = project("ws-res");
     mkdirSync(dirname(snapshotFile(p.id)), { recursive: true });
     writeFileSync(snapshotFile(p.id), JSON.stringify(snap(p.id)));
-    updateSettings({ restoreWorkspace: true });
+    updateSettings({ restoreWorkspace: true, resumeAgents: true });
     const scripts: string[] = [];
     const exec = spyOn(driver, "exec").mockImplementation(async (_ref, cmd) => {
       if (cmd[0] === "sh") scripts.push(cmd[2]);
@@ -128,7 +129,9 @@ describe("restoring", () => {
       expect(script).toContain("tmux split-window");
       expect(script).toContain("tmux select-layout");
       expect(script).toContain("tmux select-window");
-      expect(script).not.toContain("tmux send-keys"); // Phase 3
+      expect(script).toContain("tmux send-keys");
+      expect(script).toContain("claude -r");
+      expect(script).toContain("tmux send-keys -t 'main:0.0' Enter");
     } finally { exec.mockRestore(); }
   });
 
@@ -136,7 +139,7 @@ describe("restoring", () => {
     const p = project("ws-off");
     mkdirSync(dirname(snapshotFile(p.id)), { recursive: true });
     writeFileSync(snapshotFile(p.id), JSON.stringify(snap(p.id)));
-    updateSettings({ restoreWorkspace: false });
+    updateSettings({ restoreWorkspace: false, resumeAgents: true });
     const exec = spyOn(driver, "exec").mockImplementation(async () => ({ exitCode: 0, stdout: "", stderr: "" }));
     try {
       expect(await restoreWorkspace(p)).toEqual({ restored: false });
@@ -145,7 +148,25 @@ describe("restoring", () => {
       forgetWorkspace(p.id);
       expect(readWorkspace(p.id)).toBeNull();
       expect(existsSync(snapshotFile(p.id))).toBe(false);
-    } finally { exec.mockRestore(); updateSettings({ restoreWorkspace: true }); }
+    } finally { exec.mockRestore(); updateSettings({ restoreWorkspace: true, resumeAgents: true }); }
+  });
+
+  test("layout can come back while agents stay shells", async () => {
+    const p = project("ws-noresume");
+    mkdirSync(dirname(snapshotFile(p.id)), { recursive: true });
+    writeFileSync(snapshotFile(p.id), JSON.stringify(snap(p.id)));
+    updateSettings({ restoreWorkspace: true, resumeAgents: false });
+    const scripts: string[] = [];
+    const exec = spyOn(driver, "exec").mockImplementation(async (_ref, cmd) => {
+      if (cmd[0] === "sh") scripts.push(cmd[2]);
+      return { exitCode: 0, stdout: "", stderr: "" };
+    });
+    try {
+      expect((await restoreWorkspace(p)).restored).toBe(true);
+      const script = scripts.join("\n");
+      expect(script).toContain("tmux new-session");
+      expect(script).not.toContain("tmux send-keys");
+    } finally { exec.mockRestore(); updateSettings({ restoreWorkspace: true, resumeAgents: true }); }
   });
 
   test("a snapshot from another project is never used", () => {
