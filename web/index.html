@@ -521,7 +521,18 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
       <!-- SETTINGS VIEW -->
       <section id="view-settings" class="view" hidden>
         <div class="section-head"><h1>Settings</h1></div>
-        <div class="panel">
+        <div class="seg-tabs settings-tabs" role="tablist" aria-label="Settings sections">
+          <button type="button" class="net-tab seg-tab on" role="tab" aria-selected="true"
+            aria-controls="settings-panel-defaults" data-settings-tab="defaults">Defaults</button>
+          <button type="button" class="net-tab seg-tab" role="tab" aria-selected="false"
+            aria-controls="settings-panel-features" data-settings-tab="features">Features</button>
+          <button type="button" class="net-tab seg-tab" role="tab" aria-selected="false"
+            aria-controls="settings-panel-base-image" data-settings-tab="base-image">Base image</button>
+          <button type="button" class="net-tab seg-tab" role="tab" aria-selected="false"
+            aria-controls="settings-panel-network" data-settings-tab="network">Network allow / deny</button>
+        </div>
+
+        <div class="panel settings-panel" id="settings-panel-defaults" role="tabpanel" data-settings-panel="defaults">
           <h2>Defaults</h2>
           <p class="hint">CPU, memory and disk apply to new projects. Workspace restore applies the next time any VM starts.</p>
           <form id="settings-form">
@@ -533,11 +544,11 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
               <label>Disk (GB)
                 <input name="defaultDiskGB" type="number" min="1" max="500" step="1" required></label>
             </div>
-            <label class="hint" style="display:flex;align-items:center;gap:8px;margin:12px 0 6px">
+            <label class="hint settings-check">
               <input name="restoreWorkspace" type="checkbox">
               Restore each VM's terminal workspace — its tmux windows, panes and working directories — when it starts
             </label>
-            <label class="hint" style="display:flex;align-items:center;gap:8px;margin:0 0 12px">
+            <label class="hint settings-check">
               <input name="resumeAgents" type="checkbox">
               Resume the agents in their restored panes (a conversation opens; nothing is sent to it)
             </label>
@@ -548,7 +559,7 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
           </form>
         </div>
 
-        <div class="panel" style="margin-top:16px">
+        <div class="panel settings-panel" id="settings-panel-features" role="tabpanel" data-settings-panel="features" hidden>
           <h2>Features</h2>
           <p class="hint">Capabilities that change what a VM is allowed to do. A project still needs its own
             timed grant and rules before it can use one.</p>
@@ -556,7 +567,7 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
           <span id="settings-flags-status" class="hint"></span>
         </div>
 
-        <div class="panel" style="margin-top:16px">
+        <div class="panel settings-panel" id="settings-panel-base-image" role="tabpanel" data-settings-panel="base-image" hidden>
           <h2>Base image</h2>
           <p class="hint">The tools baked into the image every new VM boots from. Leave a field empty for the
             latest release when the image is built (the LTS line for Node.js). <b>Rebuild image</b> builds
@@ -571,7 +582,7 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
           </div>
         </div>
 
-        <div class="panel" style="margin-top:16px">
+        <div class="panel settings-panel" id="settings-panel-network" role="tabpanel" data-settings-panel="network" hidden>
           <h2>Network allow / deny list</h2>
           <p class="hint">Global egress rules applied to every VM. Block wins over allow; a host
             with no matching rule prompts for approval on first use. Per-project rules and header

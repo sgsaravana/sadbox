@@ -1110,6 +1110,7 @@ document.addEventListener("click", async (e) => {
 
   const b = e.target.closest("button");
   if (!b) return;
+  if (b.dataset.settingsTab) { showSettingsTab(b.dataset.settingsTab); return; }
   try {
     if (b.dataset.details) {
       location.hash = `project/${b.dataset.details}`;
@@ -1838,6 +1839,24 @@ $("#src-mode").addEventListener("change", syncSrcMode);
 // ---- settings ----
 let settingsFlags = [];
 
+/** Show one Settings card and mark its tab. The cards stay in the page, so
+ *  their forms keep what is typed when another tab is opened. */
+function showSettingsTab(key) {
+  const view = $("#view-settings");
+  if (!view) return;
+  const tabs = [...view.querySelectorAll("[data-settings-tab]")];
+  const chosen = tabs.some((b) => b.dataset.settingsTab === key) ? key : "defaults";
+  for (const b of tabs) {
+    const on = b.dataset.settingsTab === chosen;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  for (const p of view.querySelectorAll("[data-settings-panel]")) {
+    p.hidden = p.dataset.settingsPanel !== chosen;
+  }
+}
+
 function renderFlags() {
   const el = $("#settings-flags");
   if (!el) return;
@@ -1856,6 +1875,7 @@ function renderFlags() {
 }
 
 async function loadSettings() {
+  showSettingsTab("defaults");
   const s = await api("/api/settings");
   const f = $("#settings-form");
   f.defaultCpus.value = s.defaultCpus;
