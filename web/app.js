@@ -1063,16 +1063,22 @@ async function changeCpus(id, name, currentCpus, running) {
   }
 }
 
-/** Install or remove an optional app, keeping the panel's spinner up for the
- *  (sometimes minutes-long) apt run. */
-async function changeApp(id, appId, install, label) {
-  appBusy.set(id, appId);
+/** Install, update or remove an optional app, keeping the panel's spinner up
+ *  for the (sometimes minutes-long) apt run. */
+async function changeApp(id, appId, action, label) {
+  appBusy.set(id, { app: appId, action });
   if (lastDetail?.id === id) paintDetail(lastDetail);
   try {
-    await api(`/api/projects/${id}/apps${install ? "" : `/${encodeURIComponent(appId)}`}`, {
-      method: install ? "POST" : "DELETE",
-      body: install ? { id: appId } : undefined,
-    });
+    const base = `/api/projects/${id}/apps`;
+    let r;
+    if (action === "install") {
+      r = await api(base, { method: "POST", body: { id: appId } });
+    } else if (action === "update") {
+      r = await api(`${base}/${encodeURIComponent(appId)}/update`, { method: "POST", body: {} });
+      if (r.updated === false) alert(`${label} is already up to date${r.version ? ` (${r.version})` : ""}.`);
+    } else {
+      r = await api(`${base}/${encodeURIComponent(appId)}`, { method: "DELETE" });
+    }
   } catch (err) {
     alert(`${label}: ${err.message}`);
   } finally {
@@ -1172,10 +1178,12 @@ document.addEventListener("click", async (e) => {
     } else if (b.dataset.cpus) {
       await changeCpus(b.dataset.cpus, b.dataset.name, Number(b.dataset.cpuCount) || null, b.dataset.running === "1");
     } else if (b.dataset.installApp) {
-      await changeApp(b.dataset.installApp, b.dataset.app, true, b.dataset.label || b.dataset.app);
+      await changeApp(b.dataset.installApp, b.dataset.app, "install", b.dataset.label || b.dataset.app);
+    } else if (b.dataset.updateApp) {
+      await changeApp(b.dataset.updateApp, b.dataset.app, "update", b.dataset.label || b.dataset.app);
     } else if (b.dataset.removeApp) {
       if (confirm(`Remove ${b.dataset.label} from this VM? Its disk keeps any dependencies apt left for other packages; you can install it again here.`)) {
-        await changeApp(b.dataset.removeApp, b.dataset.app, false, b.dataset.label || b.dataset.app);
+        await changeApp(b.dataset.removeApp, b.dataset.app, "remove", b.dataset.label || b.dataset.app);
       }
     } else if (b.dataset.refreshTools) {
       const id = b.dataset.refreshTools;
@@ -1539,6 +1547,10 @@ const CREATE_PHASES = {
   "app.install": "Installing packages",
   "app.installed": "App installed",
   "app.install.error": "App install failed",
+  "app.service": "Starting an app service",
+  "app.service.error": "App service failed",
+  "app.update": "Updating an app",
+  "app.updated": "App updated",
   "terminal.ready": "Starting the terminal",
   "create.done": "Done",
 };
@@ -2778,9 +2790,9 @@ async function setSyncFolder(id, path) {
   }
 }
 
-// Optional-app install/remove for a project, by app id (kept across the 4 s
-// detail repaints so a long apt install keeps its spinner and disabled button).
-const appBusy = new Map(); // project id -> app id
+// Optional-app install/update/remove for a project, by app id (kept across the
+// 4 s detail repaints so a long apt run keeps its spinner and disabled button).
+const appBusy = new Map(); // project id -> { app, action }
 
 // ---- agent tool updates: latest releases + one-click update ----
 const UPDATABLE_TOOLS = new Set(["claude", "omp", "opencode", "bun"]);
@@ -2968,23 +2980,28 @@ function optionalAppsSection(d) {
   const running = d.state === "running";
   return `<section class="tools-section">
     <h4 class="tools-h tools-h-apps">Optional apps</h4>
-    <p class="hint tools-note">Installed inside this VM on top of the base image; a Rebuild installs them again.</p>
+    <p class="hint tools-note">Installed inside this VM on top of the base image; <b>Update</b> installs the newest version the VM's Debian release has, and a Rebuild installs them again.</p>
     <div class="app-list">${apps.length ? apps.map((a) => {
-      const busy = appBusy.get(d.id) === a.id;
-      const anyBusy = appBusy.has(d.id);
+      const busy = appBusy.get(d.id);
+      const thisBusy = busy?.app === a.id;
+      const anyBusy = !!busy;
       const label = escapeHtml(a.label);
+      const disabled = running && !anyBusy
+        ? ""
+        : `disabled title="${running ? "Another app change is in progress" : "Start the VM to change apps"}"`;
+      const doing = busy?.action === "update" ? "Updating…" : busy?.action === "remove" ? "Removing…" : "Installing… — this can take a few minutes";
       return `<div class="app-row">
         <div class="app-what"><b>${label}</b> <span class="hint">${escapeHtml(a.summary || "")}</span>
           ${a.note ? `<div class="hint">${escapeHtml(a.note)}</div>` : ""}</div>
-        <div class="app-state">${busy
-          ? `<span class="spinner"></span> <span class="hint">${a.installed ? "Removing…" : "Installing… — this can take a few minutes"}</span>`
+        <div class="app-state">${thisBusy
+          ? `<span class="spinner"></span> <span class="hint">${doing}</span>`
           : a.installed
             ? `<span class="ok">installed</span>${a.version ? ` <span class="ver">${escapeHtml(a.version)}</span>` : ""}
-               <button class="mini" data-remove-app="${d.id}" data-app="${a.id}" data-label="${label}"
-                 ${running && !anyBusy ? "" : `disabled title="${running ? "Another app change is in progress" : "Start the VM to change apps"}"`}>Remove</button>`
+               ${a.running === false ? ` <span class="warn" title="The daemon did not start. Restart the VM, or start it in the terminal.">daemon stopped</span>` : ""}
+               <button class="mini" data-update-app="${d.id}" data-app="${a.id}" data-label="${label}" ${disabled}>Update</button>
+               <button class="mini" data-remove-app="${d.id}" data-app="${a.id}" data-label="${label}" ${disabled}>Remove</button>`
             : `<span class="dim">not installed</span>
-               <button class="mini" data-install-app="${d.id}" data-app="${a.id}" data-label="${label}"
-                 ${running && !anyBusy ? "" : `disabled title="${running ? "Another app change is in progress" : "Start the VM to install apps"}"`}>Install</button>`}</div>
+               <button class="mini" data-install-app="${d.id}" data-app="${a.id}" data-label="${label}" ${disabled}>Install</button>`}</div>
       </div>`;
     }).join("") : `<div class="empty">no optional apps in this build</div>`}</div>
   </section>`;

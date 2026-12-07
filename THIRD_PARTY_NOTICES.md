@@ -50,6 +50,7 @@ each package's terms. The image also carries:
 | [omp](https://github.com/can1357/oh-my-pi) | MIT | An AI agent you can run in a VM |
 | [opencode](https://github.com/anomalyco/opencode) | MIT | An AI agent you can run in a VM |
 | [Blender](https://www.blender.org/about/license/) | GNU GPL | Optional headless app (`sadbox` adds it on request) |
+| [Docker](https://github.com/moby/moby) | Apache-2.0 | Optional app inside project VMs (`sadbox` adds it on request) |
 
 The AI agents are not part of sadbox and are not covered by its licence or
 disclaimer: your use of them, their providers' terms and their output are

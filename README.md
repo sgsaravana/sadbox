@@ -902,19 +902,33 @@ over vsock instead.
 
 ### Optional apps
 
-- **Blender** can be installed in a VM, on top of the base image, from the new
-  project form or later from the project's detail view (start the VM first).
-  The detail view probes the running VM, so it shows whether Blender is there
-  and which version. It lives with the installed-tool list in the detail
-  view's **Tools & apps** card; removal is there too.
-  - The VM has no desktop, so Blender is for headless work — render, bake or
-    run Python from the terminal, for example `blender -b scene.blend -f 1`.
+- **Blender** and **Docker** can be installed in a VM, on top of the base
+  image, from the new project form or later from the project's detail view
+  (start the VM first). The detail view probes the running VM, so it shows
+  whether each one is there and which version. It lives with the
+  installed-tool list in the detail view's **Tools & apps** card; **Update**
+  runs the VM's package update and installs the newest version its Debian
+  release has, and removal is there too.
+  - **Blender** is for headless work — render, bake or run Python from the
+    terminal, for example `blender -b scene.blend -f 1`. The VM has no
+    desktop.
+  - **Docker** installs the Docker Engine, CLI, Compose and Buildx. The guest
+    has no systemd, so sadbox starts `dockerd` after install, after an update
+    and on every VM start; the socket is opened to the agent user, so
+    `docker ps` works without `sudo`. The daemon inherits the VM's proxy
+    settings, so image pulls go through the egress proxy. The Cloud
+    Hypervisor guest kernel does not carry Docker's netfilter/bridge modules,
+    so there the daemon starts without bridge networking: run containers with
+    `--network=host`, and they share the VM's network (sadbox port forwards
+    and named routes reach them); on kernels with the modules, Docker's bridge
+    works as usual.
   - The choice is kept on the project: **Rebuild** installs it again in the
-    fresh VM. Packages come from Debian (4.3.2 on the current trixie image) and
-    apt runs through the proxy with the provisioning window open, so no
-    approval prompt appears mid-install.
+    fresh VM. Packages come from Debian (4.3.2 for Blender and 26.1 for
+    Docker on the current trixie image) and apt runs through the proxy with
+    the provisioning window open, so no approval prompt appears mid-install.
   - The catalog lives in `src/core/apps.ts`; adding an app there puts it on the
-    create form and every project page.
+    create form and every project page. An app that needs a daemon declares
+    how to start, stop and probe it there too.
 
 ### Vaults
 
@@ -1070,7 +1084,8 @@ over vsock instead.
   point. The **Tools & apps** card below it has two sections: the agent tools
   (Claude Code, omp, opencode and Bun), checked against their latest releases
   with an **Update** button, and a **↻ Refresh** that re-probes the VM and
-  re-checks every latest release; and the optional apps that can be added.
+  re-checks every latest release; and the optional apps that can be added,
+  updated and removed.
   **Agent Sessions (N)** opens this project's conversation list (Claude Code,
   omp, opencode) in a dialog, with each one's last use and working directory;
   **Open** starts the VM first if it is stopped, then opens the conversation,
@@ -1367,8 +1382,9 @@ On a project's detail view these are three tabs of one **Access** card:
 | POST | `/api/projects/:id/sessions/open` | `{tool, sessionId}` — start the VM if stopped, then resume that conversation in a tmux window (refused unless the id is in this project's store) |
 | DELETE | `/api/projects/:id/sessions/:tool/:sessionId` | delete one saved conversation from this project's store (transcript, Claude's rewind history, or the opencode rows); only an id the index lists |
 | POST | `/api/projects/:id/rebuild` | destroy + recreate the VM from the project's original source (keeps vault access, net rules, agent history) |
-| GET | `/api/apps` | optional apps a VM can be given (`{apps}` — Blender) |
+| GET | `/api/apps` | optional apps a VM can be given (`{apps}` — Blender, Docker) |
 | POST/DELETE | `/api/projects/:id/apps`, `…/apps/:appId` | install an optional app into the running VM (`{id}`) / remove it |
+| POST | `/api/projects/:id/apps/:appId/update` | upgrade an installed optional app to the newest package in the VM's Debian release (and restart its daemon) |
 | POST | `/api/projects/:id/push` | copy the folder's changed files into the VM, never env files (`{force?: bool}` overwrites uncommitted work in the VM) |
 | GET | `/api/projects/:id/net/requests?before=&limit=` | stored request log, paged back from a timestamp (without `before`: the live view's recent requests + pending approvals) |
 | GET | `/api/projects/:id/net/hosts?since=` | requests per host since a timestamp (default 24 h) |

@@ -8,7 +8,7 @@ import { getDriver } from "../driver";
 import type { TerminalHandle } from "../driver/types";
 import { addBinding, applyItem, createItem, deleteBinding, deleteItem, getItem, injectVault, listItems, projectVaultView, revealItem, revokeFetchGrant, setItemProjects, setProjectItems, updateItem } from "../core/vault";
 import { backupsFor, listBackups, restoreBackup } from "../core/backups";
-import { connectSyncFolder, initWorkdirRepo, listProjects, setGitRemote, createProject, destroyProject, getProject, projectDetails, projectEvents, projectResourceHistory, projectResources, refFor, projectsWithLiveState, rebuildProject, restartProject, setProjectApp, setProjectCpus, setProjectMemory, startProject, stopProject } from "../core/projects";
+import { connectSyncFolder, initWorkdirRepo, listProjects, setGitRemote, createProject, destroyProject, getProject, projectDetails, projectEvents, projectResourceHistory, projectResources, refFor, projectsWithLiveState, rebuildProject, restartProject, setProjectApp, setProjectCpus, setProjectMemory, startProject, stopProject, updateProjectApp } from "../core/projects";
 import { optionalAppCatalog } from "../core/apps";
 import { syncStatus, syncProject } from "../core/sync";
 import { pushProject } from "../core/push";
@@ -395,6 +395,9 @@ export function startServer() {
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/apps\/([\w-]+)$/);
         if (m && req.method === "DELETE") return json(await setProjectApp(m[1], m[2], false));
+        // upgrade an installed app to the newest package in the VM's release
+        m = p.match(/^\/api\/projects\/([\w-]+)\/apps\/([\w-]+)\/update$/);
+        if (m && req.method === "POST") return json(await updateProjectApp(m[1], m[2]));
         // update an agent tool in this VM (Claude Code, omp, opencode, Bun);
         // an optional {version} installs a pinned release instead of latest
         m = p.match(/^\/api\/projects\/([\w-]+)\/tools\/([a-z0-9-]+)\/update$/);
