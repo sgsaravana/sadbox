@@ -346,7 +346,9 @@ Built and on `main` (host-based routes):
 - [x] **Readable release notes.** `feature-to-main.yml` titles a PR from the
       branch's first commit (with a commit list in the body), and the release
       workflow groups notes by `feat` / `fix` / `perf` / `docs` / maintenance
-      instead of listing "Merge feature/… into main".
+      instead of listing "Merge feature/… into main". A release published in
+      the UI with GitHub's generated notes is rewritten from the commits after
+      publish (the button itself only lists PR titles).
 - [ ] Edit v0.4.4's release notes by hand, if wanted (generated before the
       commit-based notes).
 - [ ] Releases v0.4.1–v0.4.3 have no binaries. Delete them, or note on each

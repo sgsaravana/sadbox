@@ -13,9 +13,11 @@ name: release
 # examples and latest-release line, and the Homebrew formula — so nobody bumps
 # any of it by hand.
 #
-# A release created in the UI keeps its hand-written notes: the binaries are
-# attached to it instead of replacing it. A dash in the tag (v0.5.0-beta.1)
-# means pre-release, whichever way it was created.
+# A release created in the UI keeps its hand-written notes. If it was created
+# with GitHub's "Generate release notes" button, the notes job below replaces
+# those with the commit-based notes: that button lists merged pull requests by
+# title, so a branch with several commits would show only its PR title. A dash
+# in the tag (v0.5.0-beta.1) means pre-release, whichever way it was created.
 on:
   push:
     tags: ["v*"]
@@ -81,6 +83,37 @@ jobs:
             *)   gh release edit "$TAG" --prerelease=false ;;
           esac
 
+  # GitHub's "Generate release notes" button on the release page lists merged
+  # pull requests by title, not the commits inside them. A branch with several
+  # commits therefore showed only its PR title. When the published release has
+  # those generated notes, replace them with the commit-based ones; notes
+  # written by hand are left alone.
+  notes:
+    needs: check
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          fetch-depth: 0 # the whole history and its tags, for the commit range
+      - name: Replace generated notes with every commit since the last release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ./scripts/release-notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
+          body="$(gh release view "$TAG" --json body --jq '.body // ""')"
+          if [ -z "$body" ] || { printf '%s\n' "$body" | grep -q "What's Changed" \
+             && printf '%s\n' "$body" | grep -q '^\*\*Full Changelog\*\*:'; }; then
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+            echo "release notes replaced with every commit since the previous release"
+            cat "$RUNNER_TEMP/notes.md"
+          else
+            echo "this release has hand-written notes — leaving them"
+          fi
+
   build:
     needs: check
     if: needs.check.outputs.skip != 'true'
@@ -94,47 +127,14 @@ jobs:
           ref: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
           fetch-depth: 0 # the whole history and its tags, for the release notes
       - name: Release notes from the commits since the last release
-        # Only when this run creates the release. A release made in the UI
-        # keeps the notes written there; one made by an earlier run already has
-        # them too.
+        # Only when this run creates the release. A release made in the UI keeps
+        # hand-written notes; if GitHub generated them, the notes job replaces
+        # them after publish. One made by an earlier run already has them too.
         if: github.event_name != 'release' && needs.check.outputs.exists != 'true'
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          # GitHub's generated notes list merged pull requests by title, and
-          # ours used to be "Merge feature/… into main". Say what the commits
-          # did, grouped by their conventional-commit prefix (the PR title is
-          # now taken from the first commit too — feature-to-main.yml).
-          prev=$(git describe --tags --abbrev=0 --match 'v*' "$TAG^" 2>/dev/null || true)
-          range="${prev:+$prev..}$TAG"
-          {
-            echo "## Changes"
-            echo
-            log=$(git log --no-merges --invert-grep --grep='\[skip ci\]' --format='- %s (%h)' "$range")
-            if [ -z "$log" ]; then
-              echo "_No changes since the last release._"
-            else
-              printf '%s\n' "$log" | awk '
-                {
-                  if ($0 ~ /^- (feat|add|new)(\(|:)/)             a = a $0 "\n"
-                  else if ($0 ~ /^- (fix|bug)(\(|:)/)              f = f $0 "\n"
-                  else if ($0 ~ /^- (perf|refactor)(\(|:)/)        p = p $0 "\n"
-                  else if ($0 ~ /^- docs(\(|:)/)                   d = d $0 "\n"
-                  else if ($0 ~ /^- (chore|test|ci|build|style)(\(|:)/) c = c $0 "\n"
-                  else o = o $0 "\n"
-                }
-                END {
-                  if (a != "") printf "### Added\n\n%s\n", a
-                  if (f != "") printf "### Fixed\n\n%s\n", f
-                  if (p != "") printf "### Performance and refactors\n\n%s\n", p
-                  if (o != "") printf "### Other changes\n\n%s\n", o
-                  if (c != "") printf "### Maintenance\n\n%s\n", c
-                  if (d != "") printf "### Documentation\n\n%s\n", d
-                }'
-            fi
-            if [ -n "$prev" ]; then
-              echo
-              echo "**Full changelog:** https://github.com/${GITHUB_REPOSITORY}/compare/${prev}...${TAG}"
-            fi
-          } > "$RUNNER_TEMP/notes.md"
+          ./scripts/release-notes.sh "$TAG" > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
       - name: Stamp the version from the tag
         run: ./scripts/set-version.sh "$TAG"
