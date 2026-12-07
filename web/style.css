@@ -103,7 +103,7 @@ h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 1px; color: var
   background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
   transition: border-color .15s ease;
 }
-.feature:hover { border-color: #3e4a68; }
+.feature:hover { border-color: #4c5d84; }
 .feature .feat-ico { font-size: 22px; line-height: 1; }
 .feature h3 { margin: 10px 0 6px; font-size: 15px; }
 .feature p { margin: 0; color: var(--dim); font-size: 13px; line-height: 1.55; }
@@ -130,7 +130,7 @@ h2 { font-size: 15px; text-transform: uppercase; letter-spacing: 1px; color: var
   display: grid; grid-template-columns: 1fr auto; column-gap: 20px; align-items: center;
   grid-template-areas: "head actions" "meta actions" "sync sync";
 }
-.card:hover, .panel:hover { border-color: #3e4a68; }
+.card:hover, .panel:hover { border-color: #4c5d84; }
 .card > h3 { grid-area: head; }
 .card > .meta { grid-area: meta; margin-bottom: 0; }
 .card > .row { grid-area: actions; margin-top: 0; justify-content: flex-end; }
@@ -555,9 +555,15 @@ button.mini.eye { margin-left: 0; }
   body.nav-rail .nav-badge { display: none; }
 }
 
+/* settings: one card at a time, chosen from a tab strip */
+.settings-tabs { margin: 4px 0 14px; }
 /* settings: fields on one line */
 .field-row { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
 .field-row label { flex: 1; min-width: 120px; margin: 0; }
+/* settings: checkbox + explanatory text, aligned from the left */
+.settings-check { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 10px; line-height: 1.45; }
+.settings-check:last-of-type { margin-bottom: 12px; }
+.settings-check input { width: auto; flex: 0 0 auto; margin: 3px 0 0; }
 /* Settings → Features: one capability per row */
 .flag-row { display: flex; align-items: flex-start; gap: 10px; padding: 11px 0; margin: 0;
   border-bottom: 1px solid var(--border); cursor: pointer; }

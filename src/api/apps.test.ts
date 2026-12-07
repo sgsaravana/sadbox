@@ -41,17 +41,34 @@ describe("/api/apps", () => {
     expect((await fetch(`${base}/api/apps`)).status).toBe(401);
   });
 
-  test("lists Blender with what the UI needs", async () => {
+  test("lists Blender and Docker with what the UI needs", async () => {
     const r = await call("/api/apps");
     expect(r.status).toBe(200);
     const blender = r.body.apps.find((a: any) => a.id === "blender");
     expect(blender).toMatchObject({ label: "Blender", binary: "blender" });
     expect(blender.summary).toBeTruthy();
     expect(Array.isArray(blender.packages)).toBe(true);
+    const docker = r.body.apps.find((a: any) => a.id === "docker");
+    expect(docker).toMatchObject({ label: "Docker", binary: "docker" });
+    expect(docker.packages).toContain("docker.io");
+    // how the daemon is started is the supervisor's business
+    expect(docker.service).toBeUndefined();
   });
 
   test("refuses an unknown app before touching a VM", async () => {
     const r = await call(`/api/projects/${P}/apps`, "POST", { id: "gimp" });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/unknown optional app/);
+  });
+
+  test("refuses to update an app that is not installed", async () => {
+    const r = await call(`/api/projects/${P}/apps/docker/update`, "POST", {});
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/not installed/);
+  });
+
+  test("refuses to update an unknown app", async () => {
+    const r = await call(`/api/projects/${P}/apps/gimp/update`, "POST", {});
     expect(r.status).toBe(400);
     expect(r.body.error).toMatch(/unknown optional app/);
   });

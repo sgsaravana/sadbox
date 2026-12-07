@@ -36,7 +36,8 @@ import { loadIgnore, plainFiles } from "./ignore";
 import { gitTokenForCreate, hasGitToken, hasGitTokenMap, migrateGitToken, setProjectGitToken } from "./gittoken";
 import {
   guestAppVersion, installAppInGuest, normalizeAppIds, optionalApp, optionalAppProbe,
-  optionalAppsFromGuest, provisionApps, removeAppFromGuest, storedAppIds,
+  optionalAppsFromGuest, provisionApps, removeAppFromGuest, startAppInGuest, storedAppIds,
+  updateAppInGuest,
 } from "./apps";
 
 const driver = getDriver();
@@ -1214,12 +1215,51 @@ export async function setProjectApp(id: string, appId: unknown, install: boolean
     }
     logEvent(id, "app.install", `${app.label} — installing`);
     await duringSetup(id, () => installAppInGuest(ref, app));
+    try {
+      if (await startAppInGuest(ref, app)) logEvent(id, "app.service", `${app.label} daemon started`);
+    } catch (e) {
+      logEvent(id, "app.service.error", `${app.label}: ${e instanceof Error ? e.message : e}`);
+    }
     const version = await guestAppVersion(ref, app);
     if (!ids.includes(app.id)) ids.push(app.id);
     db.query("UPDATE projects SET optional_apps = ? WHERE id = ?").run(JSON.stringify(ids), id);
     logEvent(id, "app.installed", `${app.label}${version ? ` ${version}` : ""}`);
     invalidateGuestProbe(ref); // the probe reports installed apps
     return { id: app.id, installed: true, version };
+  } catch (e) {
+    logEvent(id, "app.error", `${app.label}: ${e instanceof Error ? e.message : e}`);
+    throw e;
+  } finally {
+    appChanges.delete(id);
+  }
+}
+
+/** Upgrade an installed optional app to the newest version its Debian release
+ *  has. Like an install this runs in the provisioning window, so apt can use
+ *  the proxy without an approval appearing mid-way. A Rebuild keeps the choice;
+ *  the version shown on the project page comes from the VM's next probe. */
+export async function updateProjectApp(id: string, appId: unknown) {
+  const p = getProject(id);
+  if (!p || p.state === "destroyed") throw new Error("project not found");
+  const app = optionalApp(appId);
+  if (p.state === "creating") throw new Error("this project is still being created");
+  if (!storedAppIds(p.optional_apps).includes(app.id)) {
+    throw new Error(`${app.label} is not installed in this VM — install it first`);
+  }
+  if (appChanges.has(id)) throw new Error("an app change is already in progress — try again in a moment");
+  const ref = refFor(p.name);
+  if ((await driver.inspect(ref)).state !== "running") throw new Error("start the VM first — apps are updated inside it");
+
+  appChanges.add(id);
+  try {
+    logEvent(id, "app.update", `${app.label} — updating`);
+    const r = await duringSetup(id, () => updateAppInGuest(ref, app));
+    const what = r.previous && r.version && r.previous !== r.version
+      ? `${r.previous} → ${r.version}`
+      : r.version || "done";
+    logEvent(id, "app.updated", `${app.label} ${what}${r.updated ? "" : " (already latest)"}`);
+    invalidateGuestProbe(ref); // the probe reports installed apps and versions
+    return { id: app.id, installed: true, version: r.version, previous: r.previous, updated: r.updated };
   } catch (e) {
     logEvent(id, "app.error", `${app.label}: ${e instanceof Error ? e.message : e}`);
     throw e;
@@ -1444,6 +1484,19 @@ export async function stopProject(id: string, opts: { backup?: boolean } = {}): 
   return getProject(id)!;
 }
 
+/** Start the daemons of the optional apps this VM has. The guest has no init:
+ *  without this a Docker VM would boot with its packages but no daemon. A
+ *  failure is logged and does not stop the VM from starting. */
+async function startAppServices(id: string, ref: string, p: ProjectRow): Promise<void> {
+  for (const app of storedAppIds(p.optional_apps).map(optionalApp)) {
+    try {
+      if (await startAppInGuest(ref, app)) logEvent(id, "app.service", `${app.label} daemon started`);
+    } catch (e) {
+      logEvent(id, "app.service.error", `${app.label}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+}
+
 /** Boot a project's stopped VM and put back what does not survive a shutdown:
  *  the proxy relay (its only way out), current secrets, the tmux session, and
  *  the terminal workspace it last had. Also safe on a VM that is already up —
@@ -1494,6 +1547,7 @@ export async function startProject(id: string): Promise<ProjectRow> {
       logEvent(id, "proxy.configure.error", String(e));
       if (info.isolated) throw new Error(`could not connect the VM to the egress proxy: ${e instanceof Error ? e.message : e}`);
     }
+    await startAppServices(id, ref, p); // daemons (Docker) are not an init's job here
     await syncProjectRouteHosts(id); // a route added while it was stopped still reaches Vite
     await migrateGitToken(p).catch((e) => logEvent(id, "vault.git.migrate.error", String(e)));
     await injectVault(id).catch((e) => logEvent(id, "vault.inject.error", String(e)));
