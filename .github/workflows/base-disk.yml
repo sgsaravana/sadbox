@@ -1,0 +1,107 @@
+# Publish each release's base disk as an OCI artifact, so an EKS install (which
+# has no Docker daemon) can pull it: ghcr.io/<owner>/sadbox-base:<tag>-<arch>.
+#
+# The disk is built by `sadbox setup` from the tagged commit, with a fresh data
+# dir, so its meta.json recipe is exactly the recipe that release's supervisor
+# computes. That matters: with SADBOX_SKIP_IMAGE_BUILD=1 the supervisor refuses
+# a disk whose recipe does not match.
+#
+# amd64 only for now: GitHub's arm64 runners have no /dev/kvm, and setup checks
+# for it. Build an arm64 disk on an arm64 KVM host with the same script and ref
+# form (see scripts/push-base-disk.sh and packaging/eks/README.md).
+name: Base disk
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build the disk for (e.g. v0.9.0)"
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: base-disk-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  amd64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      # `sadbox setup` requires a writable /dev/kvm even though the disk build
+      # itself is Docker's; GitHub's x86_64 runners have it, with this udev rule
+      - name: KVM
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::no /dev/kvm on this runner"
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: guest/agent/go.mod
+          cache-dependency-path: guest/agent/go.sum
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: oras-project/setup-oras@v1
+        with:
+          version: 1.2.0
+
+      # the tag is the version: the disk's guest agent is built with it stamped
+      # in, exactly as release.yml does for the binaries
+      - name: Stamp the version from the tag
+        run: ./scripts/set-version.sh "$TAG"
+
+      - run: bun install --frozen-lockfile
+
+      - name: Build the base image and its disk
+        env:
+          SADBOX_DATA: ${{ runner.temp }}/sadbox
+        run: bun run src/index.ts setup
+
+      - name: Log in to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io \
+            -u "${{ github.actor }}" --password-stdin
+
+      - name: Push and verify
+        run: |
+          owner=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          ./scripts/push-base-disk.sh \
+            "ghcr.io/${owner}/sadbox-base:${TAG}-amd64" \
+            "$RUNNER_TEMP/sadbox/kvm/images/sadbox-base_latest"
+
+      - name: Summary
+        run: |
+          d="$RUNNER_TEMP/sadbox/kvm/images/sadbox-base_latest"
+          owner=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          ref="ghcr.io/${owner}/sadbox-base:${TAG}-amd64"
+          {
+            echo "### Base disk — ${TAG} (amd64)"
+            echo
+            echo '| | |' ; echo '|---|---|'
+            echo "| artifact | \`${ref}\` |"
+            [ -f "$d/meta.json" ] && echo "| recipe | \`$(jq -r '.recipe' "$d/meta.json")\` |"
+            [ -f "$d/meta.json" ] && echo "| disk | $(jq -r '(.sizeBytes / 1048576) | floor' "$d/meta.json") MB |"
+            echo "| digest | \`$(oras manifest fetch "$ref" --descriptor | jq -r '.digest')\` |"
+            echo
+            echo "In the cluster: \`BASE_DISK_ARTIFACT=${ref}\`."
+            echo "Make the package public, or add a pull secret (packaging/eks/README.md)."
+          } >> "$GITHUB_STEP_SUMMARY"
