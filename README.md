@@ -105,7 +105,11 @@ launcher (`sadbox-windows-x64.exe`), the licence and third-party notices
 
 - **push a tag** — `git tag vX.Y.Z && git push origin vX.Y.Z`; or
 - **publish a release in the GitHub UI** — the tag can be created there, and the
-  build attaches the binaries to the release while keeping the notes you wrote.
+  build attaches the binaries to the release while keeping hand-written notes.
+  If you use GitHub's **Generate release notes**, the workflow replaces those
+  with the commit-based notes a tag push gets: GitHub's button lists merged PR
+  titles, while the workflow lists every non-merge commit since the previous
+  release, grouped by prefix.
 
 Both paths run the same build. A tag with a dash (`vX.Y.Z-beta.1`) is published
 as a **pre-release** either way: never `/releases/latest`, no version bump on

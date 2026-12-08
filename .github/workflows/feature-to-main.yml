@@ -52,7 +52,8 @@ jobs:
           # A PR titled "Merge <branch> into main" makes the release notes
           # unreadable, and GitHub's generated notes use the PR title. Title
           # the PR from the branch's own commits instead (the release workflow
-          # builds its notes from the commits either way).
+          # builds its notes from the commits either way; for a release
+          # published in the UI it replaces GitHub's generated notes).
           git fetch --no-tags origin +main:refs/remotes/origin/main
           commits=$(git log --no-merges --reverse --format='%s' origin/main..HEAD)
           if [ -z "$commits" ]; then
@@ -71,7 +72,7 @@ jobs:
           # the title is one line, and GitHub caps it at 256 characters
           title=$(printf '%s' "$title" | tr '\n' ' ' | cut -c1-256)
 
-          body=$(printf '### Commits\n\n%s\n\n_Opened automatically from `%s`. The release notes are generated from these commits (or, when a release is written in the UI, from the notes there)._\n' "$changelog" "$BRANCH")
+          body=$(printf '### Commits\n\n%s\n\n_Opened automatically from `%s`. The release notes are generated from these commits (or, when a release is written in the UI with hand-written notes, from the notes there)._\n' "$changelog" "$BRANCH")
 
           gh pr create -B main -H "$BRANCH" -a sgsaravana \
             --label 'automated-pr' \
