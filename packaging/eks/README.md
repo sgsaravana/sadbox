@@ -54,18 +54,24 @@ rather not run a plugin, `MODE=privileged` uses a privileged pod and a
 knows which nodes have KVM. Either way the node is dedicated: a pod with
 `/dev/kvm` can run any VM.
 
-### 3. Build and push the image
+### 3. Get the supervisor image
 
-From the repository root:
+Releases publish `ghcr.io/<owner>/sadbox:<tag>` as a multi-arch manifest
+(`linux/amd64` + `linux/arm64`) from the tagged commit by
+[`.github/workflows/image.yml`](../../.github/workflows/image.yml). Use that tag
+as `IMAGE`. Pin the tag or digest: `imagePullPolicy: IfNotPresent` will not pull
+a moving `:latest`.
+
+To build your own (a fork, or a private registry), from the repository root:
 
 ```sh
 docker buildx build --platform linux/amd64 \
-  -t ghcr.io/<you>/sadbox:v0.8.3 --push .
+  -t ghcr.io/<you>/sadbox:vX.Y.Z --push .
 ```
 
-Use an immutable tag or digest; `imagePullPolicy: IfNotPresent` will not pull a
-moving `:latest`. Private registry: add an `imagePullSecret` to the StatefulSet
-(the base-disk Job pulls its artifact with ORAS — see step 4).
+GHCR packages start **private**; make the image public or add an
+`imagePullSecret` to the StatefulSet (the base-disk Job pulls its artifact with
+ORAS — see step 4).
 
 ### 4. Get the base disk artifact
 
@@ -116,10 +122,10 @@ built with (the defaults).
 
 ```sh
 cd packaging/eks
-export IMAGE=ghcr.io/<you>/sadbox:v0.8.3
+export IMAGE=ghcr.io/<you>/sadbox:vX.Y.Z
 export SADBOX_HOST=sadbox.example.com
 export SADBOX_PASSWORD='a-long-password'
-export BASE_DISK_ARTIFACT=ghcr.io/<you>/sadbox-base:v0.8.3-amd64
+export BASE_DISK_ARTIFACT=ghcr.io/<you>/sadbox-base:vX.Y.Z-amd64
 export STORAGE_CLASS=gp3            # your EBS class
 export ROUTE_DOMAIN=sadbox.example.com   # or "" for the UI only
 export CLUSTER_ISSUER=letsencrypt   # omit if you supply TLS secrets yourself

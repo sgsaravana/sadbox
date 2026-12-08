@@ -1,0 +1,120 @@
+# Publish the supervisor image for each release:
+#   ghcr.io/<owner>/sadbox:<tag>            (multi-arch manifest)
+#   ghcr.io/<owner>/sadbox:<tag>-amd64      (a single platform)
+#   ghcr.io/<owner>/sadbox:<tag>-arm64
+#
+# Each architecture is built on its own native runner rather than under QEMU:
+# the Dockerfile compiles the binary in its build stage, and emulating that is
+# both slow and the kind of thing that works until it doesn't. The per-arch
+# images are pushed first, then combined into the tag an install uses.
+#
+# The base disk is a separate artifact (`base-disk.yml`): the pod has no Docker
+# daemon, so it pulls both.
+name: Image
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build the image for (e.g. v0.9.0)"
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      # the tag is the version: `sadbox version` inside the image must match it
+      - name: Stamp the version from the tag
+        run: ./scripts/set-version.sh "$TAG"
+
+      - name: Log in to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io \
+            -u "${{ github.actor }}" --password-stdin
+
+      - name: Build linux/${{ matrix.arch }}
+        run: |
+          owner=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          ref="ghcr.io/${owner}/sadbox:${TAG}-${{ matrix.arch }}"
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "org.opencontainers.image.version=${TAG#v}" \
+            --label "org.opencontainers.image.licenses=MIT" \
+            -t "$ref" .
+
+      # a binary that reports the wrong version, or an image without the VMM,
+      # is not worth pushing
+      - name: Smoke-test the image
+        run: |
+          owner=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          ref="ghcr.io/${owner}/sadbox:${TAG}-${{ matrix.arch }}"
+          got=$(docker run --rm "$ref" sadbox version)
+          [ "$got" = "${TAG#v}" ] || { echo "image reports $got, expected ${TAG#v}" >&2; exit 1; }
+          docker run --rm "$ref" test -x /opt/sadbox/cloud-hypervisor
+          docker run --rm "$ref" test -f /opt/sadbox/kernel
+
+      - name: Push linux/${{ matrix.arch }}
+        run: |
+          owner=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          docker push "ghcr.io/${owner}/sadbox:${TAG}-${{ matrix.arch }}"
+
+  manifest:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Log in to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io \
+            -u "${{ github.actor }}" --password-stdin
+
+      - name: Combine the per-arch images
+        run: |
+          owner=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          base="ghcr.io/${owner}/sadbox"
+          docker buildx imagetools create -t "${base}:${TAG}" \
+            "${base}:${TAG}-amd64" "${base}:${TAG}-arm64"
+          docker buildx imagetools inspect "${base}:${TAG}"
+
+      - name: Summary
+        run: |
+          owner=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          ref="ghcr.io/${owner}/sadbox:${TAG}"
+          digest="sha256:$(docker buildx imagetools inspect "$ref" --raw | sha256sum | cut -d' ' -f1)"
+          {
+            echo "### Image — ${TAG}"
+            echo
+            echo '| | |' ; echo '|---|---|'
+            echo "| image | \`${ref}\` |"
+            echo "| platforms | linux/amd64, linux/arm64 |"
+            echo "| digest | \`${digest}\` |"
+            echo
+            echo "In the cluster: \`IMAGE=${ref}\`."
+            echo "The package starts private; make it public or add an imagePullSecret (packaging/eks/README.md)."
+          } >> "$GITHUB_STEP_SUMMARY"
