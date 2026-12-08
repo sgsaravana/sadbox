@@ -35,10 +35,24 @@ jobs:
   amd64:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: src
     steps:
+      # The release source: the Dockerfile, the base image recipe and the
+      # version stamped into the guest agent all come from the tag.
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.tag || github.ref }}
+          path: src
+
+      # The workflow's own tooling, from the ref the workflow was dispatched
+      # from (main, normally). A tag can predate `push-base-disk.sh` — asking
+      # the release source for it is what broke the v0.8.3 smoke run.
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.ref }}
+          path: ci
 
       # `sadbox setup` requires a writable /dev/kvm even though the disk build
       # itself is Docker's; GitHub's x86_64 runners have it, with this udev rule
@@ -53,10 +67,6 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: guest/agent/go.mod
-          cache-dependency-path: guest/agent/go.sum
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
@@ -84,7 +94,7 @@ jobs:
       - name: Push and verify
         run: |
           owner=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          ./scripts/push-base-disk.sh \
+          "$GITHUB_WORKSPACE/ci/scripts/push-base-disk.sh" \
             "ghcr.io/${owner}/sadbox-base:${TAG}-amd64" \
             "$RUNNER_TEMP/sadbox/kvm/images/sadbox-base_latest"
 
