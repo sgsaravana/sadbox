@@ -306,10 +306,12 @@ runner as a non-nested baseline.
 the StatefulSet and its Service/Ingress/NetworkPolicy, a device-plugin and a
 privileged variant, the prebuilt-disk Job (`SADBOX_SKIP_IMAGE_BUILD=1`),
 graceful shutdown on SIGTERM (`SADBOX_STOP_VMS_ON_EXIT=1`) and `/api/health`
-for readiness. Releases publish the matching amd64 disk
-(`.github/workflows/base-disk.yml`, `ghcr.io/<owner>/sadbox-base:<tag>-amd64`)
-with `scripts/push-base-disk.sh`. It has not been exercised on a real cluster
-yet — that is the first item under Phase 3.
+for readiness. Releases publish the supervisor image
+(`.github/workflows/image.yml`, a multi-arch `ghcr.io/<owner>/sadbox:<tag>`)
+and the matching amd64 disk (`.github/workflows/base-disk.yml`,
+`ghcr.io/<owner>/sadbox-base:<tag>-amd64`) with `scripts/push-base-disk.sh`.
+It has not been exercised on a real cluster yet — that is the first item under
+Phase 3.
 
 ## 8. Open questions and risks
 

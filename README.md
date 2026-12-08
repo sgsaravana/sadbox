@@ -1618,8 +1618,11 @@ port forwards go down.
 
 `Dockerfile` builds the supervisor image for Linux hosts with KVM: the compiled
 binary on Debian, with Cloud Hypervisor, its kernel, virtiofsd and the docker
-CLI. `scripts/push-ecr.sh` builds and pushes it to ECR (defaults to
-`linux/arm64`):
+CLI. Each release publishes it to GHCR as **`ghcr.io/<owner>/sadbox:<tag>`** —
+a multi-arch manifest over `linux/amd64` and `linux/arm64`, built from the
+tagged commit by [`.github/workflows/image.yml`](.github/workflows/image.yml).
+Use that tag from compose or the EKS manifests; `scripts/push-ecr.sh` remains
+for a private ECR (defaults to `linux/arm64`):
 
 ```sh
 AWS_REGION=ap-southeast-1 AWS_ACCOUNT_ID=1234... ./scripts/push-ecr.sh vX.Y.Z

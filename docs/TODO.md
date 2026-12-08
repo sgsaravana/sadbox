@@ -302,6 +302,12 @@ is [`spikes/i-eks`](../spikes/i-eks/README.md). Merged in #117.
       builds it from the tag and pushes
       `ghcr.io/<owner>/sadbox-base:<tag>-amd64` with
       `scripts/push-base-disk.sh`, which pulls it back to verify the round trip.
+- [x] **Releases publish the supervisor image.** `.github/workflows/image.yml`
+      builds `linux/amd64` and `linux/arm64` natively (no QEMU) and combines
+      them into `ghcr.io/<owner>/sadbox:<tag>`.
+- [ ] **Publish the arm64 disk too.** The image already has an arm64 platform,
+      but the release disk is amd64-only until a disk-only setup path exists
+      (see below).
 - [ ] **Run Phase 0 on a real KVM node.** Nested-virt C8i and metal; record the
       clone/boot/fio numbers and confirm the EKS AMI's kernel exposes KVM.
 - [ ] **Run Phase 1 end to end.** Install, create a project, terminal, a named
