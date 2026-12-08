@@ -1,0 +1,78 @@
+# Spike I (docs/research/20-eks.md, Phase 0): the same KVM + Cloud Hypervisor
+# boot and disk benchmark that the EKS Job runs, on a KVM runner — a baseline
+# for the EKS numbers. See spikes/i-eks/README.md.
+name: Spike I — EKS Phase 0
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["spike/eks-phase-0"]
+    paths:
+      - "spikes/i-eks/**"
+      - ".github/workflows/spike-i.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  phase0:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: spikes/i-eks
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: KVM
+        id: kvm
+        run: |
+          if [ ! -e /dev/kvm ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "### no /dev/kvm on this runner — nothing to boot" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build the spike image
+        if: steps.kvm.outputs.available == 'true'
+        run: docker build -t sadbox-phase0:ci .
+
+      - name: Clone, boot, write and fio
+        if: steps.kvm.outputs.available == 'true'
+        run: |
+          mkdir -p out
+          docker run --rm --device /dev/kvm \
+            -v "$PWD/out:/vol" \
+            -e BOOTS=3 -e DISK_MB=2048 -e FREE_MB=32768 \
+            sadbox-phase0:ci | tee out/log.txt
+
+      - name: Summary
+        if: always() && steps.kvm.outputs.available == 'true'
+        run: |
+          f=out/results.json
+          [ -f "$f" ] || { echo "### no results" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          jq -r '
+            "### \(.host) — \(.cpu // .arch), \(.cpus) vCPU",
+            "volume \(.volume); kernel \(.kernel); kvm module \(.kvmModule // "?")",
+            "",
+            "| Measure | Value |", "|---|---|",
+            "| 2 GiB base disk build | \(.baseBuildMs) ms |",
+            "| clone 2 GiB p50 / p95 | \(.cloneP50Ms) / \(.cloneP95Ms) ms |",
+            "| boot → ready p50 / p95 | \(.bootReadyP50Ms) / \(.bootReadyP95Ms) ms |",
+            "| create + boot p50 | \(.createP50Ms) ms |",
+            "| guest 64 MiB write | \(.guestWriteMs | join(" / ")) ms |",
+            "| fio seq write 1M | \(.fio.seqWriteMibs // "?") MiB/s |",
+            "| fio randrw 4k | \(.fio.randReadIops // "?") / \(.fio.randWriteIops // "?") IOPS |"
+          ' "$f" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v5
+        if: always() && steps.kvm.outputs.available == 'true'
+        with:
+          name: spike-i-phase0
+          path: spikes/i-eks/out/*
+          if-no-files-found: ignore
