@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: sadbox
+  namespace: __NAMESPACE__
+  labels: { app: sadbox }
+spec:
+  selector: { app: sadbox }
+  ports:
+    - { name: ui, port: 7070, targetPort: ui, protocol: TCP }
+    - { name: routes, port: 7072, targetPort: routes, protocol: TCP }

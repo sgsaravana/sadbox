@@ -1,0 +1,66 @@
+# What the vm-host node actually gives a pod: /dev/kvm and the CPU flags.
+# One pod per node; read the logs with `./run.sh check`.
+#
+# `privileged` + the hostPath are the shortcut. For the real chart use a KVM
+# device plugin and request its resource instead (see README).
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kvm-check
+  namespace: __NAMESPACE__
+  labels: { app: kvm-check }
+spec:
+  selector:
+    matchLabels: { app: kvm-check }
+  template:
+    metadata:
+      labels: { app: kvm-check }
+    spec:
+      nodeSelector:
+        sadbox.io/vm-host: "true"
+      tolerations:
+        - key: sadbox.io/vm-host
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: check
+          image: __IMAGE__
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -u
+              echo "node=$(hostname)"
+              echo "arch=$(uname -m) kernel=$(uname -r) cpus=$(nproc)"
+              echo "cpu=$(awk -F': ' '/model name/{print $2; exit}' /proc/cpuinfo)"
+              echo "flags=$(grep -m1 -oE '\b(vmx|svm)\b' /proc/cpuinfo || echo none)"
+              echo "hypervisor=$(grep -qm1 hypervisor /proc/cpuinfo && echo yes || echo no)"
+              echo "modules=$(grep -E '^kvm_(intel|amd)' /proc/modules | cut -d' ' -f1 | tr '\n' ' ')"
+              for m in kvm_intel kvm_amd; do
+                [ -r "/sys/module/$m/parameters/nested" ] && echo "$m.nested=$(cat /sys/module/$m/parameters/nested)"
+              done
+              echo "device=$(ls -l /dev/kvm 2>&1 || true)"
+              tok=$(curl -s --max-time 2 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' \
+                http://169.254.169.254/latest/api/token 2>/dev/null || true)
+              if [ -n "${tok:-}" ]; then
+                echo "instance-type=$(curl -s --max-time 2 -H "X-aws-ec2-metadata-token: $tok" http://169.254.169.254/latest/meta-data/instance-type || true)"
+                echo "life-cycle=$(curl -s --max-time 2 -H "X-aws-ec2-metadata-token: $tok" http://169.254.169.254/latest/meta-data/instance-life-cycle || true)"
+              fi
+              if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+                echo "SADBOX_KVM_OK"
+              else
+                echo "SADBOX_KVM_MISSING"
+              fi
+              echo "sleeping; delete the DaemonSet when done"
+              exec sleep 3600
+          securityContext:
+            privileged: true
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+          volumeMounts:
+            - name: kvm
+              mountPath: /dev/kvm
+      volumes:
+        - name: kvm
+          hostPath:
+            path: /dev/kvm
+            type: CharDevice

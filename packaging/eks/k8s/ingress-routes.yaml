@@ -1,0 +1,32 @@
+# Named routes: <name>.<SADBOX_ROUTE_DOMAIN> → a port inside one project's VM.
+# This is the Kubernetes-native replacement for a port forward: one wildcard
+# host, one listener, any number of project apps. Needs wildcard DNS and a
+# wildcard certificate for *.<domain>.
+#
+# Applied only when ROUTE_DOMAIN is set (install.sh skips the file otherwise).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sadbox-routes
+  namespace: __NAMESPACE__
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-body-size: "1g"
+    cert-manager.io/cluster-issuer: "__CLUSTER_ISSUER__"
+spec:
+  ingressClassName: __INGRESS_CLASS__
+  tls:
+    - hosts: ["__ROUTE_WILDCARD__"]
+      secretName: __ROUTE_TLS_SECRET__
+  rules:
+    - host: "__ROUTE_WILDCARD__"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sadbox
+                port: { name: routes }

@@ -1,0 +1,56 @@
+# Phase 0 on an EBS PVC. Rendered by ../run.sh (__IMAGE__, __NAMESPACE__,
+# __STORAGE_CLASS__).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sadbox-phase0
+  namespace: __NAMESPACE__
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: __STORAGE_CLASS__
+  resources:
+    requests:
+      storage: 64Gi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: phase0-ebs
+  namespace: __NAMESPACE__
+  labels: { app: phase0, volume: ebs }
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 2400
+  template:
+    metadata:
+      labels: { app: phase0, volume: ebs }
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        sadbox.io/vm-host: "true"
+      tolerations:
+        - key: sadbox.io/vm-host
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: phase0
+          image: __IMAGE__
+          env:
+            - { name: VOL, value: /vol }
+            - { name: BOOTS, value: "3" }
+          securityContext:
+            privileged: true
+          resources:
+            requests: { cpu: "2", memory: 4Gi }
+            limits: { cpu: "4", memory: 8Gi }
+          volumeMounts:
+            - { name: data, mountPath: /vol }
+            - { name: kvm, mountPath: /dev/kvm }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: sadbox-phase0
+        - name: kvm
+          hostPath:
+            path: /dev/kvm
+            type: CharDevice

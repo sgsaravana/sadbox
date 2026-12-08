@@ -1,0 +1,76 @@
+# The pod with the KVM device plugin (preferred). The plugin advertises
+# `kvaps/kvm`; the scheduler will not place this pod on a node without it.
+# Install it first: see ../README.md ("KVM").
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sadbox
+  namespace: __NAMESPACE__
+  labels: { app: sadbox }
+spec:
+  serviceName: sadbox
+  replicas: 1
+  podManagementPolicy: OrderedReady
+  selector:
+    matchLabels: { app: sadbox }
+  template:
+    metadata:
+      labels: { app: sadbox }
+    spec:
+      # one supervisor, one node: every VM is a child of this pod. A rolling
+      # update stops the VMs (the guest powers off and syncs); there is no
+      # second replica to take over, and there must not be one.
+      terminationGracePeriodSeconds: 180
+      nodeSelector:
+        sadbox.io/vm-host: "true"
+      tolerations:
+        - key: sadbox.io/vm-host
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: sadbox
+          image: __IMAGE__
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: SADBOX_HOST, value: "0.0.0.0" }
+            - { name: SADBOX_DATA, value: "/data" }
+            - { name: SADBOX_KVM_RUN, value: "/run/sadbox" }
+            - { name: SADBOX_ROUTES_HOST, value: "0.0.0.0" }
+            - { name: SADBOX_ROUTE_DOMAIN, value: "__ROUTE_DOMAIN__" }
+            - { name: SADBOX_SKIP_IMAGE_BUILD, value: "1" }
+            - { name: SADBOX_STOP_VMS_ON_EXIT, value: "1" }
+            - { name: SADBOX_SHUTDOWN_TIMEOUT_MS, value: "150000" }
+            - name: SADBOX_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: sadbox, key: password }
+          ports:
+            - { name: ui, containerPort: 7070, protocol: TCP }
+            - { name: routes, containerPort: 7072, protocol: TCP }
+          resources:
+            # requests are the sum of what the VMs may use plus the supervisor:
+            # the scheduler cannot see inside Cloud Hypervisor, so overcommitting
+            # here means the node, not Kubernetes, runs out.
+            requests:
+              cpu: __CPU_REQUEST__
+              memory: __MEMORY_REQUEST__
+              "kvaps/kvm": "1"
+            limits:
+              "kvaps/kvm": "1"
+          readinessProbe:
+            httpGet: { path: /api/health, port: ui }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # No livenessProbe on purpose. A supervisor cloning a 2 GiB disk or
+          # streaming a large push is busy, not dead; a restart would take every
+          # VM with it. Readiness is enough.
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: run, mountPath: /run/sadbox }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: sadbox-data
+        - name: run
+          emptyDir: {}

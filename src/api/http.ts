@@ -226,6 +226,11 @@ export function startServer() {
       if (p === "/api/auth/status" && req.method === "GET") {
         return json({ enabled: authEnabled(), signedIn: signedIn(req) });
       }
+      // liveness/readiness for a container or a pod: needs no session and
+      // reports only that the supervisor is serving
+      if (p === "/api/health" && req.method === "GET") {
+        return json({ ok: true });
+      }
       // Everything else needs a session, except the login page and the static
       // script/style/vendor files (which are just this public repo's assets).
       const forwardOpen = p.match(/^\/forwards\/([\w-]+)\/open$/);

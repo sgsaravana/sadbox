@@ -45,6 +45,7 @@ COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/sadbox/
 ENV SADBOX_DATA=/data \
     SADBOX_PORT=7070 \
     SADBOX_DRIVER=kvm \
+    SADBOX_STOP_VMS_ON_EXIT=1 \
     SADBOX_CH_BIN=/opt/sadbox/cloud-hypervisor \
     SADBOX_KVM_KERNEL=/opt/sadbox/kernel
 VOLUME /data

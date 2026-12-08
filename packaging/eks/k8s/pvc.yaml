@@ -1,0 +1,14 @@
+# Everything sadbox keeps: SQLite, the prebuilt base disk, each project's disk
+# and the workdir/DB backups. Sparse files, so size it for the VMs you expect:
+# roughly the base disk + (image + 32 GiB) per project.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: sadbox-data
+  namespace: __NAMESPACE__
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: __STORAGE_CLASS__
+  resources:
+    requests:
+      storage: __DATA_SIZE__

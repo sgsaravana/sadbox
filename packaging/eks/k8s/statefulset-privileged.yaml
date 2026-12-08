@@ -1,0 +1,73 @@
+# The same pod without a device plugin: `privileged` plus a hostPath on
+# /dev/kvm. Simpler to install, but every privileged pod can do everything on
+# the node, and the scheduler does not know the node has KVM — the label and
+# taint are the only things keeping it off the wrong node. Use the device
+# plugin variant unless you have a reason not to.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sadbox
+  namespace: __NAMESPACE__
+  labels: { app: sadbox }
+spec:
+  serviceName: sadbox
+  replicas: 1
+  podManagementPolicy: OrderedReady
+  selector:
+    matchLabels: { app: sadbox }
+  template:
+    metadata:
+      labels: { app: sadbox }
+    spec:
+      terminationGracePeriodSeconds: 180
+      nodeSelector:
+        sadbox.io/vm-host: "true"
+      tolerations:
+        - key: sadbox.io/vm-host
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: sadbox
+          image: __IMAGE__
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+          env:
+            - { name: SADBOX_HOST, value: "0.0.0.0" }
+            - { name: SADBOX_DATA, value: "/data" }
+            - { name: SADBOX_KVM_RUN, value: "/run/sadbox" }
+            - { name: SADBOX_ROUTES_HOST, value: "0.0.0.0" }
+            - { name: SADBOX_ROUTE_DOMAIN, value: "__ROUTE_DOMAIN__" }
+            - { name: SADBOX_SKIP_IMAGE_BUILD, value: "1" }
+            - { name: SADBOX_STOP_VMS_ON_EXIT, value: "1" }
+            - { name: SADBOX_SHUTDOWN_TIMEOUT_MS, value: "150000" }
+            - name: SADBOX_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: sadbox, key: password }
+          ports:
+            - { name: ui, containerPort: 7070, protocol: TCP }
+            - { name: routes, containerPort: 7072, protocol: TCP }
+          resources:
+            requests:
+              cpu: __CPU_REQUEST__
+              memory: __MEMORY_REQUEST__
+          readinessProbe:
+            httpGet: { path: /api/health, port: ui }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: run, mountPath: /run/sadbox }
+            - { name: kvm, mountPath: /dev/kvm }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: sadbox-data
+        - name: run
+          emptyDir: {}
+        - name: kvm
+          hostPath:
+            path: /dev/kvm
+            type: CharDevice

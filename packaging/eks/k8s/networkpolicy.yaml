@@ -1,0 +1,34 @@
+# Egress only. The pod needs DNS and the internet; it does not talk to other
+# pods or services (project links are carried inside the supervisor, and the
+# egress proxy reaches the world directly). The private ranges are excluded so
+# a compromised agent cannot use the proxy as a path to cluster services or to
+# the node metadata endpoint — adjust the `except` list if your egress goes
+# through a private address.
+#
+# Ingress is deliberately not restricted here: kubelet probes come from the
+# node, and whether a NetworkPolicy may block them depends on the CNI. The
+# Service and Ingress are the only things exposing the pod.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sadbox-egress
+  namespace: __NAMESPACE__
+spec:
+  podSelector:
+    matchLabels: { app: sadbox }
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.169.254/32

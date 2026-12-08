@@ -170,3 +170,4 @@ swappable per-platform backends.
 | [17-named-routes.md](17-named-routes.md) | Named routes for port forwards behind Caddy: path vs host routing, app compatibility, same-origin security, recommendation |
 | [18-performance-deep-dive.md](18-performance-deep-dive.md) | Performance review of the shipped code: telemetry, drivers, proxy, DB, frontend; stack assessment and a prioritized plan |
 | [19-session-restore.md](19-session-restore.md) | Session restore: per-project-id history isolation, session index and picker, tmux workspace restore, and the Linux CH snapshot option |
+| [20-eks.md](20-eks.md) | EKS: supervisor and project VMs in pods, the KVM node options, and the four packaging gaps (image builds, lifecycle, Ingress, storage) |
