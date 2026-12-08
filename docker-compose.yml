@@ -34,6 +34,9 @@ services:
       - SADBOX_FORWARD_SCHEME
       - SADBOX_APPROVAL_TIMEOUT_MS
     init: true # reaps what the VMs leave behind
+    # a stop powers every VM off and syncs its disk (SADBOX_STOP_VMS_ON_EXIT=1
+    # in the image), so this has to outlast the VMs' 15 s poweroff
+    stop_grace_period: 180s
     restart: unless-stopped
 
 volumes:

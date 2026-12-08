@@ -1,0 +1,32 @@
+# The UI/API (HTTP + terminal WebSocket + vitals SSE) and nothing else.
+# The annotations are for ingress-nginx; on AWS Load Balancer Controller set
+# `alb.ingress.kubernetes.io/target-type: ip` and an idle timeout instead.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: sadbox-ui
+  namespace: __NAMESPACE__
+  annotations:
+    # the browser terminal's WebSocket and the detail view's SSE stream are
+    # idle for long stretches; a proxy that times out at 60 s closes them
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    # workspace pushes and file saves
+    nginx.ingress.kubernetes.io/proxy-body-size: "2g"
+    cert-manager.io/cluster-issuer: "__CLUSTER_ISSUER__"
+spec:
+  ingressClassName: __INGRESS_CLASS__
+  tls:
+    - hosts: [__SADBOX_HOST__]
+      secretName: __TLS_SECRET__
+  rules:
+    - host: __SADBOX_HOST__
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: sadbox
+                port: { name: ui }

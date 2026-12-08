@@ -23,10 +23,10 @@ Two answers, because they are different problems:
 | Project VMs in the **same** pod, on `/dev/kvm` | **High on the right node**, impossible on the wrong one | Cloud Hypervisor needs `/dev/kvm` and nothing else; sadbox's VMs are NIC-less by design, so no tap devices, no `NET_ADMIN`, no CNI involvement |
 | "One manifest, any EKS cluster" | **No** | Fargate and most generic node pools have no KVM; nested virt must be enabled per node group; the base disk must be built out-of-band |
 
-Recommendation: **ship a single-instance chart (one `StatefulSet`, one pod, one
-KVM node pool), not a multi-tenant platform.** That is the honest first step,
-it is roughly a week of work plus a CI change, and it reuses the whole compose
-story. The control-plane/node-agent fleet split stays a later step.
+Recommendation: **ship a single-instance deployment (one `StatefulSet`, one pod,
+one KVM node pool), not a multi-tenant platform.** That is the honest first
+step, it is roughly a week of work plus a CI change, and it reuses the whole
+compose story. The control-plane/node-agent fleet split stays a later step.
 
 ## 1. What the app assumes today
 
@@ -288,12 +288,12 @@ first.
 | Phase | Work | Size |
 |---|---|---|
 | **0 — spike** | DaemonSet proving `/dev/kvm` on (a) a nested-virt C8i managed node group and (b) a metal node; boot one real project VM; measure create and disk I/O on gp3 vs instance store | 1–2 days |
-| **1 — deployable** | Helm/manifests: StatefulSet + PVC + Services + UI Ingress + device plugin or privileged hostPath; prebuilt base disk from CI; `stop-all` command + `preStop`; probes; password Secret; docs page in README | ~1 week |
+| **1 — deployable** | Manifests (`packaging/eks`): StatefulSet + PVC + Services + UI Ingress + device plugin or privileged hostPath; prebuilt base disk pulled from an OCI artifact (`SADBOX_SKIP_IMAGE_BUILD=1`); graceful stop on SIGTERM (`SADBOX_STOP_VMS_ON_EXIT=1`) with `terminationGracePeriodSeconds`; `/api/health` readiness; password Secret; docs page in README | ~1 week |
 | **2 — network** | Wildcard DNS/cert + routes Ingress; verify terminal WS, SSE, workspace push, sign-in cookie behind the LB; decide forwards' fate (UI hint that routes are the k8s way) | ~3–5 days |
 | **3 — ops** | DB + workdir backups to S3/PVC snapshots; base-image rebuild via a CI job (disable in-pod `setup`); upgrade runbook (drain = VM downtime); Prometheus metrics (today vitals are UI-only) | ~1 week |
 | **4 — optional fleet** | Control plane Deployment + node agents, or Kata-per-project | large |
 
-The chart can ship after Phase 1 and be honest: "one instance per pod, VMs stop
+The deployment can ship after Phase 1 and be honest: "one instance per pod, VMs stop
 when the pod does, routes are the ingress story, forwards are local-only."
 
 **Phase 0 is already laid out** in [`spikes/i-eks/`](../../spikes/i-eks/README.md):
@@ -301,6 +301,13 @@ a KVM-check DaemonSet, an EBS Job and an instance-store Job that build a 2 GiB
 disk, clone and boot it three times under Cloud Hypervisor, write 64 MiB in the
 guest and run `fio` on the same volume — plus the same harness on a GitHub KVM
 runner as a non-nested baseline.
+
+**Phase 1 is implemented in [`packaging/eks/`](../../packaging/eks/README.md)**:
+the StatefulSet and its Service/Ingress/NetworkPolicy, a device-plugin and a
+privileged variant, the prebuilt-disk Job (`SADBOX_SKIP_IMAGE_BUILD=1`),
+graceful shutdown on SIGTERM (`SADBOX_STOP_VMS_ON_EXIT=1`) and `/api/health`
+for readiness. It has not been exercised on a real cluster yet — that is the
+first item under Phase 3.
 
 ## 8. Open questions and risks
 
@@ -311,7 +318,8 @@ runner as a non-nested baseline.
    worse. Measure in Phase 0, compare to metal.
 3. **Pod restart semantics** — VMs are not independently schedulable. If
    "upgrade sadbox without killing running agents" becomes a requirement, that
-   forces the fleet split (or running each VM in its own pod), not a chart tweak.
+   forces the fleet split (or running each VM in its own pod), not a packaging
+   tweak.
 4. **Image build provenance** — an out-of-band disk artifact needs signing and
    versioning (it contains Claude Code, bun, the guest agent). Today it is built
    locally from recipes embedded in the binary; in EKS it becomes a release

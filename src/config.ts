@@ -117,6 +117,14 @@ export const config = {
   netLogDays: Math.max(7, Number(process.env.SADBOX_NET_LOG_DAYS) || 7),
   // per-user state dir — works the same for a repo checkout or an installed binary
   dataDir: process.env.SADBOX_DATA ?? join(homedir(), ".sadbox"),
+  // A supervisor that will not come back (a container, a Kubernetes pod) should
+  // power its VMs off on SIGTERM instead of being killed with them. Off by
+  // default: a native install keeps VMs running across a restart, and finds
+  // them again. The container image sets it.
+  stopVmsOnExit: process.env.SADBOX_STOP_VMS_ON_EXIT === "1",
+  // how long that may take before the process exits anyway; keep it below the
+  // container's stop grace period / a pod's terminationGracePeriodSeconds
+  shutdownTimeoutMs: envInt("SADBOX_SHUTDOWN_TIMEOUT_MS", 120_000, 5_000, 1_800_000),
   // base image every project VM boots from; built by `sadbox setup`.
   // fallbacks keep older dev checkouts working until they rebuild.
   baseImage: process.env.SADBOX_BASE_IMAGE ?? "sadbox-base:latest",

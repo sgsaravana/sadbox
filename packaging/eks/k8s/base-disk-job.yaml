@@ -1,0 +1,37 @@
+# Pull the prebuilt base disk onto the data volume, once, before the
+# StatefulSet first starts. The supervisor runs with SADBOX_SKIP_IMAGE_BUILD=1
+# and refuses a disk whose recipe does not match this binary, so the artifact
+# must come from the same release.
+#
+# Rendered and applied by ../install.sh base-disk (it needs the image and
+# BASE_DISK_ARTIFACT). The container runs as root because the official oras
+# image is distroless/nonroot and the volume is owned by root.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sadbox-base-disk
+  namespace: __NAMESPACE__
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: pull
+          image: __ORAS_IMAGE__
+          # the image's entrypoint is the oras CLI
+          args:
+            - pull
+            - __BASE_DISK_ARTIFACT__
+            - --output
+            - /data/kvm/images/sadbox-base_latest
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+          volumeMounts:
+            - { name: data, mountPath: /data }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: sadbox-data

@@ -21,7 +21,7 @@ import { startWorkspaceLoop } from "./core/workspace";
 import { join } from "path";
 import { startSnapshotLoop } from "./core/backups";
 import { dbBackupDir, listDbBackups, startDatabaseBackupLoop } from "./core/dbbackup";
-import { refFor } from "./core/projects";
+import { refFor, stopAllProjects } from "./core/projects";
 import { getFlag } from "./core/flags";
 import { db } from "./db";
 import { startClaudeRefresher } from "./net/claudeoauth";
@@ -93,6 +93,11 @@ async function setupVz() {
 
 async function setup() {
   console.log(`sadbox setup (v${VERSION})\n`);
+  if (process.env.SADBOX_SKIP_IMAGE_BUILD === "1") {
+    console.error("✗ this deployment uses a prebuilt base disk (SADBOX_SKIP_IMAGE_BUILD=1).");
+    console.error("  There is no Docker here by design: build and publish the disk, then pull it (packaging/eks).");
+    process.exit(1);
+  }
   const wsl = wslInfo();
   if (wsl) {
     console.log(`⚠ ${wslSetupNote(wsl)}`);
@@ -283,6 +288,7 @@ Usage: sadbox <command>
 
 Env: SADBOX_PORT, SADBOX_HOST, SADBOX_PASSWORD, SADBOX_AUTH=off, SADBOX_NETWORK, SADBOX_PROXY_PORT, SADBOX_PROXY_HOST,
      SADBOX_FORWARD_HOST, SADBOX_FORWARD_SCHEME (http | auto | https), SADBOX_DATA, SADBOX_BASE_IMAGE, SADBOX_NET_LOG_DAYS (network log retention, ≥ 7),
+     SADBOX_STOP_VMS_ON_EXIT=1 (power VMs off on SIGTERM — containers and pods), SADBOX_SHUTDOWN_TIMEOUT_MS,
      SADBOX_WS_EGRESS=0/1 (outbound WebSockets: hard off / forced on; Settings → Features otherwise), SADBOX_WS_MAX_MIN, SADBOX_WS_MAX_SOCKETS, SADBOX_WS_IDLE_MS,
      SADBOX_WS_RATE_KBPS, SADBOX_WS_MAX_MB, SADBOX_WS_URL_CREDENTIALS (warn | block),
      SADBOX_ROUTE_DOMAIN (named routes, e.g. sadbox.example.com), SADBOX_ROUTES_PORT, SADBOX_ROUTES_HOST,
@@ -302,6 +308,31 @@ export async function main(argv: string[]) {
         console.error(`✗ SADBOX_DATA is on a Windows drive (${config.dataDir}); Unix sockets and modes need the Linux filesystem.`);
         console.error("    move it inside the distro, e.g. export SADBOX_DATA=$HOME/.sadbox");
         process.exit(1);
+      }
+      // A container or a Kubernetes pod will not come back: give each VM the
+      // chance to power off and sync its disk. A native install leaves this
+      // off, so a supervisor restart keeps the VMs and finds them again.
+      if (config.stopVmsOnExit) {
+        let stopping = false;
+        const shutdown = async (signal: string) => {
+          if (stopping) return;
+          stopping = true;
+          console.log(`\n${signal}: stopping project VMs (SADBOX_STOP_VMS_ON_EXIT=1)`);
+          const timer = setTimeout(() => {
+            console.error(`✗ still stopping after ${Math.round(config.shutdownTimeoutMs / 1000)} s — exiting anyway`);
+            process.exit(1);
+          }, config.shutdownTimeoutMs);
+          try {
+            const r = await stopAllProjects({ backup: false });
+            if (r.stopped.length) console.log(`stopped: ${r.stopped.join(", ")}`);
+            for (const f of r.failed) console.error(`✗ ${f.name}: ${f.error}`);
+          } catch (e) {
+            console.error(`✗ stopping VMs: ${e instanceof Error ? e.message : e}`);
+          }
+          clearTimeout(timer);
+          process.exit(0);
+        };
+        for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => void shutdown(sig));
       }
       if (authEnabled()) {
         const generated = await ensurePassword();

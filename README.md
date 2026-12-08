@@ -65,6 +65,7 @@ through [`vfkit`](https://github.com/crc-org/vfkit) on an Intel Mac, and
   - [Linux: run at boot (systemd)](#linux-run-at-boot-systemd)
   - [macOS: run at boot (launchd)](#macos-run-at-boot-launchd)
   - [The container image](#the-container-image)
+  - [Kubernetes (EKS)](#kubernetes-eks)
   - [Serving to the LAN behind Caddy (Mac mini home server)](#serving-to-the-lan-behind-caddy-mac-mini-home-server)
 - [Known limitations (v0)](#known-limitations-v0)
 - [Disclaimer and liability](#disclaimer-and-liability)
@@ -1463,6 +1464,7 @@ Where the supervisor can run, and whether it can make project VMs there:
 | **Mac, native** (`sadbox serve`, under launchd for boot) | ✅ Apple `container` on Apple silicon; `vfkit` (Virtualization.framework) on Intel |
 | **Linux with KVM, native** (`sadbox serve`, or `sadbox service install`) | ✅ Cloud Hypervisor; VMs keep running across supervisor restarts |
 | **Linux with KVM, docker compose** ([above](#linux-with-docker-compose)) | ✅ Cloud Hypervisor, its processes in the container; VMs stop with it |
+| **Kubernetes (EKS) with KVM nodes** | ✅ Cloud Hypervisor in the pod; one replica, VMs stop with it — see [Kubernetes (EKS)](#kubernetes-eks) |
 | **Mac, in Docker/`container`** | ❌ web UI loads, but project create fails: no path to Virtualization.framework |
 
 ### Linux: run at boot (systemd)
@@ -1622,6 +1624,35 @@ AWS_REGION=ap-southeast-1 AWS_ACCOUNT_ID=1234... ./scripts/push-ecr.sh vX.Y.Z
 On a Mac, run sadbox natively instead: a container there cannot reach
 Virtualization.framework, and Apple silicon has no nested virtualization
 (`docs/research/02`, `docs/research/09`).
+
+### Kubernetes (EKS)
+
+One sadbox instance is **one pod**: the supervisor and every project's Cloud
+Hypervisor process live in it. Manifests and a runbook are in
+[`packaging/eks/`](packaging/eks/README.md); the short version:
+
+```sh
+cd packaging/eks
+IMAGE=ghcr.io/<you>/sadbox:vX.Y.Z SADBOX_HOST=sadbox.example.com \
+SADBOX_PASSWORD='…' BASE_DISK_ARTIFACT=ghcr.io/<you>/sadbox-base:vX.Y.Z \
+./install.sh install
+```
+
+The node pool must expose `/dev/kvm` — nested virtualization on C8i/M8i/R8i, or
+a `.metal` node. Fargate, Graviton virtual instances and EKS Auto Mode have no
+KVM. The pod needs a KVM device plugin (or `MODE=privileged`), a prebuilt base
+disk (there is no Docker in the pod, so it never builds one), and a
+`ReadWriteOnce` volume for `/data`. Named routes
+(`<name>.<SADBOX_ROUTE_DOMAIN>`) go through a wildcard Ingress; port forwards are
+still reachable at `podIP:port` inside the cluster but have no outside story on
+Kubernetes.
+
+Behaviour worth knowing: `replicas` is 1 by design (SQLite and the VMs belong to
+the pod), a rollout or node drain stops the VMs (their disks are kept), and
+`SADBOX_STOP_VMS_ON_EXIT=1` makes SIGTERM power each guest off and sync its disk
+before the pod goes, within the 180 s grace period. Phase 0 (proving KVM and
+measuring the volume) is [`spikes/i-eks/`](spikes/i-eks/README.md); the design
+and its gaps are in [`docs/research/20-eks.md`](docs/research/20-eks.md).
 
 ### Serving to the LAN behind Caddy (Mac mini home server)
 

@@ -1484,6 +1484,38 @@ export async function stopProject(id: string, opts: { backup?: boolean } = {}): 
   return getProject(id)!;
 }
 
+export interface StopAllResult {
+  stopped: string[];
+  failed: { id: string; name: string; error: string }[];
+}
+
+/** Stop every VM the database thinks is up, a few at a time. Used when the
+ *  supervisor is about to go away for good (a container or a pod): each guest
+ *  powers itself off and syncs its disk, instead of being killed with the
+ *  supervisor. Failures are reported, not thrown — the caller is leaving. */
+export async function stopAllProjects(opts: { backup?: boolean; concurrency?: number } = {}): Promise<StopAllResult> {
+  const rows = db.query<{ id: string; name: string }, []>(
+    "SELECT id, name FROM projects WHERE state IN ('running', 'starting', 'stopping', 'creating') ORDER BY name").all();
+  const queue = [...rows];
+  const stopped: string[] = [];
+  const failed: StopAllResult["failed"] = [];
+  const worker = async () => {
+    for (let row = queue.shift(); row; row = queue.shift()) {
+      try {
+        await stopProject(row.id, { backup: opts.backup ?? false });
+        stopped.push(row.name);
+      } catch (e) {
+        failed.push({ id: row.id, name: row.name, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+  };
+  // a stop is a guest round trip plus a wait for the VMM to exit; doing them
+  // all at once makes a busy host thrash exactly when it is shutting down
+  const workers = Math.max(1, Math.min(opts.concurrency ?? 4, rows.length));
+  await Promise.all(Array.from({ length: workers }, worker));
+  return { stopped, failed };
+}
+
 /** Start the daemons of the optional apps this VM has. The guest has no init:
  *  without this a Docker VM would boot with its packages but no daemon. A
  *  failure is logged and does not stop the VM from starting. */

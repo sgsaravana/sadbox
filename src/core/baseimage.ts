@@ -80,11 +80,27 @@ export function buildBaseImage(opts: { inherit?: boolean } = {}): Promise<void> 
 /** Build the base image if it is missing, was built from an older recipe, or
  *  has different version pins than the ones in Settings now. `note` hears
  *  about a build before it starts (it takes minutes). An image named by
- *  SADBOX_BASE_IMAGE is someone else's and is left alone. */
+ *  SADBOX_BASE_IMAGE is someone else's and is left alone.
+ *
+ *  SADBOX_SKIP_IMAGE_BUILD=1 is for a container that has no Docker daemon (a
+ *  Kubernetes pod): the disk is a prebuilt artifact pulled into the data dir,
+ *  and this only checks that it is there and from this binary's recipe. It
+ *  never builds — a mismatch is an error, not a silent rebuild. */
 export async function ensureBaseImage(note: (msg: string) => void = () => {}): Promise<void> {
   if (process.env.SADBOX_BASE_IMAGE) return;
   const have = await getDriver().images.recipe(config.baseImage);
-  if (have === (await recipeHash())) return;
+  const want = await recipeHash();
+  if (process.env.SADBOX_SKIP_IMAGE_BUILD === "1") {
+    if (have === undefined) {
+      throw new Error(`the prebuilt base disk for ${config.baseImage} is missing (SADBOX_SKIP_IMAGE_BUILD=1) — pull the disk artifact into the data dir`);
+    }
+    if (have !== want) {
+      const from = have == null ? "does not name its recipe" : `is from a different recipe (${have.slice(0, 12)}…, want ${want.slice(0, 12)}…)`;
+      throw new Error(`the prebuilt base disk for ${config.baseImage} ${from} — pull the artifact built for this version`);
+    }
+    return;
+  }
+  if (have === want) return;
   note(have === undefined ? `building the base image ${config.baseImage}` : `the base image ${config.baseImage} is out of date — rebuilding it`);
   await buildBaseImage();
 }

@@ -4,7 +4,7 @@ import { join } from "path";
 import { getDriver } from "../driver";
 import { listBackups } from "./backups";
 import { makeProject } from "../../test/helpers";
-import { getProject, projectDetails, refFor, restartProject, startProject, stopProject } from "./projects";
+import { getProject, projectDetails, refFor, restartProject, startProject, stopAllProjects, stopProject } from "./projects";
 
 const driver = getDriver();
 const until = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await Bun.sleep(50); };
@@ -83,5 +83,21 @@ describe("stop / start", () => {
 
   test("starting a project that is gone is refused", async () => {
     await expect(startProject("nope")).rejects.toThrow(/not found/);
+  });
+
+  test("stopAllProjects stops what runs and reports what it cannot", async () => {
+    const a = makeProject("pw9");
+    const b = makeProject("pw10");
+    makeProject("pw11", "creating"); // busy: not stopped, reported
+
+    const r = await stopAllProjects({ backup: false, concurrency: 2 });
+
+    expect(r.stopped).toContain("proj-pw9");
+    expect(r.stopped).toContain("proj-pw10");
+    expect((await driver.inspect(refFor("proj-pw9"))).state).toBe("stopped");
+    expect((await driver.inspect(refFor("proj-pw10"))).state).toBe("stopped");
+    expect(getProject(a)!.state).toBe("stopped");
+    expect(getProject(b)!.state).toBe("stopped");
+    expect(r.failed.map((f) => f.name)).toContain("proj-pw11");
   });
 });
