@@ -285,6 +285,38 @@ Built and on `main` (host-based routes):
       `SADBOX_DB_BACKUP_KEEP` (7). Not Litestream: no streaming, but no extra
       dependency either, and a consistent copy of a live WAL database.
 
+## Kubernetes (EKS)
+
+One pod per instance. The design is [research/20](research/20-eks.md); the
+manifests are [`packaging/eks`](../packaging/eks/README.md); the de-risk harness
+is [`spikes/i-eks`](../spikes/i-eks/README.md). Merged in #117.
+
+- [x] **Phase 0 harness.** A KVM-check DaemonSet, EBS and instance-store Jobs
+      that clone, boot and `fio` a 2 GiB disk, and the same run on a GitHub KVM
+      runner (`.github/workflows/spike-i.yml`) as a non-nested baseline.
+- [x] **Phase 1 packaging.** StatefulSet (device-plugin and privileged
+      variants), PVC, Service, UI and wildcard-routes Ingresses, egress
+      NetworkPolicy, prebuilt-disk Job, graceful SIGTERM stop
+      (`SADBOX_STOP_VMS_ON_EXIT`), `/api/health` readiness.
+- [x] **Releases publish the base disk.** `.github/workflows/base-disk.yml`
+      builds it from the tag and pushes
+      `ghcr.io/<owner>/sadbox-base:<tag>-amd64` with
+      `scripts/push-base-disk.sh`, which pulls it back to verify the round trip.
+- [ ] **Run Phase 0 on a real KVM node.** Nested-virt C8i and metal; record the
+      clone/boot/fio numbers and confirm the EKS AMI's kernel exposes KVM.
+- [ ] **Run Phase 1 end to end.** Install, create a project, terminal, a named
+      route, the sign-in cookie behind the Ingress, a workspace push, and an
+      upgrade/drain to exercise the graceful stop.
+- [ ] **arm64 disk artifact.** Needs an arm64 host with `/dev/kvm` (metal);
+      GitHub's arm64 runners have none, so the release workflow is amd64-only.
+- [ ] **Record the disk's architecture in `meta.json`** and refuse a mismatched
+      one at create, so a wrong `BASE_DISK_ARTIFACT` fails with a sentence
+      rather than a boot that goes nowhere.
+- [ ] **Non-root pod.** uid 1000 needs the device plugin's `/dev/kvm`
+      permission and volume ownership; virtiofsd then maps ids itself.
+- [ ] **Ops:** Prometheus metrics (vitals are UI-only), volume snapshots or S3,
+      vault KEK in a Secret/KMS.
+
 ## Feature backlog
 
 - [ ] **Session restore** — return to the agent workspace after a VM restart

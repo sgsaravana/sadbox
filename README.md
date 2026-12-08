@@ -1638,7 +1638,7 @@ Hypervisor process live in it. Manifests and a runbook are in
 ```sh
 cd packaging/eks
 IMAGE=ghcr.io/<you>/sadbox:vX.Y.Z SADBOX_HOST=sadbox.example.com \
-SADBOX_PASSWORD='…' BASE_DISK_ARTIFACT=ghcr.io/<you>/sadbox-base:vX.Y.Z \
+SADBOX_PASSWORD='…' BASE_DISK_ARTIFACT=ghcr.io/<you>/sadbox-base:vX.Y.Z-amd64 \
 ./install.sh install
 ```
 
@@ -1646,7 +1646,10 @@ The node pool must expose `/dev/kvm` — nested virtualization on C8i/M8i/R8i, o
 a `.metal` node. Fargate, Graviton virtual instances and EKS Auto Mode have no
 KVM. The pod needs a KVM device plugin (or `MODE=privileged`), a prebuilt base
 disk (there is no Docker in the pod, so it never builds one), and a
-`ReadWriteOnce` volume for `/data`. Named routes
+`ReadWriteOnce` volume for `/data`. Each release publishes that disk as an
+artifact, `ghcr.io/<owner>/sadbox-base:vX.Y.Z-amd64`, built from the tagged
+commit by `.github/workflows/base-disk.yml`; the `-amd64` suffix is there
+because a disk belongs to one architecture. Named routes
 (`<name>.<SADBOX_ROUTE_DOMAIN>`) go through a wildcard Ingress; port forwards are
 still reachable at `podIP:port` inside the cluster but have no outside story on
 Kubernetes.

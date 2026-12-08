@@ -290,7 +290,7 @@ first.
 | **0 — spike** | DaemonSet proving `/dev/kvm` on (a) a nested-virt C8i managed node group and (b) a metal node; boot one real project VM; measure create and disk I/O on gp3 vs instance store | 1–2 days |
 | **1 — deployable** | Manifests (`packaging/eks`): StatefulSet + PVC + Services + UI Ingress + device plugin or privileged hostPath; prebuilt base disk pulled from an OCI artifact (`SADBOX_SKIP_IMAGE_BUILD=1`); graceful stop on SIGTERM (`SADBOX_STOP_VMS_ON_EXIT=1`) with `terminationGracePeriodSeconds`; `/api/health` readiness; password Secret; docs page in README | ~1 week |
 | **2 — network** | Wildcard DNS/cert + routes Ingress; verify terminal WS, SSE, workspace push, sign-in cookie behind the LB; decide forwards' fate (UI hint that routes are the k8s way) | ~3–5 days |
-| **3 — ops** | DB + workdir backups to S3/PVC snapshots; base-image rebuild via a CI job (disable in-pod `setup`); upgrade runbook (drain = VM downtime); Prometheus metrics (today vitals are UI-only) | ~1 week |
+| **3 — ops** | DB + workdir backups to S3/PVC snapshots; base-image rebuild via CI (now: `base-disk.yml` publishes the disk); upgrade runbook (drain = VM downtime); Prometheus metrics (today vitals are UI-only) | ~1 week |
 | **4 — optional fleet** | Control plane Deployment + node agents, or Kata-per-project | large |
 
 The deployment can ship after Phase 1 and be honest: "one instance per pod, VMs stop
@@ -306,8 +306,10 @@ runner as a non-nested baseline.
 the StatefulSet and its Service/Ingress/NetworkPolicy, a device-plugin and a
 privileged variant, the prebuilt-disk Job (`SADBOX_SKIP_IMAGE_BUILD=1`),
 graceful shutdown on SIGTERM (`SADBOX_STOP_VMS_ON_EXIT=1`) and `/api/health`
-for readiness. It has not been exercised on a real cluster yet — that is the
-first item under Phase 3.
+for readiness. Releases publish the matching amd64 disk
+(`.github/workflows/base-disk.yml`, `ghcr.io/<owner>/sadbox-base:<tag>-amd64`)
+with `scripts/push-base-disk.sh`. It has not been exercised on a real cluster
+yet — that is the first item under Phase 3.
 
 ## 8. Open questions and risks
 

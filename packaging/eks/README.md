@@ -64,21 +64,47 @@ docker buildx build --platform linux/amd64 \
 ```
 
 Use an immutable tag or digest; `imagePullPolicy: IfNotPresent` will not pull a
-moving `:latest`. Private registry: add an `imagePullSecret` to both the
-StatefulSet and the base-disk Job.
+moving `:latest`. Private registry: add an `imagePullSecret` to the StatefulSet
+(the base-disk Job pulls its artifact with ORAS — see step 4).
 
-### 4. Build and push the base disk
+### 4. Get the base disk artifact
 
-The guest rootfs is a release artifact, not something the pod builds. On a
-Linux host with KVM, from the **same version** as the image:
+The guest rootfs is a release artifact, not something the pod builds. Each
+release publishes one, built from the tagged commit by
+[`.github/workflows/base-disk.yml`](../../.github/workflows/base-disk.yml):
+
+```
+ghcr.io/<owner>/sadbox-base:vX.Y.Z-amd64
+```
+
+The tag carries the architecture — a disk boots one arch's Cloud Hypervisor and
+holds one arch's guest binaries. Use that ref as `BASE_DISK_ARTIFACT`. GHCR
+packages start **private**: either make the package public after the first push,
+or give the base-disk Job a docker config to pull with:
+
+```sh
+kubectl -n sadbox create secret generic ghcr-oras \
+  --from-file=config.json="$HOME/.docker/config.json"
+```
+
+and mount it at `/root/.docker/config.json` with `subPath: config.json` in
+`base-disk-job.yaml`. The StatefulSet pulls only the supervisor image, so it
+uses an ordinary `imagePullSecret` if your registry needs one.
+
+For another architecture, or a fork's own registry, build and publish one from
+the **same version**:
 
 ```sh
 SADBOX_DATA=/tmp/sadbox-artifact sadbox setup
-oras push --artifact-type application/vnd.sadbox.disk.v1 \
-  ghcr.io/<you>/sadbox-base:v0.8.3 \
-  /tmp/sadbox-artifact/kvm/images/sadbox-base_latest/rootfs.ext4 \
-  /tmp/sadbox-artifact/kvm/images/sadbox-base_latest/meta.json
+./scripts/push-base-disk.sh \
+  ghcr.io/<you>/sadbox-base:vX.Y.Z-arm64 \
+  /tmp/sadbox-artifact/kvm/images/sadbox-base_latest
 ```
+
+`push-base-disk.sh` pushes `rootfs.ext4` and `meta.json` as an OCI artifact and
+then pulls it back to check the round trip. An arm64 disk needs an arm64 host
+with `/dev/kvm`; GitHub's arm64 runners have none, which is why the release
+workflow only builds amd64 today.
 
 `meta.json` carries the recipe hash of that version. The supervisor runs with
 `SADBOX_SKIP_IMAGE_BUILD=1`, never builds, and **refuses** a disk whose recipe
@@ -93,7 +119,7 @@ cd packaging/eks
 export IMAGE=ghcr.io/<you>/sadbox:v0.8.3
 export SADBOX_HOST=sadbox.example.com
 export SADBOX_PASSWORD='a-long-password'
-export BASE_DISK_ARTIFACT=ghcr.io/<you>/sadbox-base:v0.8.3
+export BASE_DISK_ARTIFACT=ghcr.io/<you>/sadbox-base:v0.8.3-amd64
 export STORAGE_CLASS=gp3            # your EBS class
 export ROUTE_DOMAIN=sadbox.example.com   # or "" for the UI only
 export CLUSTER_ISSUER=letsencrypt   # omit if you supply TLS secrets yourself
