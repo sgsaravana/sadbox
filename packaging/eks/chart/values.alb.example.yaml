@@ -1,0 +1,45 @@
+# Layer over values.example.yaml for the AWS Load Balancer Controller:
+#
+#   helm install sadbox packaging/eks/chart -n sadbox --create-namespace \
+#     -f packaging/eks/chart/values.example.yaml \
+#     -f packaging/eks/chart/values.alb.example.yaml
+#
+# The certificate must cover BOTH the UI host and the routes wildcard:
+#   sadbox.example.com and *.sadbox.example.com
+# ACM wildcards do not cover the apex, so request both names on one
+# certificate (or give routes a different domain). Replace the placeholder
+# ARN below with that certificate's.
+#
+# The ALB controller ignores the chart's `ingress.tls` block and uses the
+# certificate ARN below, so TLS is disabled to avoid cert-manager racing it.
+ingress:
+  className: alb
+  clusterIssuer: ""
+  tls:
+    enabled: false
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    # one ALB for the UI and the wildcard routes
+    alb.ingress.kubernetes.io/group.name: sadbox
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:REGION:ACCOUNT:certificate/ID
+    alb.ingress.kubernetes.io/healthcheck-path: /api/health
+    # the terminal WebSocket and the vitals SSE stream are idle for long
+    # stretches; ALB allows up to 4000 seconds
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=3600
+
+routes:
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/group.name: sadbox
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:REGION:ACCOUNT:certificate/ID
+    # traffic to 7072, but health-check the UI port: the routes listener has
+    # no health endpoint of its own
+    alb.ingress.kubernetes.io/healthcheck-port: "7070"
+    alb.ingress.kubernetes.io/healthcheck-path: /api/health
+    alb.ingress.kubernetes.io/load-balancer-attributes: idle_timeout.timeout_seconds=3600

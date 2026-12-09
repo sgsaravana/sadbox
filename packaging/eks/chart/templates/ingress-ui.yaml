@@ -1,10 +1,13 @@
 {{- if .Values.ingress.enabled }}
-{{- $defaults := dict
+{{- $defaults := dict }}
+{{- if eq .Values.ingress.className "nginx" }}
+{{- $defaults = dict
   "nginx.ingress.kubernetes.io/proxy-read-timeout" "3600"
   "nginx.ingress.kubernetes.io/proxy-send-timeout" "3600"
   "nginx.ingress.kubernetes.io/proxy-buffering" "off"
   "nginx.ingress.kubernetes.io/proxy-body-size" "2g" }}
-{{- $ann := mergeOverwrite (deepCopy $defaults) (.Values.ingress.annotations | default (dict)) }}
+{{- end }}
+{{- $ann := mergeOverwrite $defaults (.Values.ingress.annotations | default (dict)) }}
 {{- if .Values.ingress.clusterIssuer }}
 {{- $_ := set $ann "cert-manager.io/cluster-issuer" .Values.ingress.clusterIssuer }}
 {{- end }}

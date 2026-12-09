@@ -310,9 +310,17 @@ is [`spikes/i-eks`](../spikes/i-eks/README.md). Merged in #117.
       and a first-install disk Job guarded by `replicaCount: 0` (the volume is
       `ReadWriteOnce`). `packaging/eks/README.md` covers manifests, Helm and a
       GitOps split.
+- [x] **The EKS prerequisites are documented.** A nested-virt launch template
+      and managed node group, the EBS CSI add-on with a `gp3` StorageClass
+      (`k8s/storageclass-gp3.yaml`), a KVM check DaemonSet
+      (`k8s/kvm-check.yaml`), and an AWS Load Balancer Controller values
+      overlay (`chart/values.alb.example.yaml`).
+- [x] **Chart CI.** `.github/workflows/helm.yml` lints, renders every documented
+      shape (default, ALB, privileged, bootstrap, GitOps) and asserts the
+      guards.
 - [ ] **Exercise the chart on a cluster.** The two-phase first install, an
-      existing claim, and the Argo CD/Flux rendering are untested against a
-      real cluster.
+      existing claim, the Argo CD/Flux rendering and the ALB path are untested
+      against a real cluster.
 - [ ] **Publish the arm64 disk too.** The image already has an arm64 platform,
       but the release disk is amd64-only until a disk-only setup path exists
       (see below).

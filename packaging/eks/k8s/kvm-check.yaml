@@ -1,0 +1,48 @@
+# A one-off check that the node really has KVM, before installing sadbox.
+# Applies a tiny privileged DaemonSet to the vm-host nodes; read its logs,
+# then delete it. A missing /dev/kvm leaves the pod in ContainerCreating with
+# a mount error, which is itself the answer.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: sadbox-kvm-check
+  labels: { app: sadbox-kvm-check }
+spec:
+  selector:
+    matchLabels: { app: sadbox-kvm-check }
+  template:
+    metadata:
+      labels: { app: sadbox-kvm-check }
+    spec:
+      nodeSelector:
+        sadbox.io/vm-host: "true"
+      tolerations:
+        - key: sadbox.io/vm-host
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: check
+          image: busybox:1.37
+          command: ["sh", "-c"]
+          args:
+            - |
+              echo "node=$(hostname)"
+              ls -l /dev/kvm 2>&1 || true
+              echo "flags=$(grep -m1 -oE 'vmx|svm' /proc/cpuinfo || echo none)"
+              if [ -c /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+                echo SADBOX_KVM_OK
+              else
+                echo SADBOX_KVM_MISSING
+              fi
+              exec sleep 3600
+          securityContext:
+            privileged: true
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+          volumeMounts:
+            - { name: kvm, mountPath: /dev/kvm }
+      volumes:
+        - name: kvm
+          hostPath:
+            path: /dev/kvm
+            type: CharDevice

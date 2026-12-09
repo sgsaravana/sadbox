@@ -1,12 +1,15 @@
 {{- if and .Values.routes.enabled .Values.ingress.enabled }}
 {{- $domain := include "sadbox.routeDomain" . }}
 {{- $host := printf "*.%s" $domain }}
-{{- $defaults := dict
+{{- $defaults := dict }}
+{{- if eq .Values.ingress.className "nginx" }}
+{{- $defaults = dict
   "nginx.ingress.kubernetes.io/proxy-read-timeout" "3600"
   "nginx.ingress.kubernetes.io/proxy-send-timeout" "3600"
   "nginx.ingress.kubernetes.io/proxy-buffering" "off"
   "nginx.ingress.kubernetes.io/proxy-body-size" "1g" }}
-{{- $ann := mergeOverwrite (deepCopy $defaults) (.Values.routes.annotations | default (dict)) }}
+{{- end }}
+{{- $ann := mergeOverwrite $defaults (.Values.routes.annotations | default (dict)) }}
 {{- if .Values.ingress.clusterIssuer }}
 {{- $_ := set $ann "cert-manager.io/cluster-issuer" .Values.ingress.clusterIssuer }}
 {{- end }}

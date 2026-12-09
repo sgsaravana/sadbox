@@ -1648,7 +1648,10 @@ SADBOX_PASSWORD='…' BASE_DISK_ARTIFACT=ghcr.io/<you>/sadbox-base:vX.Y.Z-amd64 
 The same objects can be installed from the Helm chart in
 [`packaging/eks/chart`](packaging/eks/chart). The runbook covers the two-phase
 first install (the disk Job needs the `ReadWriteOnce` volume to itself), an
-existing volume or Secret, and rendering the chart for Argo CD/Flux.
+existing volume or Secret, and rendering the chart for Argo CD/Flux. It also
+covers the EKS prerequisites: a nested-virt managed node group, the EBS CSI
+driver with a `gp3` StorageClass, and an AWS Load Balancer Controller values
+overlay.
 
 The node pool must expose `/dev/kvm` — nested virtualization on C8i/M8i/R8i, or
 a `.metal` node. Fargate, Graviton virtual instances and EKS Auto Mode have no
