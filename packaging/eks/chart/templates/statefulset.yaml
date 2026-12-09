@@ -1,0 +1,114 @@
+{{- include "sadbox.validate" . -}}
+{{- $limits := deepCopy (.Values.resources.limits | default (dict)) -}}
+{{- if eq .Values.kvm.mode "device-plugin" -}}
+{{- $_ := set $limits .Values.kvm.resourceName "1" -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "sadbox.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "sadbox.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "sadbox.fullname" . }}
+  replicas: {{ .Values.replicaCount }}
+  podManagementPolicy: OrderedReady
+  selector:
+    matchLabels:
+      {{- include "sadbox.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "sadbox.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: sadbox
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if eq .Values.kvm.mode "privileged" }}
+          securityContext:
+            privileged: true
+          {{- end }}
+          env:
+            - { name: SADBOX_HOST, value: "0.0.0.0" }
+            - { name: SADBOX_DATA, value: "/data" }
+            - { name: SADBOX_KVM_RUN, value: "/run/sadbox" }
+            {{- if .Values.routes.enabled }}
+            - { name: SADBOX_ROUTES_HOST, value: "0.0.0.0" }
+            - { name: SADBOX_ROUTE_DOMAIN, value: {{ include "sadbox.routeDomain" . | quote }} }
+            {{- end }}
+            - { name: SADBOX_SKIP_IMAGE_BUILD, value: "1" }
+            - { name: SADBOX_STOP_VMS_ON_EXIT, value: "1" }
+            - { name: SADBOX_SHUTDOWN_TIMEOUT_MS, value: {{ .Values.shutdownTimeoutMs | quote }} }
+            - name: SADBOX_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sadbox.secretName" . }}
+                  key: password
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - { name: ui, containerPort: 7070, protocol: TCP }
+            {{- if .Values.routes.enabled }}
+            - { name: routes, containerPort: 7072, protocol: TCP }
+            {{- end }}
+          {{- if or .Values.resources.requests $limits }}
+          resources:
+            {{- with .Values.resources.requests }}
+            requests:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+            {{- if $limits }}
+            limits:
+              {{- toYaml $limits | nindent 14 }}
+            {{- end }}
+          {{- end }}
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: ui
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: run, mountPath: /run/sadbox }
+            {{- if eq .Values.kvm.mode "privileged" }}
+            - { name: kvm, mountPath: /dev/kvm }
+            {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "sadbox.dataClaimName" . }}
+        - name: run
+          emptyDir: {}
+        {{- if eq .Values.kvm.mode "privileged" }}
+        - name: kvm
+          hostPath:
+            path: {{ .Values.kvm.hostPath | quote }}
+            type: CharDevice
+        {{- end }}

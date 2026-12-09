@@ -1,0 +1,47 @@
+{{- if .Values.baseDisk.pullJob.enabled }}
+{{- $job := printf "%s-base-disk-%s" (include "sadbox.fullname" .) (.Values.baseDisk.pullJob.artifact | sha256sum | trunc 8) }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $job }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "sadbox.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 3600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        {{- include "sadbox.selectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: pull
+          image: {{ .Values.baseDisk.pullJob.orasImage | quote }}
+          args:
+            - pull
+            - {{ .Values.baseDisk.pullJob.artifact | quote }}
+            - --output
+            - /data/kvm/images/sadbox-base_latest
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            {{- if .Values.baseDisk.pullJob.dockerConfigSecret }}
+            - { name: docker-config, mountPath: /root/.docker, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "sadbox.dataClaimName" . }}
+        {{- if .Values.baseDisk.pullJob.dockerConfigSecret }}
+        - name: docker-config
+          secret:
+            secretName: {{ .Values.baseDisk.pullJob.dockerConfigSecret }}
+            items:
+              - { key: config.json, path: config.json }
+        {{- end }}
+{{- end }}

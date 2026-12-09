@@ -1,0 +1,38 @@
+{{- $job := printf "%s-base-disk-%s" (include "sadbox.fullname" .) (.Values.baseDisk.pullJob.artifact | sha256sum | trunc 8) }}
+sadbox is installed in namespace {{ .Release.Namespace }}.
+
+{{- if .Values.ingress.enabled }}
+UI:      {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ .Values.host }}
+{{- if .Values.routes.enabled }}
+Routes:  *.{{ include "sadbox.routeDomain" . }}  (named routes created in the UI)
+{{- end }}
+{{- end }}
+{{- if .Values.auth.existingSecret }}
+Sign in with the `password` key of Secret {{ .Values.auth.existingSecret }}.
+{{- else }}
+Sign in with the password in Secret {{ include "sadbox.secretName" . }}.
+{{- end }}
+
+{{- if .Values.baseDisk.pullJob.enabled }}
+
+The base disk is being pulled by Job {{ $job }}, and the supervisor is
+at replicaCount=0 so the ReadWriteOnce volume is free. When the Job finishes:
+
+  kubectl -n {{ .Release.Namespace }} wait --for=condition=complete job/{{ $job }} --timeout=1h
+  helm upgrade {{ .Release.Name }} {{ .Chart.Name }} -n {{ .Release.Namespace }} \
+    --reuse-values --set baseDisk.pullJob.enabled=false --set replicaCount=1 --wait
+
+{{- else if eq (int .Values.replicaCount) 0 }}
+
+The supervisor is not running (replicaCount=0). Start it with:
+
+  helm upgrade {{ .Release.Name }} {{ .Chart.Name }} -n {{ .Release.Namespace }} \
+    --reuse-values --set replicaCount=1 --wait
+
+{{- end }}
+{{- if not .Values.baseDisk.pullJob.enabled }}
+
+If no project can be created yet, the prebuilt disk is missing from the
+volume: /data/kvm/images/sadbox-base_latest/{rootfs.ext4,meta.json}. Run the
+base-disk Job once (README, "first install"), then try again.
+{{- end }}
