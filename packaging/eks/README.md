@@ -38,26 +38,75 @@ first-install disk Job. Pick one — do not mix them on the same release.
 | Prebuilt base disk | the pod has no Docker daemon, so it never builds one |
 | KVM device plugin (or privileged mode) | to hand `/dev/kvm` to the pod |
 | A `ReadWriteOnce` volume | EBS gp3 (safe) or instance-store NVMe (fast, ephemeral). Never EFS. |
+| EBS CSI driver | provides that volume; the runbook installs the add-on and a `gp3` class |
 | Ingress + DNS/TLS | the UI; a wildcard host is needed only for named routes |
 
-## 1. Label the KVM node
+## 1. A KVM node pool
 
-The manifests and chart select `sadbox.io/vm-host=true` and tolerate the same
-taint:
+The pool must be Intel **C8i/M8i/R8i with nested virtualization enabled**, or a
+`.metal` node. Fargate, Graviton virtual instances and EKS Auto Mode expose no
+KVM.
 
-```sh
-kubectl label node <name> sadbox.io/vm-host=true
-kubectl taint node <name> sadbox.io/vm-host=true:NoSchedule
-```
+### Nested virtualization (x86)
 
-How to create the pool — a launch template with
-`CpuOptions.NestedVirtualization=enabled`, or a `.metal` node — is in
-[`spikes/i-eks/README.md`](../../spikes/i-eks/README.md#getting-a-kvm-node-pool).
-Prove it before installing anything:
+`CpuOptions` is fixed when the instance launches, so it belongs on a launch
+template:
 
 ```sh
-cd spikes/i-eks && ./run.sh check   # SADBOX_KVM_OK on every vm-host node
+aws ec2 create-launch-template \
+  --launch-template-name sadbox-kvm \
+  --version-description "nested virt for sadbox" \
+  --launch-template-data '{
+    "InstanceType": "c8i.2xlarge",
+    "CpuOptions": { "NestedVirtualization": "enabled" }
+  }'
 ```
+
+Then a managed node group that uses it (the launch template has no ImageId, so
+`--ami-type` supplies the EKS image):
+
+```sh
+aws eks create-nodegroup \
+  --cluster-name "$CLUSTER" \
+  --nodegroup-name sadbox-kvm \
+  --node-role "arn:aws:iam::<account>:role/<EKSNodeRole>" \
+  --subnets <subnet-a> <subnet-b> \
+  --launch-template name=sadbox-kvm,version=1 \
+  --ami-type AL2023_x86_64_STANDARD \
+  --capacity-type ON_DEMAND \
+  --scaling-config minSize=1,maxSize=1,desiredSize=1 \
+  --labels '{"sadbox.io/vm-host":"true"}' \
+  --taints '[{"key":"sadbox.io/vm-host","value":"true","effect":"NO_SCHEDULE"}]'
+```
+
+If your CLI version rejects `--taints`, add it after the node joins — and
+remember that a replacement node will need it again, so prefer the node-group
+setting or a launch-template user-data that applies it:
+
+```sh
+kubectl taint node -l sadbox.io/vm-host=true sadbox.io/vm-host=true:NoSchedule
+```
+
+**Bare metal** (`c8i.metal-24xl` for x86, `c8g.metal-24xl` for arm64) needs no
+nesting: label and taint it the same way. Those are self-managed/Karpenter
+nodes; the arm64 disk is not published yet.
+
+### Prove KVM before installing
+
+The AMI's kernel is the unknown: a nested-virt instance is useless if
+`kvm_intel` is not available. Check before going further:
+
+```sh
+kubectl apply -n default -f packaging/eks/k8s/kvm-check.yaml
+kubectl -n default logs -l app=sadbox-kvm-check
+# → SADBOX_KVM_OK
+kubectl -n default delete -f packaging/eks/k8s/kvm-check.yaml
+```
+
+`SADBOX_KVM_MISSING` (or a pod stuck in `ContainerCreating` with a CharDevice
+mount error) means the AMI has no KVM. Use a custom AL2023 AMI with the module,
+or a metal node. The fuller Phase 0 boot and disk-I/O test is in
+[`spikes/i-eks/`](../../spikes/i-eks/README.md).
 
 ## 2. Give the pod `/dev/kvm`
 
@@ -78,7 +127,44 @@ the scheduler does not know which nodes have KVM.
 
 Either way: **the node is dedicated.** A pod with `/dev/kvm` can run any VM.
 
-## 3. Get the artifacts
+## 3. EBS CSI and a gp3 StorageClass
+
+The supervisor's `/data` is a `ReadWriteOnce` volume. On EKS that means the EBS
+CSI driver, installed as an add-on with IRSA (skip this if your platform team
+already provides storage):
+
+```sh
+eksctl utils associate-iam-oidc-provider --cluster "$CLUSTER" --approve
+eksctl create iamserviceaccount \
+  --cluster "$CLUSTER" \
+  --namespace kube-system \
+  --name ebs-csi-controller-sa \
+  --role-name AmazonEKS_EBS_CSI_DriverRole \
+  --attach-policy-arn arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy \
+  --approve --role-only
+
+aws eks create-addon \
+  --cluster-name "$CLUSTER" \
+  --addon-name aws-ebs-csi-driver \
+  --service-account-role-arn "arn:aws:iam::<account>:role/AmazonEKS_EBS_CSI_DriverRole"
+```
+
+If the add-on already exists, `aws eks update-addon …` instead. Then the class
+this runbook assumes:
+
+```sh
+kubectl apply -f packaging/eks/k8s/storageclass-gp3.yaml
+```
+
+`WaitForFirstConsumer` lets the scheduler choose the availability zone together
+with the pod, instead of pinning the volume before a node is known. Pass
+`STORAGE_CLASS=gp3` to `install.sh`, or set `persistence.storageClass: gp3` in
+the chart (the example does).
+
+Instance-store NVMe is faster and free, but ephemeral; it needs a `local` PV on
+the node. EFS is not supported: SQLite and sparse VM disks do not belong on NFS.
+
+## 4. Get the artifacts
 
 ### Supervisor image
 
@@ -141,7 +227,7 @@ SADBOX_DATA=/tmp/sadbox-artifact sadbox setup
 `push-base-disk.sh` pushes `rootfs.ext4` + `meta.json` as an OCI artifact and
 pulls it back to verify the round trip.
 
-## 4. DNS and TLS
+## 5. DNS and TLS
 
 | Host | Goes to |
 |---|---|
@@ -154,11 +240,40 @@ get a wildcard (`clusterIssuer` in the chart, `CLUSTER_ISSUER` for
 DNS, set `routes.enabled: false` (chart) or `ROUTE_DOMAIN=""` (script) and use
 only the UI.
 
-The Ingress annotations are for ingress-nginx. On the AWS Load Balancer
-Controller, override them (`ingress.annotations` in the chart): set
-`alb.ingress.kubernetes.io/target-type: ip` and an idle timeout of at least an
-hour — the terminal WebSocket and the vitals SSE stream are idle for long
-stretches.
+The Ingress annotations default to ingress-nginx. On the AWS Load Balancer
+Controller, layer the chart's ALB values over your own (see below).
+
+#### AWS Load Balancer Controller (ALB)
+
+This needs the controller installed with its IAM policy and IRSA — an AWS
+prerequisite, not part of this chart:
+[install instructions](https://kubernetes-sigs.github.io/aws-load-balancer-controller/latest/deploy/installation/).
+Then:
+
+```sh
+helm install sadbox packaging/eks/chart -n sadbox --create-namespace \
+  -f packaging/eks/chart/values.example.yaml \
+  -f packaging/eks/chart/values.alb.example.yaml
+```
+
+[`values.alb.example.yaml`](chart/values.alb.example.yaml) sets:
+
+- `ingress.className: alb`, `target-type: ip`, and one ALB for both Ingresses
+  via `group.name`
+- an HTTPS listener with an ACM certificate; the certificate must cover **both**
+  the UI host and the routes wildcard (`sadbox.example.com` **and**
+  `*.sadbox.example.com` — an ACM wildcard does not cover the apex)
+- `idle_timeout.timeout_seconds=3600` for the terminal WebSocket and the SSE
+  stream
+- health checks on `/api/health`; the routes target group serves `7072` but
+  health-checks `7070`, because the routes listener has no health endpoint of
+  its own
+- `ingress.tls.enabled: false`: the ALB uses the certificate ARN, not a
+  Kubernetes TLS secret, so cert-manager is not involved
+- no nginx annotations at all when the class is not `nginx`
+
+Point DNS at the ALB (or use ExternalDNS). Both the UI host and the wildcard
+record must resolve.
 
 ## Install
 

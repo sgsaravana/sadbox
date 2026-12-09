@@ -1,0 +1,106 @@
+# The EKS Helm chart: lint it, render every shape the runbook documents, and
+# assert the guards that keep a bad install from starting. No cluster needed.
+name: Helm chart
+
+on:
+  push:
+    paths:
+      - "packaging/eks/chart/**"
+      - "packaging/eks/k8s/**"
+      - "packaging/eks/README.md"
+      - ".github/workflows/helm.yml"
+  pull_request:
+    paths:
+      - "packaging/eks/chart/**"
+      - "packaging/eks/k8s/**"
+      - "packaging/eks/README.md"
+      - ".github/workflows/helm.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chart:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+
+      - name: Lint
+        run: |
+          set -euo pipefail
+          c=packaging/eks/chart
+          helm lint "$c" -f "$c/values.example.yaml"
+          helm lint "$c" -f "$c/values.example.yaml" -f "$c/values.alb.example.yaml"
+
+      - name: Render the documented shapes
+        run: |
+          set -euo pipefail
+          c=packaging/eks/chart
+          t="$RUNNER_TEMP"
+
+          helm template sadbox "$c" -n sadbox -f "$c/values.example.yaml" >/dev/null
+
+          # ALB: the nginx annotations must not be added when the class is not nginx
+          helm template sadbox "$c" -n sadbox \
+            -f "$c/values.example.yaml" -f "$c/values.alb.example.yaml" > "$t/alb.yaml"
+          if grep -q 'nginx.ingress.kubernetes.io' "$t/alb.yaml"; then
+            echo "nginx annotations leaked into an ALB render" >&2
+            exit 1
+          fi
+
+          # first install: zero replicas plus the disk Job
+          helm template sadbox "$c" -n sadbox \
+            -f "$c/values.example.yaml" -f "$c/values.bootstrap.example.yaml" > "$t/bootstrap.yaml"
+          grep -q 'replicas: 0' "$t/bootstrap.yaml"
+          grep -q 'kind: Job' "$t/bootstrap.yaml"
+
+          # GitOps: just the volume and the disk Job
+          helm template sadbox "$c" -n sadbox \
+            -f "$c/values.example.yaml" -f "$c/values.bootstrap.example.yaml" \
+            --show-only templates/pvc.yaml \
+            --show-only templates/base-disk-job.yaml > "$t/disk.yaml"
+          grep -q 'kind: PersistentVolumeClaim' "$t/disk.yaml"
+          grep -q 'kind: Job' "$t/disk.yaml"
+
+          # privileged, no routes, existing volume and secret
+          helm template sadbox "$c" -n sadbox \
+            -f "$c/values.example.yaml" \
+            --set kvm.mode=privileged \
+            --set routes.enabled=false \
+            --set auth.existingSecret=sadbox \
+            --set auth.password= \
+            --set persistence.create=false \
+            --set persistence.existingClaim=prod-data >/dev/null
+
+      - name: Guards
+        run: |
+          set -euo pipefail
+          c=packaging/eks/chart
+          if helm template sadbox "$c" -n sadbox \
+              -f "$c/values.example.yaml" -f "$c/values.bootstrap.example.yaml" \
+              --set replicaCount=1 >/dev/null 2>&1; then
+            echo "the disk Job with replicaCount=1 must fail (RWO volume)" >&2
+            exit 1
+          fi
+          if helm template sadbox "$c" -n sadbox \
+              -f "$c/values.example.yaml" --set auth.password=short >/dev/null 2>&1; then
+            echo "a short password must fail" >&2
+            exit 1
+          fi
+          if helm template sadbox "$c" -n sadbox \
+              -f "$c/values.example.yaml" --set image.tag= >/dev/null 2>&1; then
+            echo "an empty image tag must fail" >&2
+            exit 1
+          fi
+
+      - name: Package
+        run: helm package packaging/eks/chart -d "$RUNNER_TEMP"
