@@ -1,0 +1,16 @@
+# First install only, combined with values.example.yaml:
+#
+#   helm install sadbox packaging/eks/chart -n sadbox --create-namespace \
+#     -f packaging/eks/chart/values.example.yaml \
+#     -f packaging/eks/chart/values.bootstrap.example.yaml --wait
+#   helm upgrade sadbox packaging/eks/chart -n sadbox \
+#     -f packaging/eks/chart/values.example.yaml --wait
+#
+# replicaCount=0 frees the ReadWriteOnce volume for the Job; the upgrade above
+# removes the Job and starts the supervisor.
+replicaCount: 0
+
+baseDisk:
+  pullJob:
+    enabled: true
+    artifact: ghcr.io/sgsaravana/sadbox-base:v0.9.0-beta.1-amd64

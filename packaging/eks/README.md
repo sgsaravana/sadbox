@@ -1,15 +1,10 @@
 # sadbox on Kubernetes (EKS)
 
-One sadbox instance = **one pod**: the supervisor and the Cloud Hypervisor
-processes for every project VM live in it, and each project is a microVM on the
-node's `/dev/kvm`. There is exactly one replica; the data volume and the VMs
-belong to that pod. Multi-instance means one of these per node/subdomain, not
+One sadbox instance is **one pod**: the supervisor and every project's Cloud
+Hypervisor process live in it, and each project is a microVM on the node's
+`/dev/kvm`. There is exactly one replica; the data volume and the VMs belong to
+that pod. Multiple instances mean one release per node/subdomain — not
 `replicas: 2`.
-
-This was Phase 1 in [`docs/research/20-eks.md`](../../docs/research/20-eks.md).
-The KVM node itself is Phase 0, in
-[`spikes/i-eks/`](../../spikes/i-eks/README.md): prove `/dev/kvm` and measure
-the disk before installing this.
 
 ```
 Ingress sadbox.example.com ─┐
@@ -19,160 +14,308 @@ Ingress *.sadbox.example.com┴─→ Service sadbox ─→ pod
                                                    └─ /data PVC: SQLite, base disk, VM disks
 ```
 
+There are two install paths: the manifests in [`k8s/`](k8s) driven by
+[`install.sh`](install.sh), and the Helm chart in [`chart/`](chart). Both build
+the same objects; the chart adds values, existing-volume/secret support, and a
+first-install disk Job. Pick one — do not mix them on the same release.
+
+> **Use an EKS-capable release.** The image and disk must come from a tag that
+> contains the Kubernetes work (`v0.9.0` or later, or a pre-release cut from
+> `main`). The `v0.8.3` artifacts predate it: that image has no `/api/health`,
+> no `SADBOX_SKIP_IMAGE_BUILD` and no graceful shutdown, so the readiness probe
+> and project creation fail. Check:
+>
+> ```sh
+> docker run --rm ghcr.io/<owner>/sadbox:vX.Y.Z sadbox version   # → vX.Y.Z's version
+> ```
+
 ## What you need
 
 | Thing | Why |
 |---|---|
-| A node pool with KVM | nested virt on C8i/M8i/R8i, or a `.metal` node. Fargate and Graviton virtual nodes have none. |
-| `sadbox` image | `linux/amd64` or `linux/arm64`, matching the pool |
-| Prebuilt base disk | the pod has no Docker daemon, so it does not build one |
-| Wildcard DNS + TLS (optional) | named routes `<name>.<domain>`; without it, only the UI |
-| A KVM device plugin (or privileged mode) | to hand `/dev/kvm` to the pod |
+| A node pool with KVM | nested virt on C8i/M8i/R8i, or a `.metal` node. Fargate, Graviton virtual nodes and EKS Auto Mode have none. |
+| Supervisor image | `linux/amd64` or `linux/arm64`; releases publish both |
+| Prebuilt base disk | the pod has no Docker daemon, so it never builds one |
+| KVM device plugin (or privileged mode) | to hand `/dev/kvm` to the pod |
+| A `ReadWriteOnce` volume | EBS gp3 (safe) or instance-store NVMe (fast, ephemeral). Never EFS. |
+| Ingress + DNS/TLS | the UI; a wildcard host is needed only for named routes |
 
-### 1. Label the KVM node
+## 1. Label the KVM node
 
-The manifests select `sadbox.io/vm-host=true` and tolerate the same taint:
+The manifests and chart select `sadbox.io/vm-host=true` and tolerate the same
+taint:
 
 ```sh
 kubectl label node <name> sadbox.io/vm-host=true
 kubectl taint node <name> sadbox.io/vm-host=true:NoSchedule
 ```
 
-How to create the pool (launch template with
-`CpuOptions.NestedVirtualization=enabled`) is in
+How to create the pool — a launch template with
+`CpuOptions.NestedVirtualization=enabled`, or a `.metal` node — is in
 [`spikes/i-eks/README.md`](../../spikes/i-eks/README.md#getting-a-kvm-node-pool).
+Prove it before installing anything:
 
-### 2. KVM device plugin
+```sh
+cd spikes/i-eks && ./run.sh check   # SADBOX_KVM_OK on every vm-host node
+```
+
+## 2. Give the pod `/dev/kvm`
+
+**Device plugin (recommended).** The scheduler then knows which nodes have KVM:
 
 ```sh
 kubectl apply -f https://raw.githubusercontent.com/kvaps/kvm-device-plugin/master/deploy/kvm-device-plugin.yaml
 ```
 
-Then `MODE=device-plugin` (the default) requests `kvaps/kvm`. If you would
-rather not run a plugin, `MODE=privileged` uses a privileged pod and a
-`hostPath` on `/dev/kvm` — simpler, and it works, but the scheduler no longer
-knows which nodes have KVM. Either way the node is dedicated: a pod with
-`/dev/kvm` can run any VM.
+The manifests request `kvaps/kvm`; the chart does the same with
+`kvm.mode: device-plugin` (the default). Constrain the plugin's DaemonSet to
+the tainted pool if it is not already.
 
-### 3. Get the supervisor image
+**Privileged mode** instead (`MODE=privileged` for `install.sh`,
+`kvm.mode=privileged` for the chart) uses a `hostPath` on the real `/dev/kvm`
+and a privileged pod. Simpler, but the pod can then do anything on the node and
+the scheduler does not know which nodes have KVM.
 
-Releases publish `ghcr.io/<owner>/sadbox:<tag>` as a multi-arch manifest
-(`linux/amd64` + `linux/arm64`) from the tagged commit by
-[`.github/workflows/image.yml`](../../.github/workflows/image.yml). Use that tag
-as `IMAGE`. Pin the tag or digest: `imagePullPolicy: IfNotPresent` will not pull
-a moving `:latest`.
+Either way: **the node is dedicated.** A pod with `/dev/kvm` can run any VM.
 
-To build your own (a fork, or a private registry), from the repository root:
+## 3. Get the artifacts
 
-```sh
-docker buildx build --platform linux/amd64 \
-  -t ghcr.io/<you>/sadbox:vX.Y.Z --push .
-```
+### Supervisor image
 
-GHCR packages start **private**; make the image public or add an
-`imagePullSecret` to the StatefulSet (the base-disk Job pulls its artifact with
-ORAS — see step 4).
+Each release publishes
+[`ghcr.io/<owner>/sadbox:<tag>`](https://github.com/sgsaravana/sadbox/pkgs/container/sadbox)
+as a multi-arch manifest (`linux/amd64` + `linux/arm64`) from the tagged commit
+by [`.github/workflows/image.yml`](../../.github/workflows/image.yml). Pin the
+tag or digest; `imagePullPolicy: IfNotPresent` will not follow a moving
+`:latest`.
 
-### 4. Get the base disk artifact
+### Base disk
 
-The guest rootfs is a release artifact, not something the pod builds. Each
-release publishes one, built from the tagged commit by
+The guest rootfs is a release artifact, built from the **same tag** by
 [`.github/workflows/base-disk.yml`](../../.github/workflows/base-disk.yml):
 
 ```
-ghcr.io/<owner>/sadbox-base:vX.Y.Z-amd64
+ghcr.io/<owner>/sadbox-base:<tag>-amd64
 ```
 
 The tag carries the architecture — a disk boots one arch's Cloud Hypervisor and
-holds one arch's guest binaries. Use that ref as `BASE_DISK_ARTIFACT`. GHCR
-packages start **private**: either make the package public after the first push,
-or give the base-disk Job a docker config to pull with:
-
-```sh
-kubectl -n sadbox create secret generic ghcr-oras \
-  --from-file=config.json="$HOME/.docker/config.json"
-```
-
-and mount it at `/root/.docker/config.json` with `subPath: config.json` in
-`base-disk-job.yaml`. The StatefulSet pulls only the supervisor image, so it
-uses an ordinary `imagePullSecret` if your registry needs one.
-
-For another architecture, or a fork's own registry, build and publish one from
-the **same version**:
-
-```sh
-SADBOX_DATA=/tmp/sadbox-artifact sadbox setup
-./scripts/push-base-disk.sh \
-  ghcr.io/<you>/sadbox-base:vX.Y.Z-arm64 \
-  /tmp/sadbox-artifact/kvm/images/sadbox-base_latest
-```
-
-`push-base-disk.sh` pushes `rootfs.ext4` and `meta.json` as an OCI artifact and
-then pulls it back to check the round trip. An arm64 disk needs an arm64 host
-with `/dev/kvm`; GitHub's arm64 runners have none, which is why the release
-workflow only builds amd64 today.
+holds one arch's guest binaries. Only amd64 is published today; an arm64 disk
+needs an arm64 host with `/dev/kvm` (see `docs/TODO.md`).
 
 `meta.json` carries the recipe hash of that version. The supervisor runs with
 `SADBOX_SKIP_IMAGE_BUILD=1`, never builds, and **refuses** a disk whose recipe
-does not match the running binary — the error says so. That also means the
-tool pins under Settings → Base image must stay at the values the artifact was
-built with (the defaults).
+does not match the running binary. So **image and disk must be the same
+release**; a mismatch is reported when a project is created. The tool pins
+under Settings → Base image must also stay at the defaults the artifact was
+built with.
+
+### Private packages
+
+GHCR packages start **private**. Either make both packages public, or pull
+them with credentials:
+
+- **image:** add an `imagePullSecret` (`imagePullSecrets` in the chart).
+- **disk:** the base-disk Job uses ORAS, which reads a Docker config. Create a
+  Secret with that file and give it to the chart:
+
+  ```sh
+  kubectl create namespace sadbox   # or let helm --create-namespace do it
+  kubectl -n sadbox create secret generic ghcr-oras \
+    --from-file=config.json="$HOME/.docker/config.json"
+  # chart: baseDisk.pullJob.dockerConfigSecret=ghcr-oras
+  # manifests: mount it at /root/.docker/config.json (subPath) in base-disk-job.yaml
+  ```
+
+### Build your own (a fork or another registry)
+
+```sh
+# image
+docker buildx build --platform linux/amd64 -t <registry>/sadbox:vX.Y.Z --push .
+
+# disk, on a Linux host with KVM from the same version
+SADBOX_DATA=/tmp/sadbox-artifact sadbox setup
+./scripts/push-base-disk.sh <registry>/sadbox-base:vX.Y.Z-amd64 \
+  /tmp/sadbox-artifact/kvm/images/sadbox-base_latest
+```
+
+`push-base-disk.sh` pushes `rootfs.ext4` + `meta.json` as an OCI artifact and
+pulls it back to verify the round trip.
+
+## 4. DNS and TLS
+
+| Host | Goes to |
+|---|---|
+| `SADBOX_HOST` (e.g. `sadbox.example.com`) | the UI/API |
+| `*.<ROUTE_DOMAIN>` | the named-routes listener (`7072`) |
+
+Both need a certificate. cert-manager with a DNS-01 issuer is the usual way to
+get a wildcard (`clusterIssuer` in the chart, `CLUSTER_ISSUER` for
+`install.sh`); otherwise create the two TLS secrets yourself. Without wildcard
+DNS, set `routes.enabled: false` (chart) or `ROUTE_DOMAIN=""` (script) and use
+only the UI.
+
+The Ingress annotations are for ingress-nginx. On the AWS Load Balancer
+Controller, override them (`ingress.annotations` in the chart): set
+`alb.ingress.kubernetes.io/target-type: ip` and an idle timeout of at least an
+hour — the terminal WebSocket and the vitals SSE stream are idle for long
+stretches.
 
 ## Install
 
+### Option A — manifests and `install.sh`
+
 ```sh
 cd packaging/eks
-export IMAGE=ghcr.io/<you>/sadbox:vX.Y.Z
+
+export IMAGE=ghcr.io/<owner>/sadbox:vX.Y.Z
+export BASE_DISK_ARTIFACT=ghcr.io/<owner>/sadbox-base:vX.Y.Z-amd64
 export SADBOX_HOST=sadbox.example.com
 export SADBOX_PASSWORD='a-long-password'
-export BASE_DISK_ARTIFACT=ghcr.io/<you>/sadbox-base:vX.Y.Z-amd64
 export STORAGE_CLASS=gp3            # your EBS class
 export ROUTE_DOMAIN=sadbox.example.com   # or "" for the UI only
 export CLUSTER_ISSUER=letsencrypt   # omit if you supply TLS secrets yourself
+# MODE=privileged                   # if there is no device plugin
 
 ./install.sh install
 ```
 
-That applies the namespace, the password Secret, the PVC, the base-disk Job
-(waited for), the StatefulSet, the Service, the Ingresses and the egress
-NetworkPolicy. `./install.sh render` writes the manifests to `./rendered`
-without applying anything.
+That applies, in order: the namespace, the password Secret, the PVC, the
+base-disk Job (waited for), the StatefulSet, the Service, the Ingresses and the
+egress NetworkPolicy. `./install.sh render` writes the rendered manifests to
+`./rendered` without applying anything.
 
-Variables: `NAMESPACE`, `IMAGE`, `SADBOX_HOST`, `SADBOX_PASSWORD`,
-`ROUTE_DOMAIN`, `STORAGE_CLASS`, `DATA_SIZE` (200Gi), `INGRESS_CLASS` (nginx),
-`CLUSTER_ISSUER`, `TLS_SECRET`, `ROUTE_TLS_SECRET`, `MODE`
-(`device-plugin`|`privileged`), `CPU_REQUEST` (4), `MEMORY_REQUEST` (8Gi),
-`BASE_DISK_ARTIFACT`, `ORAS_IMAGE`.
+| Variable | Default | |
+|---|---|---|
+| `NAMESPACE`, `IMAGE`, `SADBOX_HOST`, `SADBOX_PASSWORD` | — | required |
+| `BASE_DISK_ARTIFACT` | — | skip with a warning if the disk is already on the volume |
+| `ROUTE_DOMAIN` | `SADBOX_HOST` | `""` for UI only |
+| `STORAGE_CLASS`, `DATA_SIZE` | `gp3`, `200Gi` | |
+| `INGRESS_CLASS`, `CLUSTER_ISSUER`, `TLS_SECRET`, `ROUTE_TLS_SECRET` | `nginx`, —, `sadbox-tls`, `sadbox-routes-tls` | |
+| `MODE` | `device-plugin` | or `privileged` |
+| `CPU_REQUEST`, `MEMORY_REQUEST` | `4`, `8Gi` | sum of the VMs + supervisor |
+| `ORAS_IMAGE` | `ghcr.io/oras-project/oras:v1.2.0` | Job image |
 
-### DNS and TLS
+`install.sh uninstall` deletes the namespace and therefore the data volume.
 
-| Host | Goes to |
-|---|---|
-| `SADBOX_HOST` | the UI/API |
-| `*.<ROUTE_DOMAIN>` | the named-routes listener (`7072`) |
+### Option B — Helm chart
 
-Both need a certificate. cert-manager with a DNS-01 issuer is the usual way to
-get a wildcard; otherwise create the two TLS secrets yourself and skip
-`CLUSTER_ISSUER`. The Ingress annotations are for ingress-nginx; on the AWS Load
-Balancer Controller, set `alb.ingress.kubernetes.io/target-type: ip` and an idle
-timeout instead — the terminal WebSocket and the vitals SSE stream need long
-timeouts and buffering off.
+```sh
+helm install sadbox packaging/eks/chart -n sadbox --create-namespace \
+  -f packaging/eks/chart/values.example.yaml \
+  -f packaging/eks/chart/values.bootstrap.example.yaml
+```
+
+That first release runs with **zero replicas** and a Job that pulls the disk:
+the data volume is `ReadWriteOnce`, so the Job must hold it alone. Wait for the
+Job, then start the supervisor:
+
+```sh
+kubectl -n sadbox get job
+kubectl -n sadbox wait --for=condition=complete job \
+  -l app.kubernetes.io/instance=sadbox --timeout=1h
+
+helm upgrade sadbox packaging/eks/chart -n sadbox \
+  -f packaging/eks/chart/values.example.yaml
+```
+
+The upgrade removes the Job and starts the pod. (The chart refuses
+`baseDisk.pullJob.enabled` with `replicaCount: 1` for exactly this reason.)
+
+If the volume already holds the right disk — an upgrade, or a volume you
+provisioned yourself — skip the bootstrap file and install normally:
+
+```sh
+helm install sadbox packaging/eks/chart -n sadbox --create-namespace \
+  -f packaging/eks/chart/values.example.yaml
+```
+
+Already have a volume, Secret or TLS? Set `persistence.create=false` +
+`persistence.existingClaim=<claim>`, `auth.existingSecret=<secret>`,
+`ingress.tls.secretName`, or `ingress.enabled=false` when another controller
+owns the Ingress.
+
+`helm uninstall` keeps the data PVC (`helm.sh/resource-policy: keep`); delete
+the claim by hand when it really is time.
+
+#### Key values
+
+| Value | Default | |
+|---|---|---|
+| `image.tag` | — | required; the release tag |
+| `host` | — | required; UI hostname |
+| `auth.password` / `auth.existingSecret` | — | one is required (8+ chars) |
+| `persistence.storageClass`, `.size` | cluster default, `200Gi` | |
+| `ingress.className`, `ingress.clusterIssuer` | `nginx`, — | |
+| `routes.enabled`, `routes.domain` | `true`, `host` | wildcard DNS required |
+| `kvm.mode` | `device-plugin` | or `privileged` |
+| `baseDisk.pullJob.enabled` + `.artifact` | `false`, — | first install, with `replicaCount: 0` |
+| `resources.requests` | `4` / `8Gi` | sum of VMs + supervisor |
+| `nodeSelector`, `tolerations` | vm-host label/taint | change if your pool differs |
+| `networkPolicy.enabled` | `true` | egress: DNS + internet, not cluster services |
+| `extraEnv` | `[]` | additional `SADBOX_*` |
+
+The full list with comments is [`chart/values.yaml`](chart/values.yaml).
+
+#### Private image
+
+```sh
+kubectl -n sadbox create secret docker-registry ghcr \
+  --docker-server=ghcr.io --docker-username=<user> --docker-password=<token>
+
+helm install sadbox packaging/eks/chart -n sadbox --create-namespace \
+  -f packaging/eks/chart/values.example.yaml \
+  --set 'imagePullSecrets[0].name=ghcr' \
+  --set baseDisk.pullJob.dockerConfigSecret=ghcr-oras
+```
+
+### Option C — GitOps (Argo CD / Flux)
+
+Render the chart and commit the YAML; no Helm release is needed at runtime:
+
+```sh
+helm template sadbox packaging/eks/chart -n sadbox \
+  -f my-values.yaml > sadbox.yaml
+```
+
+The bootstrap Job is imperative on purpose: it must hold the `ReadWriteOnce`
+volume **before** the supervisor starts. In GitOps, split it into two syncs:
+
+1. **Volume + disk** (earlier wave/application): the PVC and a base-disk Job.
+   Render just those two from the chart:
+
+   ```sh
+   helm template sadbox packaging/eks/chart -n sadbox \
+     -f my-values.yaml -f packaging/eks/chart/values.bootstrap.example.yaml \
+     --show-only templates/pvc.yaml \
+     --show-only templates/base-disk-job.yaml > disk.yaml
+   ```
+
+   Apply that, wait for the Job to complete, then sync the workload below.
+
+2. **Workload** (later wave): the rest of the chart with
+   `persistence.existingClaim=<claim>`, `persistence.create=false`, and
+   `baseDisk.pullJob.enabled=false`.
+
+Do not make the disk a Helm `pre-install` hook: hooks run before the PVC exists,
+and a PVC hook would be outside the release's lifecycle. For the same reason,
+mark the PVC `Prune=false` in Argo CD if you let it manage the claim.
 
 ## What works, and what does not
 
 | Works | Notes |
 |---|---|
-| UI, API, terminals, editor, vaults | through the UI Ingress; sessions are cookies, HTTPS recommended |
+| UI, API, terminals, editor, vaults | through the UI Ingress; cookies, so HTTPS |
 | Named routes | the Kubernetes-native way to expose an app in a VM; wildcard DNS/TLS |
 | Project links | carried by the supervisor, no cluster networking involved |
 | Egress proxy, vaults, agent logins/history | unchanged; VMs still have no NIC |
-| Graceful stop | `SADBOX_STOP_VMS_ON_EXIT=1` + 180 s grace: SIGTERM powers each VM off and syncs its disk |
+| Graceful stop | SIGTERM → each guest powers off and syncs its disk, within the 180 s grace |
+| Helm, raw manifests, rendered GitOps | same objects |
 
 | Not there | Why |
 |---|---|
-| Port forwards for outside access | a forward is an arbitrary host port; there is no Service/Ingress for it. Use named routes. In-cluster they are still reachable at `podIP:port`. |
-| `sadbox setup` / `sadbox update` in the pod | no Docker; the image and the disk are release artifacts |
-| Horizontal scaling | one supervisor owns the SQLite DB and the VMs. One instance per pod/node. |
+| Port forwards for outside access | an arbitrary host port has no Service/Ingress. Use named routes. In-cluster they are still at `podIP:port`. |
+| `sadbox setup` / `sadbox update` in the pod | no Docker; image and disk are release artifacts |
+| Horizontal scaling | one supervisor owns the SQLite database and the VMs. One instance per pod/node. |
 | Zero-downtime upgrades | a rollout stops the VMs (disks are kept). The fleet split in the research note is the eventual answer. |
 | Liveness restarts | deliberately none: a busy supervisor is not a dead one |
 
@@ -184,33 +327,76 @@ kubectl -n sadbox exec statefulset/sadbox -- sadbox doctor
 kubectl -n sadbox rollout restart statefulset/sadbox   # stops VMs, keeps disks
 ```
 
-- **Upgrade:** push the new image *and* the matching base-disk artifact. Scale the
-  supervisor down first (`kubectl -n sadbox scale statefulset/sadbox --replicas=0`)
-  so the `ReadWriteOnce` volume is free, run `./install.sh base-disk`, then set
-  the new image and scale back to 1. The old pod gets SIGTERM, stops its VMs,
-  and the new one starts them as stopped projects (start them from the UI).
-  The recipe check fails if the disk and the binary are from different versions.
-- **Backups:** everything is under `/data` (SQLite, `backups/`). Use EBS
-  snapshots or your CSI's snapshot feature; the supervisor already takes workdir
-  and DB backups on its own schedule.
-- **Sizing:** `CPU_REQUEST`/`MEMORY_REQUEST` should cover the sum of the VMs you
-  expect (default 2 vCPU / 2 GiB each) plus the supervisor. The scheduler
-  cannot see inside Cloud Hypervisor, so overcommitting is invisible until the
-  node runs out.
-- **Node drain** stops the pod and therefore the VMs. There is no second
-  replica; a `PodDisruptionBudget` cannot save it. Plan drains.
-- **Volume:** EBS gp3 is the safe default; instance-store NVMe is faster and
-  ephemeral. Never EFS — SQLite and sparse VM disks do not belong on NFS.
+**Upgrade** both artifacts together. The recipe check makes a mismatch an
+error, not a surprise:
+
+```sh
+# 1. free the volume and pull the new disk
+#    Helm: stop first (the Job needs the RWO volume to itself)
+helm upgrade sadbox packaging/eks/chart -n sadbox --reuse-values \
+  --set replicaCount=0 \
+  --set image.tag=<new tag> \
+  --set baseDisk.pullJob.enabled=true \
+  --set baseDisk.pullJob.artifact=<new disk>
+kubectl -n sadbox wait --for=condition=complete job \
+  -l app.kubernetes.io/instance=sadbox --timeout=1h
+helm upgrade sadbox packaging/eks/chart -n sadbox --reuse-values \
+  --set baseDisk.pullJob.enabled=false --set replicaCount=1
+
+#    Manifests: same order
+kubectl -n sadbox scale statefulset/sadbox --replicas=0
+kubectl -n sadbox wait --for=delete pod -l app.kubernetes.io/name=sadbox --timeout=5m
+BASE_DISK_ARTIFACT=<new disk> ./install.sh base-disk
+kubectl -n sadbox set image statefulset/sadbox sadbox=<new image>
+kubectl -n sadbox scale statefulset/sadbox --replicas=1
+```
+
+VMs come back as stopped projects; start them from the UI. The terminal
+workspace and agent conversations are restored per project.
+
+**Node drain** stops the pod and therefore the VMs. There is no second replica;
+a `PodDisruptionBudget` cannot save it. Plan drains.
+
+**Backups** are under `/data` (SQLite, `backups/`). Use EBS snapshots or your
+CSI's snapshot feature; the supervisor also copies workdirs and the database on
+its own schedule. The chart's PVC survives `helm uninstall`; deleting the
+namespace removes it in the script path.
+
+**Sizing:** requests should cover the sum of the VMs (default 2 vCPU / 2 GiB
+each) plus the supervisor. The scheduler cannot see inside Cloud Hypervisor, so
+overcommitting is invisible until the node runs out.
+
+## Troubleshooting
+
+| Symptom | Cause |
+|---|---|
+| Pod never Ready, 404 on `/api/health` | the image predates the EKS work (v0.8.3). Use the release/pre-release with it. |
+| Pod Pending | no node with `sadbox.io/vm-host=true`, or the device plugin is not advertising `kvaps/kvm` |
+| Create fails: "prebuilt base disk … is missing" | the disk Job did not run, or it wrote to a different claim |
+| Create fails: "different recipe" | image and disk are from different releases (or Settings → Base image pins changed) |
+| `Multi-Attach error` while pulling the disk | the supervisor holds the `ReadWriteOnce` volume; install with `replicaCount: 0` first |
+| Terminal or vitals disconnect after a minute | an Ingress/LB timeout; raise it and turn buffering off |
+| Routes 404/502 | missing wildcard DNS/cert, wrong `ROUTE_DOMAIN`, or no routes Ingress |
+| Forwards unreachable from outside | expected; use a named route |
 
 ## Security
 
 - A pod with `/dev/kvm` can run arbitrary VMs on the node: dedicated pool,
   taint, and only this workload on it. Do not schedule untrusted tenants there.
 - The egress NetworkPolicy excludes private ranges and the metadata endpoint;
-  adjust it if your internet egress goes through a private address.
-- The pod currently runs as root (the image's default), like the compose
-  deployment. Running as uid 1000 works when the device plugin grants `/dev/kvm`
-  and the volume is owned accordingly; it also lets virtiofsd map ids without
-  `translate-uid` — a hardening step, not done here.
-- The sign-in password is a Secret. The vault's key material still lives on the
-  PVC (a k8s Secret/KMS-backed KEK is a backlog item).
+  adjust it if internet egress goes through a private address.
+- The pod runs as root (the image's default), like the compose deployment.
+  Running as uid 1000 works when the device plugin grants `/dev/kvm` and the
+  volume is owned accordingly; it also lets virtiofsd map ids itself — a
+  hardening step, not done here.
+- The sign-in password is a Secret. Vault key material still lives on the PVC
+  (a k8s Secret/KMS-backed KEK is a backlog item).
+
+## Design and evidence
+
+- [`docs/research/20-eks.md`](../../docs/research/20-eks.md) — the feasibility
+  study, node options and the four packaging gaps.
+- [`spikes/i-eks/`](../../spikes/i-eks/README.md) — Phase 0: prove KVM, boot
+  Cloud Hypervisor and measure the volume.
+- [`docs/TODO.md`](../../docs/TODO.md#kubernetes-eks) — what remains
+  (real-cluster verification, arm64 disk, non-root, metrics).

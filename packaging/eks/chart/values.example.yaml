@@ -1,0 +1,33 @@
+# A realistic production-shaped configuration. Copy, edit, and pass with -f.
+image:
+  repository: ghcr.io/sgsaravana/sadbox
+  tag: v0.9.0-beta.1 # the release whose base disk you will pull
+
+host: sadbox.example.com
+
+auth:
+  # The chart creates a Secret. Or set auth.existingSecret to one you manage
+  # (it must have a `password` key) and leave this empty.
+  password: change-me-at-least-8-characters
+
+persistence:
+  storageClass: gp3
+  size: 200Gi
+
+ingress:
+  className: nginx
+  # cert-manager issuer with DNS-01, for the wildcard route certificate.
+  # Leave empty if you supply the TLS secrets yourself.
+  clusterIssuer: letsencrypt
+
+routes:
+  enabled: true
+  domain: sadbox.example.com
+
+kvm:
+  mode: device-plugin
+
+resources:
+  requests:
+    cpu: "8"
+    memory: 16Gi

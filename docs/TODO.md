@@ -305,6 +305,14 @@ is [`spikes/i-eks`](../spikes/i-eks/README.md). Merged in #117.
 - [x] **Releases publish the supervisor image.** `.github/workflows/image.yml`
       builds `linux/amd64` and `linux/arm64` natively (no QEMU) and combines
       them into `ghcr.io/<owner>/sadbox:<tag>`.
+- [x] **Helm chart and installation guide.** `packaging/eks/chart` renders the
+      same objects as the manifests, with existing volume/Secret/TLS support
+      and a first-install disk Job guarded by `replicaCount: 0` (the volume is
+      `ReadWriteOnce`). `packaging/eks/README.md` covers manifests, Helm and a
+      GitOps split.
+- [ ] **Exercise the chart on a cluster.** The two-phase first install, an
+      existing claim, and the Argo CD/Flux rendering are untested against a
+      real cluster.
 - [ ] **Publish the arm64 disk too.** The image already has an arm64 platform,
       but the release disk is amd64-only until a disk-only setup path exists
       (see below).

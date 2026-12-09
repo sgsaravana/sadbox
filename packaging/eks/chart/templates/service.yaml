@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "sadbox.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "sadbox.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "sadbox.selectorLabels" . | nindent 4 }}
+  ports:
+    - { name: ui, port: 7070, targetPort: ui, protocol: TCP }
+    {{- if .Values.routes.enabled }}
+    - { name: routes, port: 7072, targetPort: routes, protocol: TCP }
+    {{- end }}

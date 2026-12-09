@@ -1,0 +1,108 @@
+# Values for the sadbox chart. Every field is documented in
+# packaging/eks/README.md; values.example.yaml is a realistic starting point.
+
+# One supervisor, one pod: every project VM is a child process of it, and the
+# SQLite database on its volume belongs to it. Do not scale this up.
+# 0 is only for the first install while baseDisk.pullJob holds the volume.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/sgsaravana/sadbox
+  # Required: the release tag, e.g. v0.9.0-beta.1 (or a digest).
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The public hostname of the UI/API. Required.
+host: ""
+
+ingress:
+  enabled: true
+  className: nginx
+  # Extra annotations, merged over the nginx defaults (long WebSocket/SSE
+  # timeouts, buffering off). On the AWS Load Balancer Controller, set
+  # alb.ingress.kubernetes.io/target-type: ip and an idle timeout here.
+  annotations: {}
+  tls:
+    enabled: true
+    secretName: sadbox-tls
+  # Set to a cert-manager ClusterIssuer to add the annotation; leave empty when
+  # you create the TLS secret yourself.
+  clusterIssuer: ""
+
+# Named routes: <name>.<domain> -> a port in a project VM, served by the same
+# wildcard Ingress. Needs wildcard DNS and a wildcard certificate. Turn this
+# off (and skip the DNS) for a UI-only install.
+routes:
+  enabled: true
+  domain: "" # defaults to host
+  tlsSecret: sadbox-routes-tls
+  annotations: {}
+
+auth:
+  # One of these is required. existingSecret must hold a `password` key.
+  existingSecret: ""
+  # Only used when existingSecret is empty; the chart creates a Secret.
+  password: ""
+
+persistence:
+  # The data volume: SQLite, the base disk, every project's disk, backups.
+  # Kept on uninstall (helm.sh/resource-policy: keep).
+  create: true
+  existingClaim: "" # with create=false, e.g. a volume provisioned out of band
+  storageClass: "" # empty = the cluster's default class (gp3 on EKS)
+  accessMode: ReadWriteOnce
+  size: 200Gi
+
+baseDisk:
+  # The pod has no Docker daemon: the disk is a release artifact. The
+  # supervisor refuses a disk whose recipe does not match its binary.
+  # This one-shot Job pulls it. Because the volume is ReadWriteOnce, install
+  # with replicaCount=0 while the Job runs, then upgrade to 1 (README).
+  pullJob:
+    enabled: false
+    artifact: "" # e.g. ghcr.io/owner/sadbox-base:v0.9.0-beta.1-amd64
+    orasImage: ghcr.io/oras-project/oras:v1.2.0
+    # Optional Secret holding a `config.json` docker credential file, for a
+    # private package: kubectl create secret generic ghcr-oras --from-file=config.json=...
+    dockerConfigSecret: ""
+
+# How /dev/kvm reaches the pod: a KVM device plugin (preferred; the scheduler
+# knows the node's capacity) or a privileged pod with a hostPath.
+kvm:
+  mode: device-plugin # device-plugin | privileged
+  resourceName: "kvaps/kvm"
+  hostPath: /dev/kvm
+
+# The pool that runs VMs must be labelled and tainted like this; see README.
+nodeSelector:
+  sadbox.io/vm-host: "true"
+tolerations:
+  - key: sadbox.io/vm-host
+    operator: Exists
+    effect: NoSchedule
+
+# Requests should cover the sum of the VMs you expect (default 2 vCPU / 2 GiB
+# each) plus the supervisor: the scheduler cannot see inside Cloud Hypervisor.
+resources:
+  requests:
+    cpu: "4"
+    memory: 8Gi
+  limits: {}
+
+terminationGracePeriodSeconds: 180
+shutdownTimeoutMs: 150000
+
+service:
+  type: ClusterIP
+
+# Egress-only policy: DNS + internet, not cluster services or the metadata
+# endpoint. sadbox's own proxy is the real egress control.
+networkPolicy:
+  enabled: true
+
+podAnnotations: {}
+podLabels: {}
+
+# Extra environment variables (SADBOX_*), as a list of name/value maps.
+extraEnv: []
