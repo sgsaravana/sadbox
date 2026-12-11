@@ -894,11 +894,11 @@ over vsock instead.
 
 - **Agents baked in**: Claude Code, [omp](https://omp.sh), and
   [opencode](https://opencode.ai) are installed in the base image (plus Bun +
-  git + ripgrep + jq). Run `claude`, `omp`, or `opencode` in the terminal. The
-  new-project form lists what a VM ships with and their versions (probed from
-  the base image via `/api/toolchain`); the detail view's **Tools & apps** card
-  probes the *running VM* itself, so an older VM correctly shows which tools
-  it's missing.
+  git + vim + ripgrep + jq). Run `claude`, `omp`, or `opencode` in the
+  terminal. The new-project form lists what a VM ships with and their versions
+  (probed from the base image via `/api/toolchain`); the detail view's **Tools
+  & apps** card probes the *running VM* itself, so an older VM correctly shows
+  which tools it's missing.
 - **The VM knows its project's name.** Every shell sources
   `~/.sadbox/net.env`, which exports `SADBOX_PROJECT` and `SADBOX_PROJECT_ID`,
   so an agent started in the workdir can call the work by its own name instead
@@ -1076,11 +1076,11 @@ over vsock instead.
   repositories cloned into it when it is not — plus the live **Network** panel
   (below). The summary row also has a
   **Base image** card: the image name, the versions of the tools baked into it
-  (Node, npm, nvm, git, ripgrep, jq, tmux) and the project's extra apt packages;
-  these are display-only and refresh with the image (`sadbox update` / a
-  Rebuild). A running VM's versions are probed from the VM; while it is stopped
-  (or before that probe answers) the card shows the base image's own toolchain,
-  so it is never blank. A **Resources** graph below the panels plots CPU, memory, disk and
+  (Node, npm, nvm, git, vim, ripgrep, jq, tmux) and the project's extra apt
+  packages; these are display-only and refresh with the image (`sadbox update` /
+  a Rebuild). A running VM's versions are probed from the VM; while it is
+  stopped (or before that probe answers) the card shows the base image's own
+  toolchain, so it is never blank. A **Resources** graph below the panels plots CPU, memory, disk and
   network bandwidth (RX + TX throughput) over **3 minutes, 15 minutes, 1 hour
   or 12 hours**. The 3-minute view samples about every 1.5 s while the page is
   open; longer ranges use samples the supervisor keeps for about 12 hours

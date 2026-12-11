@@ -41,6 +41,7 @@ each package's terms. The image also carries:
 |---|---|---|
 | [Debian](https://www.debian.org/legal/licenses/) and its packages | Mixed free-software licences | The guest OS |
 | [git](https://github.com/git/git) | GPL-2.0 | Version control in the VM |
+| [Vim](https://www.vim.org/) | Vim licence (GPL-2.0-compatible, charitable software) | `vim`/`vi` in the VM |
 | [Node.js](https://github.com/nodejs/node) (through nvm) | MIT (with bundled components under their own licences) | Runtime for the agents |
 | [Bun](https://github.com/oven-sh/bun) | MIT | Runtime for the agents and `sadbox-vault` |
 | [ripgrep](https://github.com/BurntSushi/ripgrep) | Unlicense OR MIT | Search |

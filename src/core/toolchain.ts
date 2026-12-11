@@ -25,6 +25,7 @@ const TOOLS: { key: string; label: string; cmd: string; shell?: boolean }[] = [
   { key: "rg",       label: "ripgrep",     cmd: "rg --version" },
   { key: "jq",       label: "jq",          cmd: "jq --version" },
   { key: "tmux",     label: "tmux",        cmd: "tmux -V" },
+  { key: "vim",      label: "vim",         cmd: "vim --version" },
 ];
 
 // In a running VM only the tools that can change in place are probed (S-04);
