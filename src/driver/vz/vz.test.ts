@@ -196,6 +196,20 @@ describe.skipIf(!go)("the vz driver, with a stand-in VMM", () => {
     await driver.stop(ref); // already off: nothing to do
   }, 30_000);
 
+  test("a stale pid file that now names another process does not kill it", async () => {
+    const pidFile = join(config.dataDir, "vz", "vms", ref, "vfkit.pid");
+    // a pid outlives a clean stop, and the OS reuses it: here, a living stranger
+    const stranger = Bun.spawn(["/bin/sleep", "30"], { stdout: "ignore", stderr: "ignore" });
+    try {
+      writeFileSync(pidFile, `${stranger.pid}\n`);
+      await driver.start(ref);
+      expect(pidAlive(stranger.pid!)).toBe(true);
+    } finally {
+      try { process.kill(stranger.pid!, "SIGKILL"); } catch {}
+      await driver.stop(ref);
+    }
+  }, 30_000);
+
   test("setMemory/setCpus while stopped; start boots it again with them", async () => {
     await driver.setMemory(ref, 3072);
     await driver.setCpus(ref, 3);

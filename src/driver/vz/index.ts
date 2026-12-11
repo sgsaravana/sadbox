@@ -84,10 +84,13 @@ export async function vmmPids(ref: string): Promise<number[]> {
   return out;
 }
 
-/** Every pid that may still be this VM's VMM: the recorded one and any that
- *  lost their pid file. */
+/** Every pid that may still be this VM's VMM. The process table decides, not
+ *  vfkit.pid: its number outlives a clean stop (and a host reboot), and the OS
+ *  reuses it for some unrelated process. Signalling that stranger is worse
+ *  than missing a VMM, and a live vfkit always names this ref on its command
+ *  line — a zombie does not name anything at all ("<defunct>"). */
 async function vmPids(ref: string): Promise<number[]> {
-  return [...new Set([pidOf(ref), ...(await vmmPids(ref))])].filter((p): p is number => !!p);
+  return vmmPids(ref);
 }
 
 async function allGone(pids: number[], ms: number): Promise<boolean> {
@@ -95,13 +98,32 @@ async function allGone(pids: number[], ms: number): Promise<boolean> {
   return !pids.some((p) => pidAlive(p));
 }
 
-/** Stop a VMM process: politely, then not. True when it is gone. */
+/** A zombie answers `kill(pid, 0)` — and survives SIGKILL — until its parent
+ *  waits for it, so it is not a VMM holding the disk. macOS has no /proc: ask
+ *  ps for the state letter ("Z", with "<defunct>" as its command). */
+async function isZombie(pid: number): Promise<boolean> {
+  const proc = Bun.spawn(["ps", "-p", String(pid), "-o", "stat="], { stdout: "pipe", stderr: "ignore" });
+  const stat = (await new Response(proc.stdout).text()).trim();
+  return (await proc.exited) === 0 && stat.startsWith("Z");
+}
+
+/** ps's state letter for a pid ("S", "R", "U", …), for an error that says what
+ *  a process is stuck as. Empty when ps knows nothing about it. */
+async function processState(pid: number): Promise<string> {
+  const proc = Bun.spawn(["ps", "-p", String(pid), "-o", "stat="], { stdout: "pipe", stderr: "ignore" });
+  const state = (await new Response(proc.stdout).text()).trim();
+  return (await proc.exited) === 0 ? state : "";
+}
+
+/** Stop a VMM process: politely, then not. True when it is gone (a zombie is
+ *  gone: it holds nothing, and no signal can make it disappear). */
 async function terminate(pid: number, graceMs = 5_000): Promise<boolean> {
-  if (!pidAlive(pid)) return true;
+  if (!pidAlive(pid) || await isZombie(pid)) return true;
   try { process.kill(pid, "SIGTERM"); } catch {}
   if (await exitedWithin(pid, graceMs)) return true;
+  if (await isZombie(pid)) return true;
   try { process.kill(pid, "SIGKILL"); } catch {}
-  return exitedWithin(pid, 3_000);
+  return (await exitedWithin(pid, 3_000)) || isZombie(pid);
 }
 
 /** No VM may boot while an older vfkit still holds its disk: Virtualization
@@ -109,7 +131,15 @@ async function terminate(pid: number, graceMs = 5_000): Promise<boolean> {
  *  — worse — runs a second guest against the same filesystem. */
 async function clearStaleVmm(ref: string): Promise<void> {
   for (const pid of await vmPids(ref)) {
-    if (!(await terminate(pid))) throw new Error(`the old vfkit for ${ref} (pid ${pid}) would not stop`);
+    if (await terminate(pid)) continue;
+    const state = await processState(pid);
+    const stuck = /^[UD]/.test(state);
+    throw new Error(
+      `the old vfkit for ${ref} (pid ${pid}) would not stop` +
+      (stuck
+        ? " — it is stuck in an uninterruptible kernel wait, which no signal can end; restart the Mac to clear it"
+        : state ? ` (${state})` : ""),
+    );
   }
 }
 
@@ -194,6 +224,7 @@ async function boot(ref: string): Promise<void> {
   } catch (e) {
     done = true;
     try { process.kill(pid, "SIGKILL"); } catch {}
+    rmSync(file(ref, "vfkit.pid"), { force: true });
     const console = tail(file(ref, "console.log"), 15);
     const log = tail(file(ref, "vfkit.log"));
     throw new Error(`${(e as Error).message}${log ? `\n${log}` : ""}${console ? `\n--- console\n${console}` : ""}`);
@@ -319,21 +350,22 @@ export const vzDriver: ProjectDriver = {
 
   async stop(ref) {
     restore();
-    // the pid file can name a process that already exited while an older
-    // vfkit is still running — stop them all
+    // a vfkit that lost its pid file still holds the disk — stop every one the
+    // process table names, not just the recorded pid
     const pids = await vmPids(ref);
-    if (!pids.length) return;
+    const forget = () => rmSync(file(ref, "vfkit.pid"), { force: true });
+    if (!pids.length) return forget();
     // politely: the agent shuts everything down and syncs the disk. Ask it even
     // when the REST API is unreachable — only the VMM's socket may be wedged.
     const asked = await client(ref).poweroff(5_000).then(() => true).catch(() => false);
-    if (asked && await allGone(pids, 15_000)) return;
+    if (asked && await allGone(pids, 15_000)) return forget();
     // the guest did not: ask the VMM, then make it
     if (await isRunning(ref)) {
       await api(ref, "POST", "vm/state", 5_000, { state: "HardStop" }).catch(() => {});
-      if (await allGone(pids, 5_000)) return;
+      if (await allGone(pids, 5_000)) return forget();
     }
     for (const pid of pids) { try { process.kill(pid, "SIGKILL"); } catch {} }
-    if (await allGone(pids, 3_000)) return;
+    if (await allGone(pids, 3_000)) return forget();
     throw new Error("could not stop the VM (it is not responding)");
   },
 
