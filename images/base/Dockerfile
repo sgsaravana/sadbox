@@ -24,7 +24,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
       apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl git tmux ncurses-term procps unzip ripgrep \
-      openssh-client locales sudo less jq libatomic1 bash-completion \
+      openssh-client locales sudo less vim jq libatomic1 bash-completion \
  && sed -i 's/# en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen
 
 ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
