@@ -29,6 +29,7 @@ interface Pending {
   scheme: string;
   path: string;
   protocol: "http" | "ws";
+  tool?: string;
   credential?: { secretId: string; name: string };
   fetch?: { secretId: string; name: string };
   ts: number;
@@ -59,6 +60,7 @@ function view(p: Pending): PendingView {
   return {
     id: p.id, projectId: p.projectId, host: p.host, method: p.method, scheme: p.scheme, path: p.path, ts: p.ts,
     protocol: p.protocol, expiresAt: p.ts + config.approvalTimeoutMs,
+    ...(p.tool ? { tool: p.tool } : {}),
     ...(p.credential ? { credential: { name: p.credential.name } } : {}),
     ...(p.fetch ? { fetch: { name: p.fetch.name } } : {}),
   };
@@ -68,6 +70,7 @@ function view(p: Pending): PendingView {
 export function requestApproval(desc: {
   projectId: string; host: string; method: string; scheme: string; path: string;
   protocol?: "http" | "ws";
+  tool?: string;
   credential?: { secretId: string; name: string };
   fetch?: { secretId: string; name: string };
 }): Promise<Decision> {

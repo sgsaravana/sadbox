@@ -44,7 +44,7 @@ let seq = 0;
 
 /** Answer one request for the vault host. */
 export async function serveVault(
-  projectId: string | null, scheme: string, method: string, path: string, res: ServerResponse,
+  projectId: string | null, scheme: string, method: string, path: string, res: ServerResponse, tool?: string,
 ): Promise<void> {
   const started = Date.now();
   let served: string | null = null;
@@ -93,7 +93,7 @@ export async function serveVault(
     return fail(403, `${name} is used through the proxy: the VM has a placeholder in $${name}, and the real value never enters the VM`);
   }
   if (r.ask_on_fetch && !hasFetchGrant(projectId, r.id)) {
-    const d = await requestApproval({ projectId, host: VAULT_HOST, method, scheme, path: `/v1/${name}`, fetch: { secretId: r.id, name } });
+    const d = await requestApproval({ projectId, host: VAULT_HOST, method, scheme, path: `/v1/${name}`, fetch: { secretId: r.id, name }, ...(tool ? { tool } : {}) });
     if (d !== "allow") {
       logEvent(projectId, "vault.fetch", `${name}: denied`);
       return fail(403, `reading ${name} was not allowed`);

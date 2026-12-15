@@ -20,13 +20,13 @@ beforeEach(() => {
 });
 
 /** What a VM's GET to the vault host gets back. */
-async function get(projectId: string | null, path: string, method = "GET") {
+async function get(projectId: string | null, path: string, method = "GET", tool?: string) {
   let status = 0, body = "", headers: Record<string, string> = {};
   const res = {
     writeHead(s: number, h: Record<string, string>) { status = s; headers = h; },
     end(b: Buffer) { body = b.toString("utf8"); },
   } as unknown as ServerResponse;
-  await serveVault(projectId, "http", method, path, res);
+  await serveVault(projectId, "http", method, path, res, tool);
   return { status, body, type: headers["content-type"] };
 }
 const events = (projectId: string) => db.query<{ detail: string }, [string]>(
@@ -87,6 +87,14 @@ describe("fetching", () => {
     await answer(A, "block");
     expect((await again).status).toBe(403);
     expect(events(A).slice(-2)).toEqual(["DB_PASSWORD: served", "DB_PASSWORD: denied"]);
+  });
+
+  test("a fetch ask says which tool is reading the item", async () => {
+    createItem({ name: "DB_PASSWORD", value: "hunter2-long", projectIds: [A] });
+    const pending = get(A, "/v1/DB_PASSWORD", "GET", "curl/8.7.1");
+    const p = await answer(A, "block");
+    expect(p.tool).toBe("curl/8.7.1");
+    expect((await pending).status).toBe(403);
   });
 
   test("allowed for a window: no more asking until it is revoked", async () => {
