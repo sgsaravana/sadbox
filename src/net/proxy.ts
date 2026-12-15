@@ -263,6 +263,16 @@ function decoderFor(encoding: string | undefined): Transform | null | undefined 
 // ---- the decision both paths share ----
 // Rules first, then DNS (the address that is classified is the address dialed),
 // then the self/LAN guards and the approval. The caller handles the response.
+/** The program asking, as it names itself in User-Agent (bounded and stripped
+ *  of control characters — it is untrusted text from the VM). */
+function toolFromHeaders(headers: Record<string, string | string[] | undefined>): string | undefined {
+  const raw = headers["user-agent"];
+  const s = (Array.isArray(raw) ? raw[0] : raw)
+    ?.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!s) return undefined;
+  return s.length > 120 ? `${s.slice(0, 119)}…` : s;
+}
+
 type Target = { address: string; reach: Reach; loopback: boolean };
 type DestCheck = { verdict: Verdict; target: Target | null; selfBlocked: boolean };
 
@@ -270,7 +280,7 @@ async function authorizeDestination(
   projectId: string | null,
   r: {
     host: string; path: string; method: string; port: number;
-    scheme: "http" | "https"; protocol: "http" | "ws"; displayPath?: string;
+    scheme: "http" | "https"; protocol: "http" | "ws"; displayPath?: string; tool?: string;
   },
 ): Promise<DestCheck> {
   const isLink = linkTarget(r.host) !== undefined;
@@ -299,6 +309,7 @@ async function authorizeDestination(
           decision: await requestApproval({
             projectId, host: r.host, method: r.method, scheme: r.scheme,
             path: r.displayPath ?? r.path, protocol: r.protocol,
+            ...(r.tool ? { tool: r.tool } : {}),
           }),
         };
       }
@@ -327,13 +338,14 @@ function makeHandler(scheme: "http" | "https") {
     }
     const method = req.method || "GET";
     const started = Date.now();
+    const tool = toolFromHeaders(req.headers);
 
     const projectId = ctx.projectId ?? (await projectForIp(ctx.clientIp))?.id ?? null;
 
     // the vault, as a VM sees it: answered here, never forwarded anywhere
     if (host.toLowerCase() === VAULT_HOST) {
       req.resume();
-      return serveVault(projectId, scheme, method, path, res);
+      return serveVault(projectId, scheme, method, path, res, tool);
     }
 
     // network cut off: nothing leaves, whatever the rules say — checked per request,
@@ -362,7 +374,7 @@ function makeHandler(scheme: "http" | "https") {
     // link names are handled before a request gets here (see acceptClient); one
     // arriving any other way — a Host header inside some other tunnel — is refused
     const { verdict, target, selfBlocked } = await authorizeDestination(projectId, {
-      host, path, method, port, scheme, protocol: "http",
+      host, path, method, port, scheme, protocol: "http", ...(tool ? { tool } : {}),
     });
     if (verdict.decision === "allow" && !target) {
       req.resume();
@@ -408,7 +420,7 @@ function makeHandler(scheme: "http" | "https") {
       for (const u of why ? [] : creds.unbound) {
         // the provisioning window has nobody to ask, so an unbound secret is simply refused
         const d = inSetup(projectId) ? "block"
-          : await requestApproval({ projectId, host, method, scheme, path, credential: u });
+          : await requestApproval({ projectId, host, method, scheme, path, credential: u, ...(tool ? { tool } : {}) });
         if (d === "block") { why = `${u.name} is not allowed to ${host}`; break; }
         approved.add(u.secretId);
       }
@@ -672,6 +684,7 @@ function makeUpgradeHandler(scheme: "http" | "https") {
       }
     }
     const red = redactUrl(path);
+    const tool = toolFromHeaders(req.headers);
     const refuse = (status: number, reason: string, extra = ""): void => {
       if (projectId) logWs(projectId, started, scheme, host, red, status, "blocked", reason);
       rawReply(socket, status, reason, extra);
@@ -705,7 +718,7 @@ function makeUpgradeHandler(scheme: "http" | "https") {
 
     let { verdict, target, selfBlocked } = await authorizeDestination(projectId, {
       host, path, method: "GET", port: ctx.connectPort ?? 443, scheme,
-      protocol: "ws", displayPath: red.path,
+      protocol: "ws", displayPath: red.path, ...(tool ? { tool } : {}),
     });
     // an approval that just created the rule leaves the verdict without it; fetch it
     if (verdict.decision === "allow" && !verdict.rule) {

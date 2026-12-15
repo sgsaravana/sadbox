@@ -719,6 +719,8 @@ dd .spinner { display: inline-block; vertical-align: -3px; margin-right: 4px; }
 /* a credential ask: the secret's name heads the card, full width */
 .approval-cred { flex-basis: 100%; color: var(--dim); font-size: 12px; }
 .approval-cred b { color: #f5b544; }
+.approval-who { flex-basis: 100%; color: var(--dim); font-size: 12px; word-break: break-word; }
+.approval-who b { color: #cbd5e1; font-family: ui-monospace, monospace; }
 .approval-actions .dur, .approval-actions button { padding: 5px 10px; font-size: 12px; }
 .approval-actions .dur { background: #0e0e15; color: var(--text); border: 1px solid var(--border); border-radius: 7px; }
 .badge {

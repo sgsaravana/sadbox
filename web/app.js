@@ -3930,7 +3930,8 @@ function pendingHtml() {
       : p.credential
       ? `<div class="approval-cred">🔑 sends <b>${escapeHtml(p.credential.name)}</b> to this host — allowing binds the secret to it</div>`
       : "";
-    return `<div class="approval${p.credential || p.fetch ? " cred" : ""}" data-aid="${p.id}">${cred}
+    const who = p.tool ? `<div class="approval-who">Requested by <b>${escapeHtml(p.tool)}</b></div>` : "";
+    return `<div class="approval${p.credential || p.fetch ? " cred" : ""}" data-aid="${p.id}">${cred}${who}
       <div class="approval-req">
         <span class="badge">${p.scheme}</span>${p.protocol === "ws" ? ` <span class="badge">ws</span>` : ""}
         <b>${escapeHtml(p.method)}</b>

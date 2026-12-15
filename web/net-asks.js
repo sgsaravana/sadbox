@@ -10,7 +10,7 @@
 (function () {
   const CSS = `
   #asks { position: fixed; top: 46px; right: 14px; z-index: 20; display: flex; flex-direction: column; gap: 10px;
-          width: min(430px, calc(100vw - 28px)); max-height: calc(100vh - 60px); overflow-y: auto; font: 13px system-ui; }
+          width: min(480px, calc(100vw - 28px)); max-height: calc(100vh - 60px); overflow-y: auto; font: 13px system-ui; }
   .ask { background: #14141c; color: #e6e6ef; border: 1px solid #f5b544; border-radius: 10px; padding: 12px 14px;
          box-shadow: 0 10px 34px #000c; animation: ask-in .16s ease; }
   @keyframes ask-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
@@ -48,10 +48,11 @@
         const opts = DURATIONS.filter(([v]) => !(p.credential && v === "forever"))
           .map(([v, l]) => `<button class="durbtn" data-act="allow" data-duration="${v}" title="Allow ${v === "once" ? "just this request" : "for " + l}">${l}</button>`).join("");
         // a credential ask: the request carries a proxy secret's placeholder to a host it isn't bound to
+        const who = p.tool ? `<b>${esc(p.tool)}</b>` : "A program in the VM";
         const head = p.credential ? `🔑 Secret requested` : `⚠ Network request blocked`;
         const note = p.credential
-          ? `A program in the VM wants to send <b>${esc(p.credential.name)}</b> to this host. Allowing binds the secret to it for that long.`
-          : `A program in the VM is waiting. Allowing covers every request from this project to this host.`;
+          ? `${who} wants to send <b>${esc(p.credential.name)}</b> to this host. Allowing binds the secret to it for that long.`
+          : `${who} is waiting. Allowing covers every request from this project to this host.`;
         const always = p.credential ? ""
           : `<button class="always" data-act="block" title="Add a permanent block rule for this host">always block</button>`;
         return `<div class="ask" data-id="${p.id}">

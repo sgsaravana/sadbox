@@ -39,6 +39,7 @@ export interface RequestEntry {
 export interface PendingView {
   id: string; projectId: string; host: string; method: string; scheme: string; path: string; ts: number;
   protocol: "http" | "ws";        // ws: an outbound WebSocket handshake
+  tool?: string;                   // the requesting program, from its User-Agent
   expiresAt: number; // when the held request is denied if nobody answers
   credential?: { name: string }; // set when the question is "send this secret to this host?"
   fetch?: { name: string };      // set when the question is "may this VM read this vault item?"
