@@ -13,6 +13,7 @@
   const ATTR = "data-tip";
   let tip = null;
   let active = null;
+  let pinned = null;
 
   function makeTip() {
     if (tip) return tip;
@@ -103,6 +104,7 @@
   });
 
   function hide() {
+    pinned = null;
     active = null;
     if (tip) tip.hidden = true;
   }
@@ -152,6 +154,7 @@
   document.addEventListener("pointerout", (e) => {
     const el = owner(e.target);
     if (!el || el.contains(e.relatedTarget)) return;
+    if (pinned === el) return; // click-opened: stays until clicked again or elsewhere
     hide();
   });
   document.addEventListener("focusin", (e) => {
@@ -159,7 +162,19 @@
     if (el) show(el);
   });
   document.addEventListener("focusout", hide);
-  document.addEventListener("click", hide, true);
+  // A click toggles a persistent bubble on controls marked data-tip-click
+  // (touch screens have no hover); any other click dismisses it.
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest?.(`[${ATTR}][data-tip-click]`);
+    if (el && !el.matches(":disabled") && !el.closest(".menu-wrap")) {
+      if (pinned === el) { hide(); return; }
+      show(el);
+      pinned = el;
+      return;
+    }
+    hide();
+  }, true);
+  addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
   addEventListener("scroll", hide, true);
   addEventListener("resize", hide);
 })();

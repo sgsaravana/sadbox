@@ -1511,16 +1511,20 @@ async function loadCreateApps() {
   try {
     appCatalogCache ??= (await api("/api/apps")).apps;
     el.innerHTML = appCatalogCache.length ? appCatalogCache.map((a) => `
-      <label>
-        <input type="checkbox" name="optionalApp" value="${escapeHtml(a.id)}">
-        <span class="app-text"><b>${escapeHtml(a.label)}</b>${appSize(a)}
-          <div class="hint">${escapeHtml(a.summary || "")}${a.note ? ` ${escapeHtml(a.note)}` : ""}</div></span>
-      </label>`).join("") : `<span class="hint">none available</span>`;
+      <div class="app-choice">
+        <input type="checkbox" id="create-app-${escapeHtml(a.id)}" name="optionalApp" value="${escapeHtml(a.id)}">
+        <label for="create-app-${escapeHtml(a.id)}"><b>${escapeHtml(a.label)}</b>${appSize(a)}
+          <span class="app-short">${escapeHtml(a.summary || "")}</span></label>
+        ${appInfo(a)}
+      </div>`).join("") : `<span class="hint">none available</span>`;
   } catch (e) {
     el.innerHTML = `<span class="hint">couldn't load (${escapeHtml(e.message)})</span>`;
   }
 }
 const appSize = (a) => a.approxMB ? ` <span class="hint">· about ${a.approxMB >= 1024 ? (a.approxMB / 1024).toFixed(1) + " GB" : a.approxMB + " MB"}</span>` : "";
+const appInfo = (a) => a.description
+  ? `<button type="button" class="app-info" aria-label="About ${escapeHtml(a.label)}" data-tip="${escapeHtml(a.description)}" data-tip-click>i</button>`
+  : "";
 
 // show the folder fields or the git-clone fields based on the source-mode toggle;
 // only the visible source input is `required` (a required hidden field blocks submit)
@@ -3011,8 +3015,8 @@ function optionalAppsSection(d) {
         : `disabled title="${running ? "Another app change is in progress" : "Start the VM to change apps"}"`;
       const doing = busy?.action === "update" ? "Updating…" : busy?.action === "remove" ? "Removing…" : "Installing… — this can take a few minutes";
       return `<div class="app-row">
-        <div class="app-what"><b>${label}</b> <span class="hint">${escapeHtml(a.summary || "")}</span>
-          ${a.note ? `<div class="hint">${escapeHtml(a.note)}</div>` : ""}</div>
+        <div class="app-what"><div class="app-title"><b>${label}</b>
+          <span class="hint">${escapeHtml(a.summary || "")}</span>${appInfo(a)}</div></div>
         <div class="app-state">${thisBusy
           ? `<span class="spinner"></span> <span class="hint">${doing}</span>`
           : a.installed
