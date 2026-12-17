@@ -10,8 +10,8 @@ import { duringSetup } from "../net/setup";
 export interface OptionalApp {
   id: string;
   label: string;
-  summary: string;
-  note?: string;          // how to use it in a VM without a desktop
+  summary: string;        // short description shown beside the app's name
+  description: string;    // brief tooltip text behind the info icon
   packages: string[];     // apt packages installed as root
   binary: string;         // what "installed" means
   versionCmd: string;     // prints the version
@@ -41,8 +41,8 @@ export const OPTIONAL_APPS: OptionalApp[] = [
   {
     id: "blender",
     label: "Blender",
-    summary: "3D modelling, rendering, and video editing.",
-    note: "The VM has no desktop: use it from the terminal, for example `blender -b scene.blend -f 1`.",
+    summary: "3D modelling and rendering",
+    description: "Headless 3D modelling, rendering and video editing. Run from the terminal, e.g. blender -b scene.blend -f 1.",
     packages: ["blender"],
     binary: "blender",
     versionCmd: "blender --version",
@@ -51,8 +51,8 @@ export const OPTIONAL_APPS: OptionalApp[] = [
   {
     id: "docker",
     label: "Docker",
-    summary: "Docker Engine, CLI, Compose and Buildx for containers inside the VM.",
-    note: "The daemon starts with the VM. On kernels without Docker's bridge modules, run containers with --network=host (they share the VM's network, so port forwards and routes reach them).",
+    summary: "Containers, Compose and Buildx",
+    description: "Docker Engine, CLI, Compose and Buildx. The daemon starts with the VM; use --network=host where bridge networking is unavailable.",
     packages: ["docker.io", "docker-compose", "docker-buildx"],
     binary: "docker",
     versionCmd: "docker --version",
