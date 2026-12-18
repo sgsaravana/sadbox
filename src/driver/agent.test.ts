@@ -78,6 +78,38 @@ describe.skipIf(!go)("sadbox-agent client", () => {
     expect((await client.exec(["sh", "-c", `kill -0 ${pid} 2>/dev/null && echo alive || echo gone`])).stdout).toBe("gone\n");
   });
 
+  test("exec: closing a connection whose half-close is swallowed still kills the process", async () => {
+    // vfkit's vsock bridge does not forward a host half-close to the guest. A
+    // timeout that just destroys the host socket would leave the process and
+    // the guest connection alive; the signal frame is what actually ends it.
+    const proxySock = join(dir, "swallow.sock");
+    const open = new Set<net.Socket>();
+    const server = net.createServer((host) => {
+      const guest = net.connect(sock);
+      open.add(host); open.add(guest);
+      host.on("error", () => {}); guest.on("error", () => {});
+      host.on("data", (d) => guest.write(d));
+      guest.on("data", (d) => host.write(d));
+      host.on("close", () => open.delete(host));
+      guest.on("close", () => open.delete(guest));
+      // Deliberately no host end -> guest CloseWrite: vfkit cannot forward it.
+    }).listen(proxySock);
+    const pidFile = join(dir, "swallowed.pid");
+    try {
+      const viaBridge = agentClient(unixSocket(proxySock));
+      const r = await viaBridge.exec(["sh", "-c", `echo $$ > ${pidFile}; exec sleep 30`], { timeoutMs: 500 });
+      expect(r.exitCode).toBe(124);
+      expect(r.stderr).toMatch(/did not respond/);
+      await Bun.sleep(300);
+      const pid = (await Bun.file(pidFile).text()).trim();
+      expect((await client.exec(["sh", "-c", `kill -0 ${pid} 2>/dev/null && echo alive || echo gone`])).stdout).toBe("gone\n");
+    } finally {
+      for (const s of open) s.destroy();
+      server.close();
+      rmSync(proxySock, { force: true });
+    }
+  });
+
   test("exec: a background child holding stdout does not hang it", async () => {
     const t = Date.now();
     const r = await client.exec(["sh", "-c", "sleep 30 & echo started"]);

@@ -12,7 +12,7 @@ import { recordResourceSample, resourceSamples, RESOURCE_RANGE_MS } from "./reso
 import { publishState } from "./live";
 import { getSettings, validCpus, validMemoryMB } from "./settings";
 import { installGuestProxy, writeGuestNetEnv, openProjectSocket, closeProjectSocket, redialProjectSocket } from "../net/proxy";
-import { forgetGuestTools, startGuestRelay } from "../net/guest";
+import { forgetGuestTools, restartGuestRelay } from "../net/guest";
 import { forgetGuestBridge, warmGuestBridge } from "../net/bridge";
 import { purgeProjectNet } from "../net/rules";
 import { clearProjectApprovals } from "../net/approvals";
@@ -1542,7 +1542,7 @@ export async function startProject(id: string): Promise<ProjectRow> {
   if (before.state === "unknown") {
     throw new Error("this project's VM no longer exists — use Rebuild to recreate it from its source");
   }
-  const booted = before.state !== "running"; // this call really starts it
+  let booted = before.state !== "running"; // this call really starts it
   changing.add(id);
   db.query("UPDATE projects SET state = 'starting', error = NULL WHERE id = ?").run(id);
   publishState(id, "starting");
@@ -1552,6 +1552,14 @@ export async function startProject(id: string): Promise<ProjectRow> {
     // it. The CLI backend has no agent: poll it (a short ping, not a full
     // shell probe) until it answers (S-03).
     let up = await driver.ping(ref, 5_000).catch(() => false);
+    // The VMM says the VM is running, but its vsock listener is gone (a
+    // stuck vz vfkit, say): asks start() again, which replaces it rather than
+    // leaving a VM that reads as running yet cannot be reached.
+    if (!up && !booted && driver.name === "vz") {
+      await driver.start(ref);
+      booted = true;
+      up = await driver.ping(ref, 5_000).catch(() => false);
+    }
     if (!up && driver.name === "container") {
       for (let i = 0; i < 30 && !up; i++) {
         await Bun.sleep(500);
@@ -1563,8 +1571,11 @@ export async function startProject(id: string): Promise<ProjectRow> {
     const info = await driver.inspect(ref);
     if (info.isolated) {
       openProjectSocket(id);
-      await startGuestRelay(ref);
-      redialProjectSocket(id); // carriers dialed before the shutdown are dead
+      // Fresh relay and fresh carriers: on a repair of an already-running VM
+      // the old relay still holds idle carriers whose host ends were closed,
+      // and those would reset the next in-VM request.
+      await restartGuestRelay(ref);
+      redialProjectSocket(id);
     }
     void warmGuestBridge(ref); // A-02: the guest relay behind forwards/routes/links
     // Rewrite the proxy env for every start: a project created before a

@@ -154,6 +154,24 @@ describe.skipIf(!go)("the vz driver, with a stand-in VMM", () => {
     expect((await driver.exec(ref, ["echo", "back again"])).stdout).toBe("back again\n");
   }, 30_000);
 
+  test("a VMM whose REST answers but agent socket is gone is replaced", async () => {
+    const pidFile = join(config.dataDir, "vz", "vms", ref, "vfkit.pid");
+    const oldPid = Number(readFileSync(pidFile, "utf8").trim());
+    expect(pidAlive(oldPid)).toBe(true);
+    // what a dead vsock listener looks like: REST still says running, the
+    // agent socket refuses connections (editor/terminal/exec all fail)
+    const sockDir = createHash("sha256").update(ref).digest("hex").slice(0, 12);
+    rmSync(join(tmp, "run", sockDir, "agent.sock"), { force: true });
+
+    expect(await driver.ping(ref, 1_000)).toBe(false);
+    await driver.start(ref);
+
+    const newPid = Number(readFileSync(pidFile, "utf8").trim());
+    expect(newPid).not.toBe(oldPid);
+    expect(pidAlive(oldPid)).toBe(false);
+    expect((await driver.exec(ref, ["echo", "back again"])).stdout).toBe("back again\n");
+  }, 30_000);
+
   test("the host-dials-in socket reaches a socket in the guest", async () => {
     const echo = net.createServer((c) => c.pipe(c)).listen(guestSock());
     try {

@@ -24,7 +24,7 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { config, runDir } from "../config";
 import { perfCount, perfTime } from "../perf";
-import { guestToolsScript, noteGuestTools, relayStartScript, startGuestRelay } from "./guest";
+import { guestToolsScript, noteGuestTools, relayStartScript, restartGuestRelay, startGuestRelay } from "./guest";
 import { db } from "../db";
 import { logEvent } from "../db";
 import { getDriver } from "../driver";
@@ -947,7 +947,7 @@ function toLoopback(stream: net.Socket, port: number, ctx: Ctx, prefix?: Buffer)
 // request. Whatever arrives on a project's socket is that project — no guessing
 // from addresses — and since the host does the dialing, a supervisor restart
 // just means the pool is re-dialed.
-const CARRIERS = 8;
+const CARRIERS = config.guestRelayIdle;
 type Pool = { path: string; idle: Set<net.Socket>; dialing: number; failures: number; timer: ReturnType<typeof setTimeout> | null; stopped: boolean };
 const pools = new Map<string, Pool>();
 
@@ -1130,6 +1130,34 @@ export async function writeGuestNetEnv(ref: string, project?: GuestProject): Pro
     { stdin: new TextEncoder().encode(env) },
   );
   if (write.exitCode !== 0) throw new Error(`net.env write failed: ${write.stderr}`);
+}
+
+/** After a supervisor restart: the old process's carriers are gone from this
+ *  side but still sit idle in each VM's relay (vfkit does not forward the
+ *  close), ahead of the fresh ones this process dials. Restart the relay and
+ *  redial so in-VM programs see live carriers, not dead ones that reset their
+ *  connections. */
+export async function refreshGuestRelays(): Promise<void> {
+  const rows = db.query<{ id: string; name: string }, []>(
+    "SELECT id, name FROM projects WHERE state = 'running'").all();
+  let next = 0;
+  const worker = async () => {
+    for (;;) {
+      const row = rows[next++];
+      if (!row) return;
+      const ref = refFor(row.name);
+      try {
+        const info = await driver.inspect(ref);
+        if (info.state !== "running" || !info.isolated) continue;
+        await restartGuestRelay(ref, 5_000);
+        redialProjectSocket(row.id);
+      } catch (e) {
+        console.error(`⚠ ${ref}: could not refresh the guest proxy relay: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+  };
+  // A few at a time; one wedged VM must not delay the others.
+  await Promise.all(Array.from({ length: Math.min(3, rows.length) }, worker));
 }
 
 /** Read the first request line of a new client and hand the connection to the

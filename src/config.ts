@@ -43,6 +43,11 @@ export const config = {
   // carry the connection, so VMs without one keep the old `exec` bridge.
   // SADBOX_PERSISTENT_RELAY=0 forces the old path (the kill switch).
   persistentRelay: process.env.SADBOX_PERSISTENT_RELAY !== "0",
+  // Idle host-dialled carriers the guest relay keeps. The host keeps the same
+  // number; extra carriers (a previous supervisor's, after a restart) are
+  // evicted oldest-first by the guest, so a dead host end cannot poison the
+  // next program's request.
+  guestRelayIdle: envInt("SADBOX_PROXY_CARRIERS", 8, 1, 64),
   guestBridgeSocket: "/run/sadbox/bridge.sock",
   guestBridgeMax: envInt("SADBOX_PERSISTENT_RELAY_MAX", 256, 8, 4096),
   // the Go guest agent baked into the macOS base image (A-01): the host talks
