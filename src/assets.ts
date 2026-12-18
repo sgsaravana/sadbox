@@ -16,6 +16,7 @@ import appJs from "../web/app.js" with { type: "file" };
 import tipsJs from "../web/tips.js" with { type: "file" };
 import styleCss from "../web/style.css" with { type: "file" };
 import netAsksJs from "../web/net-asks.js" with { type: "file" };
+import dialogsJs from "../web/dialogs.js" with { type: "file" };
 import notificationsJs from "../web/notifications.js" with { type: "file" };
 import vmWarnJs from "../web/vm-warn.js" with { type: "file" };
 import xtermJs from "../node_modules/@xterm/xterm/lib/xterm.js" with { type: "file" };
@@ -116,6 +117,7 @@ export const staticRoutes: Record<string, [string, string]> = {
   "/favicon.png": [faviconPng, "image/png"],
   "/apple-touch-icon.png": [appleTouchIcon, "image/png"],
   "/net-asks.js": [netAsksJs, "text/javascript"],
+  "/dialogs.js": [dialogsJs, "text/javascript"],
   "/notifications.js": [notificationsJs, "text/javascript"],
   "/vm-warn.js": [vmWarnJs, "text/javascript"],
   "/vendor/xterm.js": [xtermJs, "text/javascript"],
