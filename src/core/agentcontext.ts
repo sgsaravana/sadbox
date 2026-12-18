@@ -186,9 +186,11 @@ function readOmp(root: string, now: number): AgentContext | null {
   const base = basename(file.path, ".jsonl");
   let id = base.includes("_") ? base.slice(base.lastIndexOf("_") + 1) : base;
   let title = "";
+  let model: string | null = null;
   for (const line of jsonLines(readHead(file.path))) {
     if (!isObj(line)) continue;
     if (!title && line.type === "title" && typeof line.title === "string") title = cleanTitle(line.title);
+    if (line.type === "model_change" && typeof line.model === "string") model = line.model;
     if (line.type === "session") {
       if (typeof line.title === "string" && !title) title = cleanTitle(line.title);
       if (!SAFE_ID.test(id) && typeof line.id === "string") id = line.id;
@@ -196,7 +198,6 @@ function readOmp(root: string, now: number): AgentContext | null {
   }
 
   let tokens = 0;
-  let model: string | null = null;
   for (const line of jsonLines(readTail(file.path))) {
     if (!isObj(line)) continue;
     if (line.type === "model_change" && typeof line.model === "string") { model = line.model; continue; }

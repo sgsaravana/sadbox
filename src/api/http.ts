@@ -398,9 +398,10 @@ export function startServer() {
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/agent-context\/compact$/);
         if (m && req.method === "POST") {
-          const b = await req.json().catch(() => ({}));
+          const b: unknown = await req.json().catch(() => ({}));
+          const body = b && typeof b === "object" ? b as Record<string, unknown> : {};
           try {
-            return json(await compactAgentContext(m[1], (b as { tool?: unknown }).tool, (b as { sessionId?: unknown }).sessionId));
+            return json(await compactAgentContext(m[1], body.tool, body.sessionId));
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             return json({ error: msg }, /not found in this project/.test(msg) ? 404 : 400);
