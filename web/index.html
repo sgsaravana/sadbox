@@ -525,6 +525,8 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
           <button type="button" class="net-tab seg-tab on" role="tab" aria-selected="true"
             aria-controls="settings-panel-defaults" data-settings-tab="defaults">Defaults</button>
           <button type="button" class="net-tab seg-tab" role="tab" aria-selected="false"
+            aria-controls="settings-panel-notifications" data-settings-tab="notifications">Notifications</button>
+          <button type="button" class="net-tab seg-tab" role="tab" aria-selected="false"
             aria-controls="settings-panel-features" data-settings-tab="features">Features</button>
           <button type="button" class="net-tab seg-tab" role="tab" aria-selected="false"
             aria-controls="settings-panel-base-image" data-settings-tab="base-image">Base image</button>
@@ -555,6 +557,29 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
             <div class="row">
               <button type="submit" class="primary">Save</button>
               <span id="settings-status" class="hint"></span>
+            </div>
+          </form>
+        </div>
+
+        <div class="panel settings-panel" id="settings-panel-notifications" role="tabpanel" data-settings-panel="notifications" hidden>
+          <h2>Notifications</h2>
+          <p class="hint">Browser notifications with a sound when an agent or VM is waiting for your approval and this
+            browser is not active. Each project inherits these defaults unless you override them on its detail page.</p>
+          <form id="notifications-form">
+            <label class="hint settings-check">
+              <input name="notificationsEnabled" type="checkbox">
+              Enable browser notifications
+            </label>
+            <label class="hint settings-check">
+              <input name="notificationSound" type="checkbox">
+              Play a sound with notifications
+            </label>
+            <div class="notify-permission" id="settings-notify-permission" data-notify-permission></div>
+            <div class="row">
+              <button type="submit" class="primary">Save</button>
+              <button type="button" id="notifications-test">Test notification</button>
+              <button type="button" id="notifications-test-sound">Test sound</button>
+              <span id="notifications-status" class="hint"></span>
             </div>
           </form>
         </div>
@@ -803,6 +828,7 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
     </div>
   </dialog>
   <script src="/tips.js"></script>
+  <script src="/notifications.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

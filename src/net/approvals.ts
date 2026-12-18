@@ -40,6 +40,26 @@ interface Pending {
 const byId = new Map<string, Pending>();
 const byKey = new Map<string, Pending>(); // `${projectId}|${host}`, + `|cred:${secretId}` / `|fetch:${secretId}`
 
+// App-wide listeners (the notification stream): unlike the per-project proxy
+// feed, these hear about approvals in every project, even when no project page
+// is open. A pending request is announced once when it is created (coalesced
+// requests share it), and resolved once when it is answered or times out.
+export type ApprovalEvent =
+  | { type: "pending"; projectId: string; pending: PendingView }
+  | { type: "pending-resolved"; projectId: string; id: string; action: string; reason?: string };
+
+type ApprovalListener = (ev: ApprovalEvent) => void;
+const allListeners = new Set<ApprovalListener>();
+
+export function subscribeApprovals(fn: ApprovalListener): () => void {
+  allListeners.add(fn);
+  return () => { allListeners.delete(fn); };
+}
+
+function publishAll(ev: ApprovalEvent): void {
+  for (const fn of [...allListeners]) { try { fn(ev); } catch {} }
+}
+
 const keyOf = (p: {
   projectId: string; host: string; protocol?: "http" | "ws";
   credential?: { secretId: string }; fetch?: { secretId: string };
@@ -86,7 +106,9 @@ export function requestApproval(desc: {
     p = created;
     byId.set(id, created);
     byKey.set(key, created);
-    publish(desc.projectId, { type: "pending", pending: view(created) });
+    const v = view(created);
+    publish(desc.projectId, { type: "pending", pending: v });
+    publishAll({ type: "pending", projectId: desc.projectId, pending: v });
   }
   return new Promise<Decision>((res) => p!.waiters.push(res));
 }
@@ -161,6 +183,7 @@ function finish(id: string, action: Decision, duration?: string, reason?: string
 
   for (const w of p.waiters) { try { w(action); } catch {} }
   publish(p.projectId, { type: "pending-resolved", id, action, reason });
+  publishAll({ type: "pending-resolved", projectId: p.projectId, id, action, reason });
   return true;
 }
 

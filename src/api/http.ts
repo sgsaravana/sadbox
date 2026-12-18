@@ -15,6 +15,7 @@ import { pushProject } from "../core/push";
 import { invalidateGuestProbe } from "../core/probecache";
 import { terminalLinks } from "../core/links";
 import { getSettings, updateSettings } from "../core/settings";
+import { notificationsConfig, projectNotificationsView, setProjectNotifications } from "../core/notifications";
 import { flagsView, setFlag, wsEgressEnabled } from "../core/flags";
 import { baseImageToolchain } from "../core/toolchain";
 import { latestToolVersions, updateTool } from "../core/toolupdates";
@@ -28,7 +29,7 @@ import { createRule, deleteRule, isVaultRule, listRules, moveRule, createHeaderR
 import { isCutOff, setCutoff } from "../net/cutoff";
 import { setWsGrant, wsGrantUntil } from "../net/wsgrant";
 import { closeProjectSockets, socketsOf } from "../net/wsregistry";
-import { clearProjectApprovals, resolveApproval, listPending, pendingCounts } from "../net/approvals";
+import { clearProjectApprovals, resolveApproval, listPending, pendingCounts, subscribeApprovals } from "../net/approvals";
 import { hostSummary, recentRequests, requestsBefore, subscribe } from "../net/events";
 import { liveSubscribers, publishLive, subscribeLive } from "../core/live";
 import { caCertPem } from "../net/ca";
@@ -175,6 +176,39 @@ function liveStream(projectId: string): Response {
       if (hb) clearInterval(hb);
       if (liveSubscribers(projectId) === 0) stopLiveSampler(projectId);
     },
+  });
+  return new Response(stream, {
+    headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
+  });
+}
+
+/** App-wide approval stream for browser notifications: approvals from every
+ *  project, so a page can notify the user even when no project page is open. */
+function notificationsStream(): Response {
+  const enc = new TextEncoder();
+  let unsub = () => {};
+  let hb: ReturnType<typeof setInterval> | null = null;
+  const stream = new ReadableStream({
+    start(controller) {
+      const send = (obj: unknown) => {
+        try { controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`)); } catch {}
+      };
+      const names = Object.fromEntries(listProjects().map((p) => [p.id, p.name]));
+      send({
+        type: "snapshot",
+        pending: listPending().map((p) => ({ ...p, projectName: names[p.projectId] ?? p.projectId })),
+        projects: names,
+      });
+      unsub = subscribeApprovals((ev) => {
+        if (ev.type === "pending") {
+          send({ ...ev, projectName: getProject(ev.projectId)?.name ?? ev.projectId });
+        } else {
+          send(ev);
+        }
+      });
+      hb = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch {} }, 25_000);
+    },
+    cancel() { unsub(); if (hb) clearInterval(hb); },
   });
   return new Response(stream, {
     headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
@@ -548,6 +582,22 @@ export function startServer() {
           h.close("revoked");
           return json({ ok: true });
         }
+        // per-project browser notification overrides (null = inherit app-wide)
+        m = p.match(/^\/api\/projects\/([\w-]+)\/notifications$/);
+        if (m && req.method === "GET") {
+          const view = projectNotificationsView(m[1]);
+          return view ? json(view) : json({ error: "project not found" }, 404);
+        }
+        if (m && (req.method === "PUT" || req.method === "PATCH")) {
+          const b = await req.json().catch(() => ({}));
+          try {
+            setProjectNotifications(m[1], { enabled: b.enabled, sound: b.sound });
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            return json({ error: msg }, /project not found/.test(msg) ? 404 : 400);
+          }
+          return json(projectNotificationsView(m[1]));
+        }
         m = p.match(/^\/api\/projects\/([\w-]+)\/net\/headers$/);
         if (m && req.method === "GET") return json(listHeaderRules(m[1]));
         if (m && req.method === "POST") {
@@ -780,8 +830,15 @@ export function startServer() {
           const next = updateSettings({
             defaultCpus: b.defaultCpus, defaultMemoryMB: b.defaultMemoryMB, defaultDiskGB: b.defaultDiskGB,
             baseTools: b.baseTools, restoreWorkspace: b.restoreWorkspace, resumeAgents: b.resumeAgents,
+            notificationsEnabled: b.notificationsEnabled, notificationSound: b.notificationSound,
           });
           return json({ ...next, flags: flagsView() });
+        }
+        if (p === "/api/notifications" && req.method === "GET") {
+          return json(notificationsConfig());
+        }
+        if (p === "/api/notifications/stream" && req.method === "GET") {
+          return notificationsStream();
         }
 
         // ---- vault ----

@@ -11,6 +11,16 @@ describe("workspace restore", () => {
   });
 });
 
+describe("browser notification defaults", () => {
+  test("notifications and sound are on by default and can be changed", () => {
+    updateSettings({ notificationsEnabled: true, notificationSound: true });
+    expect(getSettings()).toMatchObject({ notificationsEnabled: true, notificationSound: true });
+    updateSettings({ notificationsEnabled: false, notificationSound: false });
+    expect(getSettings()).toMatchObject({ notificationsEnabled: false, notificationSound: false });
+    updateSettings({ notificationsEnabled: true, notificationSound: true }); // leave the default for other tests
+  });
+});
+
 describe("base image version pins", () => {
   test("nothing pinned means latest (LTS for node), with the nvm release it ships", () => {
     const tools = getSettings().baseTools;

@@ -74,7 +74,7 @@ if (refsOldTable("secrets") || refsOldTable("project_secrets")) {
 // Bump when createSchema() gains a table, column or index. An existing
 // database then applies the DDL once and records it in PRAGMA user_version,
 // so every later start pays a single PRAGMA read instead of ~30 statements.
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 const schemaVersion = db.query<{ user_version: number }, []>("PRAGMA user_version")
   .get()?.user_version ?? 0;
 
@@ -129,7 +129,11 @@ function createSchema(): void {
     ["optional_apps", "optional_apps TEXT NOT NULL DEFAULT '[]'"],
     // ws_egress_until: epoch ms of a project's outbound-WebSocket grant (NULL = off;
     // core/net/wsgrant.ts). Absolute, capped, and set from the host only.
-    ["ws_egress_until", "ws_egress_until INTEGER"]]) {
+    ["ws_egress_until", "ws_egress_until INTEGER"],
+    // browser notification overrides per project (NULL = inherit the app-wide
+    // default; core/notifications.ts): 1 = on, 0 = off/muted
+    ["notify_enabled", "notify_enabled INTEGER"],
+    ["notify_sound", "notify_sound INTEGER"]]) {
     const has = db.query<{ name: string }, []>("PRAGMA table_info(projects)").all().some((c) => c.name === col);
     if (!has) db.run(`ALTER TABLE projects ADD COLUMN ${ddl}`);
   }
