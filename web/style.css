@@ -214,13 +214,13 @@ pre.result {
 .input-with-btn { margin-top: 3px; }
 .input-with-btn input { flex: 1; margin: 0; }
 
-dialog#picker, dialog#psec, dialog#gitremote, dialog#vitem, dialog#sessions-dialog, dialog#destroy-progress {
+dialog#picker, dialog#psec, dialog#gitremote, dialog#vitem, dialog#sessions-dialog, dialog#notifications-dialog, dialog#destroy-progress {
   background: var(--panel); color: var(--text);
   border: 1px solid var(--border); border-radius: 12px;
   width: min(560px, 90vw); padding: 16px 18px;
 }
 dialog#picker::backdrop, dialog#psec::backdrop, dialog#gitremote::backdrop, dialog#vitem::backdrop,
-dialog#sessions-dialog::backdrop, dialog#destroy-progress::backdrop { background: rgba(0, 0, 0, 0.6); }
+dialog#sessions-dialog::backdrop, dialog#notifications-dialog::backdrop, dialog#destroy-progress::backdrop { background: rgba(0, 0, 0, 0.6); }
 /* a modal scrolls itself; the page behind it must not move (iOS included) */
 dialog { overscroll-behavior: contain; }
 html.modal-open, body.modal-open { overflow: hidden; }
@@ -567,6 +567,10 @@ button.mini.eye { margin-left: 0; }
   body.nav-rail .nav-badge { display: none; }
 }
 
+/* icon-only action button in the project detail header */
+button.notify-btn { display: inline-flex; align-items: center; justify-content: center; padding: 5px 8px; }
+button.notify-btn .ico { margin-right: 0; }
+
 /* settings: one card at a time, chosen from a tab strip */
 .settings-tabs { margin: 4px 0 14px; }
 /* settings: fields on one line */
@@ -582,13 +586,10 @@ button.mini.eye { margin-left: 0; }
 .notify-permission .notify-perm-text.granted { color: var(--ok); }
 .notify-permission .notify-perm-text.denied { color: var(--bad); }
 .notify-permission .mini { margin-left: 0; }
-.notify-panel { margin-top: 16px; }
-.notify-panel .net-head { margin-bottom: 10px; }
-.notify-grid { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 8px; }
-.notify-grid label { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 12px; color: var(--dim); }
-.notify-grid select { padding: 6px 8px; background: #0e0e15; color: var(--text);
-  border: 1px solid var(--border); border-radius: 7px; font-size: 12px; min-width: 190px; }
-.notify-effective { margin-bottom: 10px; }
+#notifications-dialog select { display: block; width: 100%; margin-top: 4px; padding: 7px 9px;
+  background: #0e0e15; color: var(--text); border: 1px solid var(--border); border-radius: 7px; font-size: 13px; }
+.notify-effective { margin: 4px 0 10px; }
+.notify-dialog-actions { display: inline-flex; align-items: center; gap: 8px; }
 /* Settings → Features: one capability per row */
 .flag-row { display: flex; align-items: flex-start; gap: 10px; padding: 11px 0; margin: 0;
   border-bottom: 1px solid var(--border); cursor: pointer; }
@@ -673,12 +674,14 @@ button.tone-create { background: #173247; border-color: #2f6b8a; color: #d6efff;
 button.tone-connect { background: #1a2a3a; border-color: #3b5b8a; color: #dbe4ff; }
 button.tone-change { background: #1a2030; border-color: #3b4a6a; color: #cdd7f2; }
 button.tone-restore { background: #2f2616; border-color: #6b5a2a; color: #f0dcae; }
+button.tone-notify { background: #3a2f1d; border-color: #7a6337; color: #f5c86a; }
 button.tone-danger { background: #3a1c22; border-color: #6b2f3a; color: #ffd6dc; }
 button.tone-start { background: #1d5c42; border-color: #2f9a6d; color: #eafff5; }
 button.tone-create:hover { border-color: #4c9bc2; }
 button.tone-connect:hover { border-color: #5b8cff; }
 button.tone-change:hover { border-color: #6b8ac2; }
 button.tone-restore:hover { border-color: #b99745; }
+button.tone-notify:hover { border-color: #f5b544; background: #46381f; }
 button.tone-danger:hover { border-color: #b04a5c; }
 button.tone-start:hover { border-color: #44c58d; background: #226a4c; }
 dd .spinner { display: inline-block; vertical-align: -3px; margin-right: 4px; }
@@ -1037,7 +1040,7 @@ table.net-log tr:hover td.rowact .mini, table.net-log td.rowact .mini:focus-visi
 
   .seg { max-width: 100%; }
 
-  dialog#picker, dialog#psec, dialog#gitremote, dialog#vitem, dialog#sessions-dialog, dialog#destroy-progress {
+  dialog#picker, dialog#psec, dialog#gitremote, dialog#vitem, dialog#sessions-dialog, dialog#notifications-dialog, dialog#destroy-progress {
     width: calc(100vw - 20px); max-width: 560px;
     max-height: calc(100vh - 24px); overflow-y: auto; padding: 14px;
   }
