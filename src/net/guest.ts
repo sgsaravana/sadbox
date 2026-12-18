@@ -24,6 +24,7 @@ const driver = getDriver();
 
 const RELAY_JS = `const net = require("node:net"), fs = require("node:fs"), path = require("node:path");
 const [port, sock] = [Number(process.argv[2]), process.argv[3]];
+const maxIdle = Math.max(1, Number(process.argv[4]) || 8);
 const carriers = [], waiting = [];
 const drop = (list, x) => { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); };
 
@@ -45,9 +46,20 @@ function pair() {
 
 fs.mkdirSync(path.dirname(sock), { recursive: true });
 try { fs.unlinkSync(sock); } catch {}
+// A supervisor that restarts leaves its old carriers in this list: the host
+// closed its unix ends, but vfkit's vsock bridge does not forward a half-close
+// to the guest, so these sockets never see EOF. The new supervisor dials a
+// fresh set; keep at most maxIdle idle carriers and drop the oldest, which
+// closes them from the guest side and frees the stale bridge too.
+function trimIdle() {
+  while (carriers.length > maxIdle) {
+    const u = carriers.shift();
+    try { u.destroy(); } catch (e) {}
+  }
+}
 net.createServer((u) => {                       // a carrier, dialed in by the host
   u.on("error", () => {}); u.on("close", () => drop(carriers, u));
-  carriers.push(u); pair();
+  carriers.push(u); pair(); trimIdle();
 }).listen(sock);
 
 net.createServer((c) => {                       // a program in this VM
@@ -244,9 +256,9 @@ export function guestToolsScript(): string {
   );
 }
 
-export async function ensureGuestTools(ref: string): Promise<void> {
+export async function ensureGuestTools(ref: string, timeoutMs?: number): Promise<void> {
   if (installed.has(ref)) return;
-  const r = await driver.exec(ref, ["sh", "-c", guestToolsScript()], { user: "root" });
+  const r = await driver.exec(ref, ["sh", "-c", guestToolsScript()], { user: "root", timeoutMs });
   if (r.exitCode !== 0) throw new Error(`could not install guest tools: ${r.stderr.trim()}`);
   noteGuestTools(ref);
 }
@@ -261,23 +273,56 @@ export const forgetGuestTools = (ref: string) => { installed.delete(ref); };
 
 /** Start the proxy relay in a network-less VM, unless it is already running.
  *  Runs as root so the agent's own processes cannot take its place by accident. */
-/** The relay start as a shell script (bash; the caller picks the shell). */
-export function relayStartScript(): string {
+/** The relay start/restart as a shell script (bash; the caller picks the shell). */
+function relayRunScript(restart: boolean): string {
+  const sock = config.guestCarrierSocket, pid = `${sock}.pid`;
+  // Stop whatever relay is running. The pidfile covers current relays; the
+  // command-line match covers one started before the pidfile existed (an
+  // upgrade across a supervisor restart), anchored so this shell cannot match.
+  const stop =
+    `p=$(cat ${pid} 2>/dev/null); ` +
+    `if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then ` +
+    `  kill "$p" 2>/dev/null; ` +
+    `  for i in $(seq 40); do kill -0 "$p" 2>/dev/null || break; sleep 0.05; done; ` +
+    `  kill -9 "$p" 2>/dev/null; ` +
+    `fi; ` +
+    `if command -v pkill >/dev/null 2>&1; then pkill -f "^${config.guestBun} ${relayPath} " 2>/dev/null || true; fi; ` +
+    `rm -f ${sock} ${pid}; `;
+  const start =
+    // the child records its own pid, so the pidfile is the Bun process the
+    // host will be talking to (setsid's pid is not necessarily that one)
+    `setsid sh -c 'echo $$ > ${pid}; exec ${config.guestBun} ${relayPath} ${config.guestProxyPort} ${sock} ${config.guestRelayIdle}' </dev/null >/dev/null 2>&1 & ` +
+    `for i in $(seq 50); do [ -S ${sock} ] && exit 0; sleep 0.1; done; ` +
+    `echo "relay did not start listening" >&2; exit 1`;
   // "Is it running" = "is the port answering" (matching on the process list
   // would match this very command line). Then wait until it accepts
   // connections — the caller uses it at once.
   return (
     `up() { (exec 3<>/dev/tcp/127.0.0.1/${config.guestProxyPort}) 2>/dev/null; }; ` +
-    `up || (setsid nohup ${config.guestBun} ${relayPath} ${config.guestProxyPort} ${config.guestCarrierSocket} >/dev/null 2>&1 &); ` +
-    `for i in $(seq 50); do up && exit 0; sleep 0.1; done; ` +
-    `echo "relay did not start listening" >&2; exit 1`
+    (restart ? stop : `if up; then exit 0; fi; ${stop}`) + start
   );
+}
+
+export function relayStartScript(): string {
+  return relayRunScript(false);
+}
+
+export function relayRestartScript(): string {
+  return relayRunScript(true);
 }
 
 export async function startGuestRelay(ref: string): Promise<void> {
   await ensureGuestTools(ref);
   const r = await driver.exec(ref, ["bash", "-c", relayStartScript()], { user: "root" });
   if (r.exitCode !== 0) throw new Error(`could not start the proxy relay in the VM: ${r.stderr.trim()}`);
+}
+
+/** Kill the VM's proxy relay and start it again from the current script, so a
+ *  supervisor restart does not leave dead carriers in front of the fresh ones. */
+export async function restartGuestRelay(ref: string, timeoutMs?: number): Promise<void> {
+  await ensureGuestTools(ref, timeoutMs);
+  const r = await driver.exec(ref, ["bash", "-c", relayRestartScript()], { user: "root", timeoutMs });
+  if (r.exitCode !== 0) throw new Error(`could not restart the proxy relay in the VM: ${r.stderr.trim()}`);
 }
 
 /** Shell command that bridges stdin/stdout to a port on the guest's loopback. */

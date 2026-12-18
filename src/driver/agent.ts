@@ -152,8 +152,14 @@ class Exec {
   private sock: net.Socket | null = null;
   private queue: Buffer[] = [];
   private closed = false;
-  private settle!: (e: ExecEnd) => void;
-  readonly done = new Promise<ExecEnd>((r) => (this.settle = r));
+  private settled = false;
+  private finish!: (e: ExecEnd) => void;
+  readonly done = new Promise<ExecEnd>((r) => (this.finish = r));
+  private settle(e: ExecEnd) {
+    if (this.settled) return;
+    this.settled = true;
+    this.finish(e);
+  }
   /** The connection once the request is sent, or null if there will be none. */
   private readonly connected: Promise<net.Socket | null>;
 
@@ -221,10 +227,24 @@ class Exec {
 
   end() { this.send(frame(F.stdinEOF)); }
   resize(cols: number, rows: number) { this.send(jframe(F.resize, { cols, rows })); }
-  /** Hang up; the agent kills the process group. */
+  /** Hang up; the agent kills the process group. A host-side half-close is
+   *  not forwarded by vfkit's vsock bridge, so destroy() alone leaves the
+   *  guest process (and the bridge's connection) alive; send the signal the
+   *  agent already understands first, and only then close. */
   close() {
+    if (this.closed) return;
     this.closed = true;
-    this.sock?.destroy();
+    const s = this.sock;
+    if (s && !this.settled) {
+      try {
+        s.end(frame(F.signal, new Uint8Array([9]))); // SIGKILL the process group
+      } catch { s.destroy(); }
+      // If the guest could not take the signal, still release this side's fd.
+      const timer = setTimeout(() => s.destroy(), 2_000);
+      timer.unref?.();
+    } else {
+      s?.destroy();
+    }
     this.settle({ code: -1, signal: 0, error: "closed" });
   }
 }

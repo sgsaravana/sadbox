@@ -15,7 +15,7 @@ function sharingNote(): string {
   return "· virtiofsd not found — agent history stays in each VM (install the virtiofsd package to keep it here)";
 }
 import { startServer } from "./api/http";
-import { startProxy } from "./net/proxy";
+import { refreshGuestRelays, startProxy } from "./net/proxy";
 import { startLoginLoop } from "./core/logins";
 import { startWorkspaceLoop } from "./core/workspace";
 import { join } from "path";
@@ -345,6 +345,11 @@ export async function main(argv: string[]) {
       } else {
         console.log("⚠ sign-in is OFF (SADBOX_AUTH=off): anyone who can reach this port controls every VM");
       }
+      // A supervisor restart leaves each running VM's proxy relay holding the
+      // previous process's dead carriers. Replace them before the API serves
+      // requests, so in-VM programs (an agent working in a terminal) do not
+      // see reset connections on their first request after a reload.
+      await refreshGuestRelays();
       startServer();
       // egress proxy for the VMs; runs alongside the API. Non-fatal if it can't
       // start (e.g. openssl missing) — the UI/API still work, egress just isn't

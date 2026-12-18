@@ -341,8 +341,13 @@ export const vzDriver: ProjectDriver = {
     restore();
     if (!readSpec(ref)) throw new Error(`no VM ${ref}`);
     // vfkit's REST socket can be gone or wedged while its process still holds
-    // the disk: give it a slower second chance, then let boot() clear it
-    if (await isRunning(ref, 5_000)) return;
+    // the disk: give it a slower second chance, then let boot() clear it.
+    // The REST API can also answer while the agent socket is gone (vfkit's
+    // vsock listener lost/wedged): that VM reads as running but every exec,
+    // terminal and editor call fails with ECONNREFUSED, so replace the VMM.
+    if (await isRunning(ref, 5_000)) {
+      if (await client(ref).ping(3_000).then(() => true, () => false)) return;
+    }
     const spec = readSpec(ref)!;
     if (spec.socket && !bridges.has(ref)) openBridge(ref, spec.socket);
     await boot(ref);
