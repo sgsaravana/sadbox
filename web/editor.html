@@ -281,6 +281,7 @@
   <script src="/vm-warn.js"></script>
   <script src="/agent-context.js"></script>
   <script src="/tips.js"></script>
+  <script src="/dialogs.js"></script>
   <script>
     // Deferred, so the page paints before Ace arrives; DOMContentLoaded fires
     // after every deferred script, so `ace` is available here.
@@ -499,13 +500,17 @@
       renderCommit();
       flash(...done);
     }
-    function discard(paths) {
+    async function discard(paths) {
       const what = paths === "all" ? "ALL uncommitted changes in the workdir" : `the changes to ${paths.join(", ")}`;
-      if (!confirm(`Discard ${what}?\n\nChanged files go back to the last commit and new files are deleted. This cannot be undone.`)) return;
+      if (!(await sadboxConfirm(`Discard ${what}?\n\nChanged files go back to the last commit and new files are deleted. This cannot be undone.`, {
+        title: "Discard changes", confirmText: "Discard", danger: true,
+      }))) return;
       gitAction(() => api("/files/discard", { method: "POST", body: { paths } }), paths === "all" ? "Discarded all changes" : `Discarded ${paths.map(base).join(", ")}`, paths);
     }
     async function stashAll() {
-      const message = prompt("Stash every uncommitted change (new files too) and go back to the last commit.\n\nA note to recognise it by (optional):", "");
+      const message = await sadboxPrompt("Stash every uncommitted change (new files too) and go back to the last commit.\n\nA note to recognise it by (optional):", {
+        title: "Stash changes", inputLabel: "Note for this stash (optional)", placeholder: "what is in this stash",
+      });
       if (message === null) return;
       for (const t of tabs) if (t.dirty) { await save(t); if (t.dirty) return; } // unsaved edits belong in the stash
       gitAction(() => api("/files/stash", { method: "POST", body: { action: "push", message } }), "Stashed", null);
@@ -516,12 +521,14 @@
       const b = e.target.closest("[data-discard]");
       if (b) { e.preventDefault(); discard([b.dataset.discard]); }
     });
-    $("#cm-stashes").addEventListener("click", (e) => {
+    $("#cm-stashes").addEventListener("click", async (e) => {
       const pop = e.target.closest("[data-pop]"), drop = e.target.closest("[data-drop]");
       if (pop) {
         if (tabs.some((t) => t.dirty)) return flash("Save the files with unsaved edits before bringing a stash back", "bad");
         gitAction(() => api("/files/stash", { method: "POST", body: { action: "pop", index: +pop.dataset.pop } }), "Stash brought back", null);
-      } else if (drop && confirm("Delete this stash? The changes in it are lost.")) {
+      } else if (drop && await sadboxConfirm("Delete this stash? The changes in it are lost.", {
+        title: "Delete stash", confirmText: "Delete", danger: true,
+      })) {
         gitAction(() => api("/files/stash", { method: "POST", body: { action: "drop", index: +drop.dataset.drop } }), "Stash deleted", null);
       }
     });
@@ -543,7 +550,9 @@
       } catch (e) {
         pushing = false;
         if (e.data?.rejected && !force) {
-          if (confirm(`The push was rejected: ${e.message}.\n\nOverwrite the remote branch with the VM's? Commits that exist only on the remote are lost.`)) return doPush(true);
+          if (await sadboxConfirm(`The push was rejected: ${e.message}.\n\nOverwrite the remote branch with the VM's? Commits that exist only on the remote are lost.`, {
+            title: "Push rejected — force push?", confirmText: "Overwrite remote", danger: true,
+          })) return doPush(true);
           flash("Not pushed", "bad");
         } else flash(e.message.startsWith("push failed") ? e.message : `Push failed: ${e.message}`, "bad");
       }
@@ -679,8 +688,10 @@
       activate(tab);
     }
 
-    function closeTab(tab) {
-      if (tab.dirty && !confirm(`Discard unsaved changes to ${base(tab.path)}?`)) return;
+    async function closeTab(tab) {
+      if (tab.dirty && !(await sadboxConfirm(`Discard unsaved changes to ${base(tab.path)}?`, {
+        title: "Discard unsaved changes", confirmText: "Discard", danger: true,
+      }))) return;
       const i = tabs.indexOf(tab);
       tabs.splice(i, 1);
       clearTimeout(tab.diffTimer);
@@ -1121,7 +1132,10 @@
 
     async function newEntry(kind) {
       const hint = selectedDir ? selectedDir + "/" : "";
-      const input = prompt(`New ${kind} — path relative to the workdir:`, hint);
+      const input = await sadboxPrompt(`New ${kind} — path relative to the workdir:`, {
+        title: kind === "folder" ? "New folder" : "New file",
+        inputLabel: "Path relative to the workdir", defaultValue: hint, required: true, placeholder: "src/new-file.txt",
+      });
       if (!input || input === hint) return;
       const path = input.replace(/^\/+|\/+$/g, "");
       try {
@@ -1142,7 +1156,9 @@
     }
 
     async function renameEntry(from) {
-      const input = prompt("Rename / move to (path relative to the workdir):", from);
+      const input = await sadboxPrompt("Rename / move to (path relative to the workdir):", {
+        title: "Move or rename", inputLabel: "New path relative to the workdir", defaultValue: from, required: true,
+      });
       if (!input) return;
       const to = input.replace(/^\/+|\/+$/g, "");
       if (to === from) return;
@@ -1162,7 +1178,9 @@
     }
 
     async function deleteEntry(path, type) {
-      if (!confirm(`Delete ${type === "dir" ? "the folder" : "the file"} ${path}${type === "dir" ? " and everything in it" : ""}? This cannot be undone.`)) return;
+      if (!(await sadboxConfirm(`Delete ${type === "dir" ? "the folder" : "the file"} ${path}${type === "dir" ? " and everything in it" : ""}? This cannot be undone.`, {
+        title: type === "dir" ? "Delete folder" : "Delete file", confirmText: "Delete", danger: true,
+      }))) return;
       try {
         await api("/file" + qs(path), { method: "DELETE" });
         for (const t of tabs.filter((t) => t.path === path || t.path.startsWith(path + "/"))) {

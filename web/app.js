@@ -423,11 +423,15 @@ $("#view-agents").addEventListener("click", async (e) => {
       const what = tool === "claude"
         ? "Every VM's Claude placeholders stop working; log in again in any VM to give sadbox a new login."
         : "VMs that already have this key keep it; new VMs won't get it.";
-      if (!confirm(`Forget the ${TOOL_NAMES[tool] || tool} login (${provider})? ${what}`)) return;
+      if (!(await sadboxConfirm(`Forget the ${TOOL_NAMES[tool] || tool} login (${provider})? ${what}`, {
+        title: "Forget agent login", confirmText: "Forget", danger: true,
+      }))) return;
       await api(`/api/agents/logins/${encodeURIComponent(tool)}/${encodeURIComponent(provider)}`, { method: "DELETE" });
     } else if (b.dataset.delHistory) {
       const key = b.dataset.delHistory, name = b.dataset.delHistoryName || key;
-      if (!confirm(`Delete the agents' conversation history kept for "${name}"? This cannot be undone.`)) return;
+      if (!(await sadboxConfirm(`Delete the agents' conversation history kept for "${name}"? This cannot be undone.`, {
+        title: "Delete conversation history", confirmText: "Delete", danger: true,
+      }))) return;
       await api(`/api/agents/history/${encodeURIComponent(key)}`, { method: "DELETE" });
     } else if (b.hasAttribute("data-refresh-login")) {
       status.textContent = "Refreshing…";
@@ -583,7 +587,7 @@ function wireBindings(root, after) {
     try {
       await api(`/api/vault/${del.dataset.unbind}/bindings/${del.dataset.bid}`, { method: "DELETE" });
       await after();
-    } catch (err) { alert(err.message); }
+    } catch (err) { await sadboxAlert(err.message); }
   });
   root.addEventListener("submit", async (e) => {
     const f = e.target.closest("form.bind-add");
@@ -595,7 +599,7 @@ function wireBindings(root, after) {
         method: "POST", body: { ...parseBinding(f.elements["host"].value), method: f.elements["method"].value || undefined },
       });
       await after();
-    } catch (err) { alert(err.message); }
+    } catch (err) { await sadboxAlert(err.message); }
   });
 }
 
@@ -700,12 +704,14 @@ vaultList.addEventListener("click", async (e) => {
     } else if (b.dataset.editItem) {
       openItemDialog(vaultCache.find((s) => s.id === b.dataset.editItem));
     } else if (b.dataset.delItem) {
-      if (!confirm(`Delete ${b.dataset.name} from the vault? Every project using it loses it.`)) return;
+      if (!(await sadboxConfirm(`Delete ${b.dataset.name} from the vault? Every project using it loses it.`, {
+        title: "Delete vault item", confirmText: "Delete", danger: true,
+      }))) return;
       await api(`/api/vault/${b.dataset.delItem}`, { method: "DELETE" });
       revealed.delete(b.dataset.delItem);
       await refreshVault();
     }
-  } catch (err) { alert(err.message); }
+  } catch (err) { await sadboxAlert(err.message); }
 });
 wireBindings(vaultList, refreshVault);
 $("#vault-new").onclick = () => openItemDialog(null);
@@ -1021,12 +1027,12 @@ async function power(id, action) {
 // Change how much memory a project's VM has. A running VM restarts to take it.
 async function changeMemory(id, name, currentMB, running) {
   const nowGB = currentMB ? +(currentMB / 1024).toFixed(2) : null;
-  const answer = prompt(
+  const answer = await sadboxPrompt(
     `Memory for "${name}", in GB${nowGB ? ` (now ${nowGB})` : ""}.\n\n` +
     (running
       ? "The VM restarts to apply it: agents and terminals running in it end. Its files, installed packages and logins are kept."
       : "It applies the next time the VM starts."),
-    String(nowGB && nowGB >= 4 ? nowGB : 4));
+    { title: "Change VM memory", inputLabel: "Memory (GB)", defaultValue: String(nowGB && nowGB >= 4 ? nowGB : 4), required: true, placeholder: "4" });
   if (answer == null) return;
   const gb = Number(answer.trim().replace(/\s*gb?$/i, ""));
   if (!Number.isFinite(gb) || gb <= 0) throw new Error("Enter a number of GB, for example 4");
@@ -1038,7 +1044,7 @@ async function changeMemory(id, name, currentMB, running) {
   }
   try {
     const r = await api(`/api/projects/${id}/memory`, { method: "PUT", body: { memoryMB } });
-    if (r.applied === false) alert("The setting is saved, but the VM still reports its old memory size. A Rebuild will apply it.");
+    if (r.applied === false) await sadboxAlert("The setting is saved, but the VM still reports its old memory size. A Rebuild will apply it.", { title: "Memory not applied" });
   } finally {
     powerBusy.delete(id);
     if (location.hash === `#project/${id}`) await renderDetail(id);
@@ -1047,12 +1053,12 @@ async function changeMemory(id, name, currentMB, running) {
 
 // Change how many vCPUs a project's VM has. A running VM restarts to take it.
 async function changeCpus(id, name, currentCpus, running) {
-  const answer = prompt(
+  const answer = await sadboxPrompt(
     `CPUs for "${name}"${currentCpus ? ` (now ${currentCpus})` : ""}.\n\n` +
     (running
       ? "The VM restarts to apply it: agents and terminals running in it end. Its files, installed packages and logins are kept."
       : "It applies the next time the VM starts."),
-    String(currentCpus && currentCpus >= 2 ? currentCpus : 4));
+    { title: "Change VM CPUs", inputLabel: "CPUs", defaultValue: String(currentCpus && currentCpus >= 2 ? currentCpus : 4), required: true, placeholder: "4" });
   if (answer == null) return;
   const cpus = Number(answer.trim().replace(/\s*(vcpus?|cpus?)$/i, ""));
   if (!Number.isInteger(cpus) || cpus < 1 || cpus > 16) throw new Error("Enter a whole number of CPUs, 1–16");
@@ -1063,7 +1069,7 @@ async function changeCpus(id, name, currentCpus, running) {
   }
   try {
     const r = await api(`/api/projects/${id}/cpus`, { method: "PUT", body: { cpus } });
-    if (r.applied === false) alert("The setting is saved, but the VM still reports its old CPU count. A Rebuild will apply it.");
+    if (r.applied === false) await sadboxAlert("The setting is saved, but the VM still reports its old CPU count. A Rebuild will apply it.", { title: "CPUs not applied" });
   } finally {
     powerBusy.delete(id);
     if (location.hash === `#project/${id}`) await renderDetail(id);
@@ -1082,12 +1088,12 @@ async function changeApp(id, appId, action, label) {
       r = await api(base, { method: "POST", body: { id: appId } });
     } else if (action === "update") {
       r = await api(`${base}/${encodeURIComponent(appId)}/update`, { method: "POST", body: {} });
-      if (r.updated === false) alert(`${label} is already up to date${r.version ? ` (${r.version})` : ""}.`);
+      if (r.updated === false) await sadboxAlert(`${label} is already up to date${r.version ? ` (${r.version})` : ""}.`, { title: "Already up to date" });
     } else {
       r = await api(`${base}/${encodeURIComponent(appId)}`, { method: "DELETE" });
     }
   } catch (err) {
-    alert(`${label}: ${err.message}`);
+    await sadboxAlert(`${label}: ${err.message}`, { title: `${label} failed` });
   } finally {
     appBusy.delete(id);
     if (location.hash === `#project/${id}`) await renderDetail(id);
@@ -1124,16 +1130,22 @@ document.addEventListener("click", async (e) => {
     } else if (b.dataset.start) {
       await power(b.dataset.start, "start");
     } else if (b.dataset.stop) {
-      if (confirm(`Stop "${b.dataset.name}"? Its files are kept, but whatever is running in it — agents, terminals, dev servers — ends.`)) {
+      if (await sadboxConfirm(`Stop "${b.dataset.name}"? Its files are kept, but whatever is running in it — agents, terminals, dev servers — ends.`, {
+        title: "Stop VM", confirmText: "Stop", danger: true,
+      })) {
         await power(b.dataset.stop, "stop");
       }
     } else if (b.dataset.restart) {
-      if (confirm(`Restart "${b.dataset.name}"? The VM shuts down and boots again: its files, installed packages and logins are kept, but whatever is running in it — agents, terminals, dev servers — ends.`)) {
+      if (await sadboxConfirm(`Restart "${b.dataset.name}"? The VM shuts down and boots again: its files, installed packages and logins are kept, but whatever is running in it — agents, terminals, dev servers — ends.`, {
+        title: "Restart VM", confirmText: "Restart", danger: true,
+      })) {
         await power(b.dataset.restart, "restart");
       }
     } else if (b.dataset.sync) {
       const force = b.dataset.force === "1";
-      if (force && !confirm("Overwrite the folder's versions of these files with the VM's? Your changes to them in the folder are lost.")) return;
+      if (force && !(await sadboxConfirm("Overwrite the folder's versions of these files with the VM's? Your changes to them in the folder are lost.", {
+        title: "Overwrite local files", confirmText: "Overwrite", danger: true,
+      }))) return;
       const label = b.innerHTML;
       const container = b.closest(".card") || $("#view-detail");
       b.disabled = true; b.innerHTML = `<span class="spinner"></span> Syncing…`;
@@ -1141,7 +1153,9 @@ document.addEventListener("click", async (e) => {
       finally { b.disabled = false; b.innerHTML = label; }
     } else if (b.dataset.push) {
       const force = b.dataset.force === "1";
-      if (force && !confirm("Overwrite the VM's versions of these files with the folder's? The uncommitted changes to them in the VM are lost.")) return;
+      if (force && !(await sadboxConfirm("Overwrite the VM's versions of these files with the folder's? The uncommitted changes to them in the VM are lost.", {
+        title: "Overwrite VM files", confirmText: "Overwrite", danger: true,
+      }))) return;
       const label = b.innerHTML;
       const container = b.closest(".card") || $("#view-detail");
       b.disabled = true; b.innerHTML = `<span class="spinner"></span> Pushing…`;
@@ -1173,7 +1187,9 @@ document.addEventListener("click", async (e) => {
     } else if (b.dataset.restore) {
       await openRestoreBackup(b.dataset.restore);
     } else if (b.dataset.unlinkFolder) {
-      if (confirm("Disconnect this folder? Nothing in it is changed; the project just stops syncing there.")) {
+      if (await sadboxConfirm("Disconnect this folder? Nothing in it is changed; the project just stops syncing there.", {
+        title: "Disconnect folder", confirmText: "Disconnect",
+      })) {
         setSyncFolder(b.dataset.unlinkFolder, null);
       }
     } else if (b.dataset.secrets) {
@@ -1193,7 +1209,9 @@ document.addEventListener("click", async (e) => {
     } else if (b.dataset.updateApp) {
       await changeApp(b.dataset.updateApp, b.dataset.app, "update", b.dataset.label || b.dataset.app);
     } else if (b.dataset.removeApp) {
-      if (confirm(`Remove ${b.dataset.label} from this VM? Its disk keeps any dependencies apt left for other packages; you can install it again here.`)) {
+      if (await sadboxConfirm(`Remove ${b.dataset.label} from this VM? Its disk keeps any dependencies apt left for other packages; you can install it again here.`, {
+        title: "Remove optional app", confirmText: "Remove", danger: true,
+      })) {
         await changeApp(b.dataset.removeApp, b.dataset.app, "remove", b.dataset.label || b.dataset.app);
       }
     } else if (b.dataset.refreshTools) {
@@ -1204,7 +1222,7 @@ document.addEventListener("click", async (e) => {
       try {
         await Promise.all([loadLatestTools(true), renderDetail(id, { refresh: true })]);
       } catch (err) {
-        alert(err.message);
+        await sadboxAlert(err.message);
       } finally {
         b.disabled = false;
         b.innerHTML = label;
@@ -1217,7 +1235,9 @@ document.addEventListener("click", async (e) => {
       const what = b.dataset.empty === "1"
         ? `The VM is destroyed and an empty one takes its place: the repositories cloned in it go too.`
         : `The VM is destroyed and recreated from the project's original source (local folder re-copied, or git remote re-cloned); unsynced work inside it does not come back.`;
-      if (confirm(`Rebuild "${b.dataset.name}"? ${what} The VM's workdir is copied to this machine first, and the agents' conversation history is kept.`)) {
+      if (await sadboxConfirm(`Rebuild "${b.dataset.name}"? ${what} The VM's workdir is copied to this machine first, and the agents' conversation history is kept.`, {
+        title: "Rebuild VM", confirmText: "Rebuild", danger: true,
+      })) {
         b.disabled = true; b.textContent = "Rebuilding…";
         try {
           await rebuildWithBackup(b.dataset.rebuild, false);
@@ -1229,12 +1249,14 @@ document.addEventListener("click", async (e) => {
     } else if (b.dataset.destroy) {
       const id = b.dataset.destroy;
       if (destroying.has(id)) return;
-      if (confirm(`Destroy project "${b.dataset.name}"? The VM and any work in it are deleted after a copy of its workdir is saved on this machine. The agents' conversation history is kept with this project; a new project with the same name gets a fresh one.`)) {
+      if (await sadboxConfirm(`Destroy project "${b.dataset.name}"? The VM and any work in it are deleted after a copy of its workdir is saved on this machine. The agents' conversation history is kept with this project; a new project with the same name gets a fresh one.`, {
+        title: "Destroy project", confirmText: "Destroy", danger: true,
+      })) {
         await destroyWithProgress(id, b.dataset.name || id);
       }
     }
   } catch (err) {
-    alert(err.message);
+    await sadboxAlert(err.message);
     refreshProjects();
   }
 });
@@ -1246,7 +1268,9 @@ async function rebuildWithBackup(id, force) {
     await api(`/api/projects/${id}/rebuild`, { method: "POST", body: { force } });
   } catch (err) {
     if (force || !/workdir to this machine/i.test(err.message)) throw err;
-    if (!confirm(`${err.message}\n\nRebuild anyway? Everything in the VM's workdir is lost.`)) return;
+    if (!(await sadboxConfirm(`${err.message}\n\nRebuild anyway? Everything in the VM's workdir is lost.`, {
+      title: "Rebuild without a backup?", confirmText: "Rebuild anyway", danger: true,
+    }))) return;
     await rebuildWithBackup(id, true);
   }
 }
@@ -1257,9 +1281,9 @@ let restoreFor = null;
 
 async function openRestoreBackup(id) {
   const data = await api(`/api/projects/${id}/backups`).catch((e) => ({ error: e.message }));
-  if (data.error) return alert(data.error);
+  if (data.error) return await sadboxAlert(data.error, { title: "Could not open backups" });
   const list = data.backups || [];
-  if (!list.length) return alert("there are no workdir backups for this project yet — a rebuild, a destroy or a stop makes one");
+  if (!list.length) return await sadboxAlert("there are no workdir backups for this project yet — a rebuild, a destroy or a stop makes one", { title: "No workdir backups" });
   restoreFor = id;
   $("#restore-list").innerHTML = list.map((b) => {
     return `<option value="${escapeHtml(b.file)}">${escapeHtml(fmtWhen(b.at))} — ${fmtBytes(b.bytes)}</option>`;
@@ -1282,7 +1306,7 @@ $("#restore-go").onclick = async () => {
     const r = await api(`/api/projects/${id}/backups/${encodeURIComponent(file)}/restore`, { method: "POST", body: {} });
     restoreDlg.close();
     if (location.hash === `#project/${id}`) renderDetail(id);
-    alert(`Restored ${r.entries} entr${r.entries === 1 ? "y" : "ies"} from the backup.${r.kept ? " The work that was there is kept as a new backup." : ""}`);
+    await sadboxAlert(`Restored ${r.entries} entr${r.entries === 1 ? "y" : "ies"} from the backup.${r.kept ? " The work that was there is kept as a new backup." : ""}`, { title: "Backup restored" });
   } catch (e) {
     $("#restore-status").textContent = e.message;
     go.disabled = false;
@@ -1339,7 +1363,7 @@ psec.addEventListener("click", async (e) => {
         setTimeout(() => { revealed.delete(id); if (psec.open) renderProjectVault(); }, 30_000);
       }
       await renderProjectVault();
-    } catch (err) { alert(err.message); }
+    } catch (err) { await sadboxAlert(err.message); }
     return;
   }
   const ph = e.target.closest("[data-ph-reveal]");
@@ -1443,7 +1467,7 @@ $("#picker-close").onclick = () => picker.close();
 $("#picker-home").onclick = () => loadDir(null);
 $("#picker-list").onclick = (e) => {
   const li = e.target.closest("li[data-dir]");
-  if (li) loadDir(li.dataset.dir).catch((err) => alert(err.message));
+  if (li) loadDir(li.dataset.dir).catch((err) => sadboxAlert(err.message));
 };
 $("#picker-select").onclick = () => {
   const done = pickerOnSelect; pickerOnSelect = null;
@@ -1812,7 +1836,9 @@ async function destroyWithProgress(id, name) {
       // the supervisor copies the workdir out first and refuses when it cannot;
       // this is the only way past that, and it is a deliberate second answer
       if (!/workdir to this machine/i.test(err.message)) throw err;
-      if (!confirm(`${err.message}\n\nDestroy it anyway? Everything in the VM's workdir is lost.`)) throw err;
+      if (!(await sadboxConfirm(`${err.message}\n\nDestroy it anyway? Everything in the VM's workdir is lost.`, {
+        title: "Destroy without a backup?", confirmText: "Destroy anyway", danger: true,
+      }))) throw err;
       await api(`${url}?force=1`, { method: "DELETE" });
     }
     stopped = true;
@@ -2228,7 +2254,9 @@ $("#settings-base-apply").onclick = async () => {
   try { running = (await api("/api/projects")).filter((p) => p.state === "running"); }
   catch (err) { st.textContent = err.message; st.style.color = "var(--bad)"; return; }
   if (!running.length) { st.textContent = "no running VMs"; st.style.color = ""; return; }
-  if (!confirm(`Install ${tools.map(([, label]) => label).join(", ")} at the pinned versions in ${running.length} running VM(s)?\n\nThis runs one tool at a time and can take several minutes.`)) return;
+  if (!(await sadboxConfirm(`Install ${tools.map(([, label]) => label).join(", ")} at the pinned versions in ${running.length} running VM(s)?\n\nThis runs one tool at a time and can take several minutes.`, {
+    title: "Apply tool pins", confirmText: "Install",
+  }))) return;
   const btn = $("#settings-base-apply");
   btn.disabled = true;
   const failures = [];
@@ -2251,7 +2279,7 @@ $("#settings-base-apply").onclick = async () => {
   } finally {
     btn.disabled = false;
   }
-  if (failures.length) alert(`Some updates did not finish:\n\n${failures.join("\n")}`);
+  if (failures.length) await sadboxAlert(`Some updates did not finish:\n\n${failures.join("\n")}`, { title: "Some updates did not finish" });
 };
 
 $("#settings-flags").addEventListener("change", async (e) => {
@@ -2259,7 +2287,9 @@ $("#settings-flags").addEventListener("change", async (e) => {
   if (!cb) return;
   const flag = settingsFlags.find((f) => f.key === cb.dataset.flag);
   if (!flag) return;
-  if (cb.checked && flag.confirm && !confirm(`Enable ${flag.label} on this host?\n\n${flag.help}`)) {
+  if (cb.checked && flag.confirm && !(await sadboxConfirm(`Enable ${flag.label} on this host?\n\n${flag.help}`, {
+    title: `Enable ${flag.label}`, confirmText: "Enable",
+  }))) {
     cb.checked = false;
     return;
   }
@@ -2303,7 +2333,7 @@ async function loadGlobalRules() {
 $("#settings-rules").onclick = async (e) => {
   const b = e.target.closest("[data-del-grule]");
   if (!b) return;
-  try { await api(`/api/net/rules/${b.dataset.delGrule}`, { method: "DELETE" }); } catch (err) { alert(err.message); }
+  try { await api(`/api/net/rules/${b.dataset.delGrule}`, { method: "DELETE" }); } catch (err) { await sadboxAlert(err.message); }
   loadGlobalRules();
 };
 $("#settings-rule-add").onsubmit = async (e) => {
@@ -3027,12 +3057,12 @@ async function setSyncFolder(id, path) {
       paintDetail(lastDetail);
     }
     if (r.hasBase === false) {
-      alert(`Connected ${r.sync_path}.\n\nThis repository does not contain the commit the VM started from, so it looks like a different project. A sync will fetch the VM's branch there (${"refs/remotes/sadbox/…"}) but will not merge it into your files. If it is a clone of the same repository, run 'git pull' there first.`);
+      await sadboxAlert(`Connected ${r.sync_path}.\n\nThis repository does not contain the commit the VM started from, so it looks like a different project. A sync will fetch the VM's branch there (${"refs/remotes/sadbox/…"}) but will not merge it into your files. If it is a clone of the same repository, run 'git pull' there first.`, { title: "Folder connected" });
     }
   } catch (err) {
     folderPending = null;
     if (lastDetail?.id === id) paintDetail(lastDetail);
-    alert(err.message);
+    await sadboxAlert(err.message);
   }
 }
 
@@ -3182,7 +3212,7 @@ async function updateToolFromUi(key, projectId) {
     if (location.hash === `#project/${projectId}`) await renderDetail(projectId);
     loadLatestTools(true);
   } catch (err) {
-    alert(err.message);
+    await sadboxAlert(err.message);
   } finally {
     toolBusy.delete(lock);
     if (lastDetail?.id === projectId) paintTools(lastDetail);
@@ -3218,7 +3248,7 @@ async function updateAllTools(projectId) {
     loadLatestTools(true);
     if (lastDetail?.id === projectId) paintTools(lastDetail);
   }
-  if (failed.length) alert(`Some tools could not be updated:\n\n${failed.join("\n")}`);
+  if (failed.length) await sadboxAlert(`Some tools could not be updated:\n\n${failed.join("\n")}`, { title: "Some tools could not be updated" });
 }
 
 function optionalAppsSection(d) {
@@ -3542,7 +3572,9 @@ async function deleteAgentSessionRow(btn) {
   const tool = btn.dataset.sessionTool, sessionId = btn.dataset.sessionId;
   if (!projectId || !tool || !sessionId) return;
   const label = TOOL_NAMES[tool] || tool;
-  if (!confirm(`Delete this ${label} conversation?\n\nIts transcript is removed from this project's history store. If it is open in the VM, stop that agent first. This cannot be undone.`)) return;
+  if (!(await sadboxConfirm(`Delete this ${label} conversation?\n\nIts transcript is removed from this project's history store. If it is open in the VM, stop that agent first. This cannot be undone.`, {
+    title: "Delete conversation", confirmText: "Delete", danger: true,
+  }))) return;
   const status = $("#sessions-status");
   btn.disabled = true;
   btn.textContent = "Deleting…";
@@ -3637,9 +3669,11 @@ async function openRoutes(id, el = $("#conn-routes")) {
     const acc = e.target.closest("[data-route-access]");
     if (acc) {
       const open = acc.dataset.routeAccess === "open";
-      if (open && !confirm("Open this route to anyone who can reach the hostname, without signing in?")) return;
+      if (open && !(await sadboxConfirm("Open this route to anyone who can reach the hostname, without signing in?", {
+        title: "Open route to anyone", confirmText: "Open", danger: true,
+      }))) return;
       try { await api(`/api/projects/${id}/routes/${acc.dataset.routeId}`, { method: "PATCH", body: { access: acc.dataset.routeAccess } }); }
-      catch (err) { alert(err.message); }
+      catch (err) { await sadboxAlert(err.message); }
       renderRoutes(id);
       return;
     }
@@ -3657,7 +3691,7 @@ async function openRoutes(id, el = $("#conn-routes")) {
         body: { name: String(f.get("name")), guestPort: Number(f.get("guestPort")), access: f.get("open") ? "open" : "signin" },
       });
       e.target.reset(); renderRoutes(id);
-    } catch (err) { alert(err.message); }
+    } catch (err) { await sadboxAlert(err.message); }
   });
   renderRoutes(id);
 }
@@ -3710,9 +3744,11 @@ async function openPorts(id, el = $("#conn-ports")) {
     const acc = e.target.closest("[data-port-access]");
     if (acc) {
       const open = acc.dataset.portAccess === "open";
-      if (open && !confirm("Open this port to anyone who can reach this machine, without signing in?")) return;
+      if (open && !(await sadboxConfirm("Open this port to anyone who can reach this machine, without signing in?", {
+        title: "Open port to anyone", confirmText: "Open", danger: true,
+      }))) return;
       try { await api(`/api/projects/${id}/forwards/${acc.dataset.portId}`, { method: "PATCH", body: { access: acc.dataset.portAccess } }); }
-      catch (err) { alert(err.message); }
+      catch (err) { await sadboxAlert(err.message); }
       renderPorts(id);
       return;
     }
@@ -3730,7 +3766,7 @@ async function openPorts(id, el = $("#conn-ports")) {
         body: { guestPort: Number(f.get("guestPort")), hostPort: Number(f.get("hostPort")), access: f.get("open") ? "open" : "signin" },
       });
       e.target.reset(); renderPorts(id);
-    } catch (err) { alert(err.message); }
+    } catch (err) { await sadboxAlert(err.message); }
   });
   renderPorts(id);
 }
@@ -3789,7 +3825,7 @@ async function openLinks(id, el = $("#conn-links")) {
     try {
       await api(`/api/projects/${id}/links`, { method: "POST", body: { to: f.get("to"), port: Number(f.get("port")) } });
       e.target.reset(); renderLinks(id);
-    } catch (err) { alert(err.message); }
+    } catch (err) { await sadboxAlert(err.message); }
   });
   try {
     const others = (await api("/api/projects")).filter((p) => p.id !== id);
@@ -4093,7 +4129,7 @@ async function setWsGrant(minutes) {
     netModel.ws.until = r.wsUntil;
     if (!minutes) netModel.ws.sockets = [];
     renderWs(); refreshWs().catch(() => {});
-  } catch (err) { alert(err.message); }
+  } catch (err) { await sadboxAlert(err.message); }
 }
 
 // ---- cutoff switch ----
@@ -4121,7 +4157,7 @@ async function toggleCutoff(cb) {
   try {
     const r = await api(`/api/projects/${netId}/network`, { method: "PUT", body: { cutoff } });
     netModel.cutoff = r.cutoff;
-  } catch (err) { alert(err.message); }
+  } catch (err) { await sadboxAlert(err.message); }
   cb.disabled = false;
   renderCutoff();
 }
@@ -4300,7 +4336,7 @@ async function loadOlder(btn) {
     netModel.older = [...fresh, ...netModel.older].slice(-1_000); // bounded (S-05)
     if (requests.length < 200 || netModel.older.length >= 1_000) netModel.noOlder = true;
     renderActivity();
-  } catch (err) { alert(err.message); }
+  } catch (err) { await sadboxAlert(err.message); }
   btn.disabled = false;
 }
 
@@ -4481,14 +4517,14 @@ function bindNetHandlers(el) {
       const base = hr.dataset.scope === "global" ? "/api/net/rules" : `/api/projects/${netId}/net/rules`;
       hr.disabled = true;
       try { await api(base, { method: "POST", body: { action: hr.dataset.hostRule, host: hr.dataset.host } }); await reloadNetRules(); }
-      catch (err) { hr.disabled = false; alert(err.message); }
+      catch (err) { hr.disabled = false; await sadboxAlert(err.message); }
       return;
     }
     const mv = e.target.closest("[data-move-rule]");
     if (mv) {
       mv.disabled = true;
       try { await api(`/api/projects/${netId}/net/rules/${mv.dataset.moveRule}`, { method: "PATCH", body: { scope: mv.dataset.to } }); await reloadNetRules(); }
-      catch (err) { mv.disabled = false; alert(err.message); }
+      catch (err) { mv.disabled = false; await sadboxAlert(err.message); }
       return;
     }
     const dr = e.target.closest("[data-del-rule]");
@@ -4504,7 +4540,7 @@ function bindNetHandlers(el) {
     const kill = e.target.closest("[data-ws-kill]");
     if (kill) {
       api(`/api/projects/${netId}/ws/${kill.dataset.wsKill}`, { method: "DELETE" })
-        .then(() => refreshWs()).catch((err) => alert(err.message));
+        .then(() => refreshWs()).catch((err) => sadboxAlert(err.message));
     }
   });
   let filterTimer = null;
@@ -4534,7 +4570,7 @@ function bindNetHandlers(el) {
         },
       });
       e.target.reset(); reloadNetRules();
-    } catch (err) { alert(err.message); }
+    } catch (err) { await sadboxAlert(err.message); }
   });
   const hf = el.querySelector("#net-header-add");
   ["op", "valueSource", "scope"].forEach((n) => hf[n].addEventListener("change", syncHeaderForm));
@@ -4554,7 +4590,7 @@ function bindNetHandlers(el) {
         },
       });
       e.target.reset(); syncHeaderForm(); reloadNetRules();
-    } catch (err) { alert(err.message); }
+    } catch (err) { await sadboxAlert(err.message); }
   });
   syncHeaderForm();
 }
@@ -4564,7 +4600,7 @@ async function sendApproval(aid, action, duration) {
     await api(`/api/projects/${netId}/net/approvals/${aid}`, { method: "POST", body: { action, duration } });
     netModel.pending = netModel.pending.filter((p) => p.id !== aid);
     renderPending();
-  } catch (err) { alert(err.message); }
+  } catch (err) { await sadboxAlert(err.message); }
 }
 
 // approvals shown in the Tools card use the same pending model (and the same
