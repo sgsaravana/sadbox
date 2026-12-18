@@ -70,7 +70,7 @@ jobs:
             "| fio randrw 4k | \(.fio.randReadIops // "?") / \(.fio.randWriteIops // "?") IOPS |"
           ' "$f" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         if: always() && steps.kvm.outputs.available == 'true'
         with:
           name: spike-i-phase0
