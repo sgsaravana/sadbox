@@ -279,6 +279,7 @@
   <script src="/net-asks.js"></script>
   <script src="/notifications.js"></script>
   <script src="/vm-warn.js"></script>
+  <script src="/agent-context.js"></script>
   <script src="/tips.js"></script>
   <script src="/dialogs.js"></script>
   <script>
@@ -1297,6 +1298,8 @@
     });
     // say so if the VM is above 80% CPU/memory (see /vm-warn.js)
     sadboxVmWarn({ projectId, name: projName });
+    // offer to compact a conversation whose context is above 70%
+    sadboxAgentContext({ projectId, name: projName });
 
     // ---- boot ----
     activate(null);

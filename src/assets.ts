@@ -19,6 +19,7 @@ import netAsksJs from "../web/net-asks.js" with { type: "file" };
 import dialogsJs from "../web/dialogs.js" with { type: "file" };
 import notificationsJs from "../web/notifications.js" with { type: "file" };
 import vmWarnJs from "../web/vm-warn.js" with { type: "file" };
+import agentContextJs from "../web/agent-context.js" with { type: "file" };
 import xtermJs from "../node_modules/@xterm/xterm/lib/xterm.js" with { type: "file" };
 import xtermCss from "../node_modules/@xterm/xterm/css/xterm.css" with { type: "file" };
 import addonFitJs from "../node_modules/@xterm/addon-fit/lib/addon-fit.js" with { type: "file" };
@@ -120,6 +121,7 @@ export const staticRoutes: Record<string, [string, string]> = {
   "/dialogs.js": [dialogsJs, "text/javascript"],
   "/notifications.js": [notificationsJs, "text/javascript"],
   "/vm-warn.js": [vmWarnJs, "text/javascript"],
+  "/agent-context.js": [agentContextJs, "text/javascript"],
   "/vendor/xterm.js": [xtermJs, "text/javascript"],
   "/vendor/xterm.css": [xtermCss, "text/css"],
   "/vendor/addon-fit.js": [addonFitJs, "text/javascript"],
