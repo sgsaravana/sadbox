@@ -564,7 +564,7 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
         <div class="panel settings-panel" id="settings-panel-notifications" role="tabpanel" data-settings-panel="notifications" hidden>
           <h2>Notifications</h2>
           <p class="hint">Browser notifications with a sound when an agent or VM is waiting for your approval and this
-            browser is not active. Each project inherits these defaults unless you override them on its detail page.</p>
+            browser is not active. Each project inherits these defaults unless overridden from its Notifications button.</p>
           <form id="notifications-form">
             <label class="hint settings-check">
               <input name="notificationsEnabled" type="checkbox">
@@ -760,6 +760,33 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
         <button type="button" id="restore-go" class="primary">Restore</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="notifications-dialog">
+    <div class="picker-head">
+      <strong id="notify-dialog-title">Notifications</strong>
+      <button type="button" id="notify-dialog-close">✕</button>
+    </div>
+    <p class="hint">Browser notifications with a sound when an agent or VM in this project waits for your approval
+      and the browser is not active. Projects inherit the app-wide defaults unless overridden here.</p>
+    <div id="notify-dialog-loading" class="hint">Loading…</div>
+    <div id="notify-dialog-content" hidden>
+      <label>Browser notifications
+        <select id="notify-dialog-enabled"></select>
+      </label>
+      <label>Sound
+        <select id="notify-dialog-sound"></select>
+      </label>
+      <div class="notify-effective hint" id="notify-dialog-effective"></div>
+      <div class="notify-permission" id="notify-dialog-permission" data-notify-permission></div>
+    </div>
+    <div class="row picker-foot">
+      <span id="notify-dialog-status" class="hint"></span>
+      <span class="notify-dialog-actions">
+        <button type="button" id="notify-dialog-reset">Use app defaults</button>
+        <button type="button" id="notify-dialog-save" class="primary">Save</button>
+      </span>
+    </div>
   </dialog>
 
   <dialog id="sessions-dialog">

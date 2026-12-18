@@ -302,6 +302,7 @@ function route() {
 
   const detail = head === "project" && arg;
   if (!detail && sessionsDlg?.open) sessionsDlg.close(); // the list belongs to a project
+  if (notifyDlg?.open) notifyDlg.close(); // project notification settings belong to the old page
   const isProjects = head === "projects";
   const isVaults = head === "vaults";
   const isSettings = head === "settings";
@@ -920,6 +921,7 @@ const ICON = {
   sync: svg(`<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>`),
   secrets: svg(`<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>`),
   rebuild: svg(`<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>`),
+  bell: svg(`<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>`),
   stop: svg(`<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>`),
   start: svg(`<polygon points="7 5 19 12 7 19" fill="currentColor"/>`),
   edit: svg(`<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>`),
@@ -946,6 +948,11 @@ function openButtonsHtml(id, name, state) {
   }
   return `<a class="btn" href="${terminalHref(id, name)}" target="_blank" rel="noopener">${ICON.terminal}Terminal ↗</a>
     <a class="btn" href="${editorHref(id, name)}" target="_blank" rel="noopener" title="Browse and edit the workdir">${ICON.editor}Editor ↗</a>`;
+}
+
+function notificationControl(d) {
+  return `<button type="button" class="notify-btn tone-notify" data-notify-open="${d.id}" data-notify-name="${escapeHtml(d.name)}"
+    title="Notification settings for this project" aria-label="Notification settings for this project">${ICON.bell}</button>`;
 }
 
 /** Sync back / Push to VM, grouped: both move work between the folder on this
@@ -1174,6 +1181,9 @@ document.addEventListener("click", async (e) => {
         || (lastDetail?.id === b.dataset.secrets ? lastDetail.name : null)
         || b.closest(".card")?.querySelector("h3").textContent.trim() || "project";
       openProjectSecrets(b.dataset.secrets, name);
+    } else if (b.dataset.notifyOpen) {
+      const name = b.dataset.notifyName || (lastDetail?.id === b.dataset.notifyOpen ? lastDetail.name : "project");
+      await openNotificationSettings(b.dataset.notifyOpen, name);
     } else if (b.dataset.memory) {
       await changeMemory(b.dataset.memory, b.dataset.name, Number(b.dataset.mb) || null, b.dataset.running === "1");
     } else if (b.dataset.cpus) {
@@ -1974,8 +1984,9 @@ $("#notifications-test-sound").onclick = () => {
   window.sadboxNotifications?.playChime();
 };
 
-// ---- per-project notification overrides (project detail page) ----
-let notifyProject = null; // { id, defaults, project }
+// ---- per-project notification overrides (project detail modal) ----
+const notifyDlg = $("#notifications-dialog");
+let notifyProject = null; // { id, name, defaults, project }
 let notifyDirty = false;
 
 function notificationSelectOptions(field, current, defaults) {
@@ -1989,114 +2000,121 @@ function notificationSelectOptions(field, current, defaults) {
   return opt("inherit", inheritLabel) + opt("on", onLabel) + opt("off", offLabel);
 }
 
-function renderProjectNotifications() {
-  const el = $("#detail-notifications");
-  if (!el || !notifyProject) return;
-  notifyDirty = false;
-  const { defaults, project } = notifyProject;
-  const overridden = project.overrides.enabled !== null || project.overrides.sound !== null;
-  const source = overridden ? "overridden for this project" : "from app settings";
-  el.innerHTML = `<div class="panel notify-panel">
-    <div class="net-head"><h3>Notifications</h3>
-      <span class="hint">browser alerts when this project waits for approval</span>
-    </div>
-    <div class="notify-grid">
-      <label>Browser notifications
-        <select data-notify-field="enabled">${notificationSelectOptions("enabled", project.overrides.enabled, defaults)}</select>
-      </label>
-      <label>Sound
-        <select data-notify-field="sound">${notificationSelectOptions("sound", project.overrides.sound, defaults)}</select>
-      </label>
-    </div>
-    <div class="notify-effective hint" data-notify-effective>Currently: notifications ${project.enabled ? "on" : "off"} · sound ${project.sound ? "on" : "muted"} <span>(${source})</span></div>
-    <div class="notify-permission" data-notify-permission>${notificationPermissionHtml()}</div>
-    <div class="row">
-      <button type="button" class="primary" data-notify-save>Save</button>
-      <button type="button" data-notify-reset>Use app defaults</button>
-      <span class="hint" data-notify-status></span>
-    </div>
-  </div>`;
+function notifyDialogValue(field) {
+  const v = $(`#notify-dialog-${field}`)?.value;
+  return v === "inherit" ? null : v === "on";
 }
 
-async function openNotifications(id) {
-  const el = $("#detail-notifications");
-  if (!el) return;
+function paintNotifyDialogEffective() {
+  if (!notifyProject) return;
+  const enabled = notifyDialogValue("enabled"), sound = notifyDialogValue("sound");
+  const effEnabled = enabled === null ? notifyProject.defaults.enabled : enabled;
+  const effSound = sound === null ? notifyProject.defaults.sound : sound;
+  const overridden = enabled !== null || sound !== null;
+  const note = $("#notify-dialog-effective");
+  if (note) {
+    note.innerHTML = `Currently: notifications ${effEnabled ? "on" : "off"} · sound ${effSound ? "on" : "muted"} ` +
+      `<span>(${overridden ? "overridden for this project" : "from app settings"})</span>`;
+  }
+}
+
+function renderNotifyDialog() {
+  if (!notifyProject) return;
+  notifyDirty = false;
+  const { defaults, project } = notifyProject;
+  $("#notify-dialog-enabled").innerHTML = notificationSelectOptions("enabled", project.overrides.enabled, defaults);
+  $("#notify-dialog-sound").innerHTML = notificationSelectOptions("sound", project.overrides.sound, defaults);
+  paintNotifyDialogEffective();
+  $("#notify-dialog-loading").hidden = true;
+  $("#notify-dialog-content").hidden = false;
+  $("#notify-dialog-status").textContent = "";
+  $("#notify-dialog-status").style.color = "";
+  paintNotificationPermissions();
+}
+
+function setNotifyDialogBusy(busy) {
+  $("#notify-dialog-save").disabled = busy;
+  $("#notify-dialog-reset").disabled = busy;
+}
+
+async function openNotificationSettings(id, name) {
+  if (!notifyDlg) return;
   notifyProject = null;
   notifyDirty = false;
-  el.innerHTML = `<div class="panel notify-panel"><h3>Notifications</h3><span class="hint">loading…</span></div>`;
+  $("#notify-dialog-title").textContent = `Notifications — ${name}`;
+  $("#notify-dialog-loading").textContent = "Loading…";
+  $("#notify-dialog-loading").hidden = false;
+  $("#notify-dialog-content").hidden = true;
+  $("#notify-dialog-status").textContent = "";
+  $("#notify-dialog-status").style.color = "";
+  setNotifyDialogBusy(true);
+  if (!notifyDlg.open) notifyDlg.showModal();
   let data;
   try {
     data = await api(`/api/projects/${id}/notifications`);
   } catch (e) {
-    if (location.hash === `#project/${id}`) {
-      el.innerHTML = `<div class="panel notify-panel"><h3>Notifications</h3>
-        <span class="hint" style="color:var(--bad)">${escapeHtml(e.message)}</span></div>`;
-    }
+    if (!notifyDlg.open) return;
+    $("#notify-dialog-loading").textContent = `Could not load: ${e.message}`;
+    $("#notify-dialog-status").textContent = e.message;
+    $("#notify-dialog-status").style.color = "var(--bad)";
     return;
   }
-  if (location.hash !== `#project/${id}`) return;
-  notifyProject = { id, defaults: data.defaults, project: data.project };
-  renderProjectNotifications();
+  if (!notifyDlg.open) return;
+  notifyProject = { id, name, defaults: data.defaults, project: data.project };
+  setNotifyDialogBusy(false);
+  renderNotifyDialog();
 }
 
-$("#detail-notifications").addEventListener("change", (e) => {
-  if (!notifyProject || !e.target.matches("[data-notify-field]")) return;
-  const el = $("#detail-notifications");
-  const get = (field) => {
-    const v = el.querySelector(`[data-notify-field="${field}"]`)?.value;
-    return v === "inherit" ? null : v === "on";
-  };
-  const enabled = get("enabled"), sound = get("sound");
-  const effEnabled = enabled === null ? notifyProject.defaults.enabled : enabled;
-  const effSound = sound === null ? notifyProject.defaults.sound : sound;
-  const overridden = enabled !== null || sound !== null;
-  const note = el.querySelector("[data-notify-effective]");
-  if (note) {
-    note.innerHTML = `Currently: notifications ${effEnabled ? "on" : "off"} · sound ${effSound ? "on" : "muted"} <span>(${overridden ? "overridden for this project" : "from app settings"})</span>`;
-  }
-  notifyDirty = true;
-  const st = el.querySelector("[data-notify-status]");
-  if (st) { st.textContent = "unsaved changes"; st.style.color = ""; }
+$("#notify-dialog-close").onclick = () => notifyDlg.close();
+notifyDlg.addEventListener("close", () => {
+  notifyProject = null;
+  notifyDirty = false;
 });
 
-$("#detail-notifications").addEventListener("click", async (e) => {
+$("#notify-dialog-content").addEventListener("change", (e) => {
+  if (!notifyProject || !e.target.matches("select")) return;
+  notifyDirty = true;
+  paintNotifyDialogEffective();
+  const st = $("#notify-dialog-status");
+  st.textContent = "unsaved changes";
+  st.style.color = "";
+});
+
+async function saveNotifyDialog(reset) {
   if (!notifyProject) return;
-  const el = $("#detail-notifications");
-  const st = el.querySelector("[data-notify-status]");
-  const reset = !!e.target.closest("[data-notify-reset]");
-  const save = !!e.target.closest("[data-notify-save]");
-  if (!save && !reset) return;
-  let body;
-  if (reset) {
-    body = { enabled: null, sound: null };
-  } else {
-    const get = (field) => {
-      const v = el.querySelector(`[data-notify-field="${field}"]`)?.value;
-      return v === "inherit" ? null : v === "on";
-    };
-    body = { enabled: get("enabled"), sound: get("sound") };
-  }
+  const id = notifyProject.id;
+  const st = $("#notify-dialog-status");
+  const body = reset
+    ? { enabled: null, sound: null }
+    : { enabled: notifyDialogValue("enabled"), sound: notifyDialogValue("sound") };
+  setNotifyDialogBusy(true);
   try {
-    const data = await api(`/api/projects/${notifyProject.id}/notifications`, { method: "PUT", body });
-    if (location.hash !== `#project/${notifyProject.id}`) return;
-    notifyProject = { id: notifyProject.id, defaults: data.defaults, project: data.project };
-    renderProjectNotifications();
-    const s = $("#detail-notifications [data-notify-status]");
-    if (s) { s.textContent = "saved"; s.style.color = "var(--ok)"; }
+    const data = await api(`/api/projects/${id}/notifications`, { method: "PUT", body });
+    if (!notifyDlg.open || !notifyProject || notifyProject.id !== id) return;
+    notifyProject = { ...notifyProject, defaults: data.defaults, project: data.project };
+    renderNotifyDialog();
+    st.textContent = reset ? "reset to app defaults" : "saved";
+    st.style.color = "var(--ok)";
     if (window.sadboxNotifications) window.sadboxNotifications.configChanged();
   } catch (err) {
-    if (st) { st.textContent = err.message; st.style.color = "var(--bad)"; }
+    st.textContent = err.message;
+    st.style.color = "var(--bad)";
+  } finally {
+    setNotifyDialogBusy(false);
   }
-});
+}
+$("#notify-dialog-save").onclick = () => saveNotifyDialog(false);
+$("#notify-dialog-reset").onclick = () => saveNotifyDialog(true);
 
 window.addEventListener("sadbox:notifications-config", (e) => {
   const cfg = e.detail;
-  if (notifyProject && cfg && cfg.projects && cfg.projects[notifyProject.id]) {
+  if (notifyDlg?.open && notifyProject && cfg && cfg.projects && cfg.projects[notifyProject.id]) {
     const before = JSON.stringify({ defaults: notifyProject.defaults, project: notifyProject.project });
     const after = { defaults: cfg.defaults, project: cfg.projects[notifyProject.id] };
     const changed = before !== JSON.stringify(after);
-    notifyProject = { id: notifyProject.id, ...after };
-    if (changed && !notifyDirty && location.hash === `#project/${notifyProject.id}`) renderProjectNotifications();
+    notifyProject = { ...notifyProject, ...after };
+    if (changed && !notifyDirty) renderNotifyDialog();
+    else paintNotifyDialogEffective();
   }
   paintNotificationPermissions();
 });
@@ -2446,7 +2464,7 @@ function showDetailSkeleton() {
   // write would leave the cache holding the previous project's buttons, and
   // returning to that project would then skip the paint and leave the skeleton
   // in place until a page reload.
-  setHtml($("#detail-actions"), Array.from({ length: 4 }, () =>
+  setHtml($("#detail-actions"), Array.from({ length: 5 }, () =>
     `<span class="sk sk-btn"></span>`).join(""));
   // #detail-stats is refreshed on a timer; #detail-net is a persistent panel fed
   // live by SSE — keep them separate so the poll never wipes the network view.
@@ -2458,7 +2476,6 @@ function showDetailSkeleton() {
      </div>
      <div id="detail-graph"></div>
      <div id="detail-sessions"></div>
-     <div id="detail-notifications"></div>
      <div class="detail-columns">
        <div id="detail-tools"></div>
        <div id="detail-conn"></div>
@@ -2923,7 +2940,6 @@ async function openDetail(id) {
     else clearInterval(latestTimer);
   }, 5 * 60_000);
   openConnections(id);
-  openNotifications(id);
   openNet(id);
   openSessions(id);
   await renderDetail(id);
@@ -3380,6 +3396,7 @@ function paintDetail(d) {
 
   setHtml($("#detail-actions"), `
     ${openButtonsHtml(d.id, d.name, state)}
+    ${notificationControl(d)}
     ${syncControl(d)}
     ${powerControl(d)}
     ${manageControl(d)}`);
