@@ -576,6 +576,19 @@ button.mini.eye { margin-left: 0; }
 .settings-check { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 10px; line-height: 1.45; }
 .settings-check:last-of-type { margin-bottom: 12px; }
 .settings-check input { width: auto; flex: 0 0 auto; margin: 3px 0 0; }
+/* Settings + project detail: browser notification permission and overrides */
+.notify-permission { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px;
+  margin: 0 0 12px; font-size: 12px; color: var(--dim); }
+.notify-permission .notify-perm-text.granted { color: var(--ok); }
+.notify-permission .notify-perm-text.denied { color: var(--bad); }
+.notify-permission .mini { margin-left: 0; }
+.notify-panel { margin-top: 16px; }
+.notify-panel .net-head { margin-bottom: 10px; }
+.notify-grid { display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 8px; }
+.notify-grid label { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: 12px; color: var(--dim); }
+.notify-grid select { padding: 6px 8px; background: #0e0e15; color: var(--text);
+  border: 1px solid var(--border); border-radius: 7px; font-size: 12px; min-width: 190px; }
+.notify-effective { margin-bottom: 10px; }
 /* Settings → Features: one capability per row */
 .flag-row { display: flex; align-items: flex-start; gap: 10px; padding: 11px 0; margin: 0;
   border-bottom: 1px solid var(--border); cursor: pointer; }
