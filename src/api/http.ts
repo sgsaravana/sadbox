@@ -23,6 +23,7 @@ import { buildBaseImage } from "../core/baseimage";
 import { deleteHistory, listHistory, liveHistoryKeys } from "../core/history";
 import { deleteAgentSession, listAgentSessions } from "../core/sessions";
 import { openAgentSession } from "../core/sessionopen";
+import { CONTEXT_ALERT_PERCENT, compactAgentContext, listAgentContext } from "../core/agentcontext";
 import { applyToRunning, forgetLogin, listLogins } from "../core/logins";
 import { claudeLogin, refreshClaude } from "../net/claudeoauth";
 import { createRule, deleteRule, isVaultRule, listRules, moveRule, createHeaderRule, deleteHeaderRule, listHeaderRules } from "../net/rules";
@@ -381,6 +382,25 @@ export function startServer() {
           if (!pj) return json({ error: "project not found" }, 404);
           try {
             return json(deleteAgentSession(pj, m[2], decodeURIComponent(m[3])));
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            return json({ error: msg }, /not found in this project/.test(msg) ? 404 : 400);
+          }
+        }
+        // how full the live agents' context windows are, and asking one to
+        // compact its conversation (threshold comes from the supervisor)
+        m = p.match(/^\/api\/projects\/([\w-]+)\/agent-context$/);
+        if (m && req.method === "GET") {
+          const pj = getProject(m[1]);
+          if (!pj) return json({ error: "project not found" }, 404);
+          if (pj.state !== "running") return json({ running: false, threshold: CONTEXT_ALERT_PERCENT, sessions: [] });
+          return json({ running: true, threshold: CONTEXT_ALERT_PERCENT, sessions: listAgentContext(pj) });
+        }
+        m = p.match(/^\/api\/projects\/([\w-]+)\/agent-context\/compact$/);
+        if (m && req.method === "POST") {
+          const b = await req.json().catch(() => ({}));
+          try {
+            return json(await compactAgentContext(m[1], (b as { tool?: unknown }).tool, (b as { sessionId?: unknown }).sessionId));
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             return json({ error: msg }, /not found in this project/.test(msg) ? 404 : 400);
