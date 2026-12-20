@@ -55,7 +55,7 @@ silicon and Intel Macs, Linux with KVM, and **Windows 11 x64 through WSL 2**
 ## Releases
 
 <!-- LATEST_RELEASE:START -->
-**Latest release: [v0.9.1](https://github.com/sgsaravana/sadbox/releases/tag/v0.9.1)** · published 2026-12-18 · [release notes →](https://github.com/sgsaravana/sadbox/releases/tag/v0.9.1)
+**Latest release: [v0.9.2](https://github.com/sgsaravana/sadbox/releases/tag/v0.9.2)** · published 2026-12-20 · [release notes →](https://github.com/sgsaravana/sadbox/releases/tag/v0.9.2)
 <!-- LATEST_RELEASE:END -->
 
 Every release ships prebuilt binaries for macOS/Linux (arm64/x64), the Windows
