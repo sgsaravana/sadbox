@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Set the sadbox version wherever it is written down: src/config.ts (what
-# `sadbox version` prints), package.json, the README's examples of pinning the
-# installer to a stable release (SADBOX_VERSION=v…), and the version + date in
+# `sadbox version` prints), package.json, the installer pin examples in
+# README.md and docs/INSTALL.md (SADBOX_VERSION=v…), and the version + date in
 # the TODO and ROADMAP headers. A beta example
 # ("SADBOX_VERSION=vX.Y.Z-beta.1") is a placeholder and is left alone.
 #
@@ -55,15 +55,21 @@ grep -q "> \*\*Status: v$VERSION ($V_DATE)" docs/ROADMAP.md \
   || { echo "docs/ROADMAP.md: the Status line was not updated" >&2; exit 1; }
 
 # The installer examples, but only a stable one: a beta example like
-# "SADBOX_VERSION=vX.Y.Z-beta.1" (or a concrete beta left in an older README)
+# "SADBOX_VERSION=vX.Y.Z-beta.1" (or a concrete beta left in an older doc)
 # must not be rewritten to the stable version this script was called with.
-V="$VERSION" perl -pi -e 's/(SADBOX_VERSION=)v\d+\.\d+\.\d+(?![0-9A-Za-z.\-])/$1v$ENV{V}/g' README.md
+for f in README.md docs/INSTALL.md; do
+  V="$VERSION" perl -pi -e 's/(SADBOX_VERSION=)v\d+\.\d+\.\d+(?![0-9A-Za-z.\-])/$1v$ENV{V}/g' "$f"
+done
 
 # Every stable example must now be this version. Placeholders ("vX.Y.Z") and
 # pre-release examples ("v…-beta.1") are skipped: they are not this release's.
-left="$(V="$VERSION" perl -ne 'while (/(SADBOX_VERSION=v\d+\.\d+\.\d+)(?![0-9A-Za-z.\-])/g) { print "$1\n" unless "$1" eq "SADBOX_VERSION=v$ENV{V}" }' README.md)"
+left=""
+for f in README.md docs/INSTALL.md; do
+  got="$(V="$VERSION" perl -ne 'while (/(SADBOX_VERSION=v\d+\.\d+\.\d+)(?![0-9A-Za-z.\-])/g) { print "$1\n" unless "$1" eq "SADBOX_VERSION=v$ENV{V}" }' "$f")"
+  [ -z "$got" ] || left="$left$f: $got"$'\n'
+done
 if [ -n "$left" ]; then
-  echo "README.md: SADBOX_VERSION example(s) not updated: $left" >&2
+  echo "SADBOX_VERSION example(s) not updated: $left" >&2
   exit 1
 fi
 echo "version set to $VERSION"
