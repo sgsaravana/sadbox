@@ -6,7 +6,7 @@
 // One operation per connection. How a connection is made is the caller's
 // (`Dial`): CH's hybrid vsock in a VM, a plain unix socket in tests.
 import net from "node:net";
-import type { ByteStream, ExecInput, ExecResult, TerminalHandle } from "./types";
+import type { ByteStream, ExecInput, ExecResult, TerminalExit, TerminalHandle } from "./types";
 
 /** The vsock port the agent serves on. */
 export const AGENT_PORT = 1024;
@@ -375,15 +375,22 @@ export function agentClient(dial: Dial): AgentClient {
 
     terminal(argv, size): TerminalHandle {
       let dataCb: (chunk: Uint8Array) => void = () => {};
-      let exitCb: () => void = () => {};
+      let exitCb: (info?: TerminalExit) => void = () => {};
+      let ended: TerminalExit | null = null;
       const x = new Exec(dial, { argv, tty: size, env: ["COLORTERM=truecolor"] }, (d) => dataCb(d));
-      x.done.then(() => exitCb());
+      x.done.then((e) => {
+        ended = e.error ? { error: e.error } : { code: e.code };
+        exitCb(ended);
+      });
       return {
         write(data) { x.write(data); },
         resize(cols, rows) { x.resize(cols, rows); },
         kill() { x.close(); },
         onData(cb) { dataCb = cb; },
-        onExit(cb) { exitCb = cb; },
+        onExit(cb) {
+          exitCb = cb;
+          if (ended) queueMicrotask(() => cb(ended!));
+        },
       };
     },
 

@@ -283,6 +283,11 @@ function startLive(id) {
     let ev; try { ev = JSON.parse(e.data); } catch { return; }
     if (ev.type === "resources") applyResources(id, ev);
     else if (ev.type === "state") scheduleDetailRefresh(id);
+    else if (ev.type === "connection") {
+      if (lastResource) lastResource.connection = ev.connection;
+      paintResourceGraph(lastResource);
+      scheduleDetailRefresh(id);
+    }
   };
   fallbackPoll(id); // covers a stream that never opens
 }
@@ -2747,8 +2752,11 @@ function paintResourceGraph(r, redraw = true, onlyKey = null) {
   const windowMs = activeResourceMs();
   const samples = (key) => activeResourceSamples(key);
   if (stateEl) {
+    const conn = r?.connection?.state;
     stateEl.textContent = r == null ? "connecting…"
       : !running ? (r.state === "stopped" ? "VM stopped" : `VM ${r.state}`)
+      : conn === "disconnected" ? "VM not responding — reconnecting…"
+      : conn === "reconnecting" ? "reconnecting…"
       : resourceRange !== "3m" && resourceViewLoading ? "loading history…"
       : resourceRange !== "3m" && !samples("cpu").length ? "collecting history…"
       : r.pending ? "sampling…" : "live";
@@ -2797,6 +2805,7 @@ function paintResourceGraph(r, redraw = true, onlyKey = null) {
 function applyResources(id, r) {
   if (resourceHistory.id !== id || !r) return;
   const prevState = lastResource?.state;
+  const prevConnection = lastResource?.connection?.state;
   lastResource = r;
   {
     const t = Date.now();
@@ -2831,8 +2840,10 @@ function applyResources(id, r) {
     paintResourceGraph(r, resourceRange === "3m" || resourceViewDirty);
     resourceViewDirty = false;
   }
-  // a VM that stopped/started elsewhere still updates the header
+  // a VM that stopped/started elsewhere, or lost/regained its connection,
+  // still updates the header and status card
   if (liveProject === id && prevState && r.state && prevState !== r.state) scheduleDetailRefresh(id);
+  if (liveProject === id && prevConnection && r.connection?.state && prevConnection !== r.connection.state) scheduleDetailRefresh(id);
 }
 
 async function pollResources(id) {
@@ -3420,9 +3431,19 @@ function paintDetail(d) {
   $("#detail-name").title = d.name;
   const state = d.state;
   const r = d.resources;
-  const term = d.tmux.clients > 0
-    ? `<span class="ok">● ${d.tmux.clients} attached</span>`
-    : `<span class="dim">none attached</span>`;
+  const conn = d.connection?.state ?? (d.unresponsive ? "disconnected" : state === "stopped" ? "stopped" : "unknown");
+  const connDown = conn === "reconnecting" || conn === "disconnected";
+  const connHtml = conn === "connected" ? `<span class="ok">● connected</span>`
+    : conn === "reconnecting" ? `<span style="color:var(--warn)">● reconnecting…</span>`
+    : conn === "disconnected" ? `<span style="color:var(--bad)">● disconnected</span> <span class="hint">retrying automatically</span>`
+    : conn === "stopped" ? `<span class="dim">—</span>`
+    : `<span class="dim">checking…</span>`;
+  const termUnknown = d.unresponsive || connDown || d.tmux.clients == null;
+  const term = termUnknown
+    ? `<span class="dim">unknown</span>`
+    : d.tmux.clients > 0
+      ? `<span class="ok">● ${d.tmux.clients} attached</span>`
+      : `<span class="dim">none attached</span>`;
 
   setHtml($("#detail-actions"), `
     ${openButtonsHtml(d.id, d.name, state)}
@@ -3436,8 +3457,9 @@ function paintDetail(d) {
       <div class="panel stat">
         <h3>Status</h3>
         <dl>
-          <dt>State</dt><dd><span class="dot ${d.unresponsive ? "error" : state}"></span>${state}${d.unresponsive
-            ? ` <span style="color:var(--bad)">· not responding</span> <span class="hint">Stop it, then Start — files are kept</span>` : ""}</dd>
+          <dt>State</dt><dd><span class="dot ${d.unresponsive || conn === "disconnected" ? "error" : state}"></span>${state}${d.unresponsive || conn === "disconnected"
+            ? ` <span style="color:var(--bad)">· not responding</span> <span class="hint">reconnecting automatically — no restart needed</span>` : ""}</dd>
+          <dt>Connection</dt><dd>${connHtml}</dd>
           <dt>Network</dt><dd>${d.net_cutoff
             ? `<span style="color:var(--bad)">internet off</span> <span class="hint">every request refused</span>`
             : d.live?.isolated
@@ -3447,7 +3469,7 @@ function paintDetail(d) {
               : "—"}</dd>
           <dt>Uptime</dt><dd>${fmtDur(r.uptimeSec)}</dd>
           <dt>Active terminal</dt><dd>${term}</dd>
-          <dt>tmux</dt><dd>${d.tmux.sessions ?? 0} session · ${d.tmux.windows ?? 0} window(s)</dd>
+          <dt>tmux</dt><dd>${termUnknown ? `<span class="dim">unknown</span>` : `${d.tmux.sessions ?? 0} session · ${d.tmux.windows ?? 0} window(s)`}</dd>
         </dl>
       </div>
 

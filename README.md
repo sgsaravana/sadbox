@@ -1763,7 +1763,12 @@ Notes:
   last reading while a failed poll is retried, and the SSE network feed
   reconnects by itself. sadbox's own idle timeout is 255 s and pings keep the
   WebSocket alive; if terminals still drop after a fixed number of seconds,
-  look for a read/write timeout in the proxy in front.
+  look for a read/write timeout in the proxy in front. Separately, the
+  supervisor pings each running VM every 15 s and re-establishes a dropped
+  guest-agent connection (restarting the agent inside the VM on the macOS
+  backend) without stopping or starting the VM; the detail page's
+  **Connection** row shows connected, reconnecting or disconnected, and hides
+  stale tmux/terminal readings while it recovers.
 - **Its own favicon.** Every page links `/favicon.svg` and `/favicon.ico`
   (plus an Apple touch icon), so a subdomain behind Caddy shows the sadbox mark
   instead of falling back to the primary domain's icon. No Caddy rule is needed.

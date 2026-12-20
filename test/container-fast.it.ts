@@ -62,7 +62,7 @@ try {
   const term = driver.terminal(ref, ["sh", "-c", "stty size; printf pty; sleep 0.1"], { cols: 90, rows: 30 });
   let termOut = "";
   term.onData((c) => { termOut += new TextDecoder().decode(c); });
-  await new Promise<void>((res) => term.onExit(res));
+  await new Promise<void>((res) => term.onExit(() => res()));
   check("PTY output and size", termOut.includes("30 90") && termOut.includes("pty"), JSON.stringify(termOut));
 
   const stream = driver.stream(ref, "sh -c 'printf one; sleep 0.1; printf two'");

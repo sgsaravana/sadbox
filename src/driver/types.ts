@@ -59,12 +59,19 @@ export interface ExecResult {
  *  read as it is produced (a tar archive is no longer held in memory). */
 export type ExecInput = Blob | Uint8Array | ReadableStream<Uint8Array>;
 
+/** Why a terminal ended. `error` is set when the guest connection failed
+ *  (or the handle was killed), not when the program exited normally. */
+export interface TerminalExit {
+  code?: number;
+  error?: string;
+}
+
 export interface TerminalHandle {
   write(data: Uint8Array | string): void;
   resize(cols: number, rows: number): void;
   kill(): void;
   onData(cb: (chunk: Uint8Array) => void): void;
-  onExit(cb: () => void): void;
+  onExit(cb: (info?: TerminalExit) => void): void;
 }
 
 export interface ByteStream {

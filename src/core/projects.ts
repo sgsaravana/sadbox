@@ -31,6 +31,7 @@ import { backupWorkdir, backupsFor, listBackups, snapshotOnStop } from "./backup
 import { applyLoginsQuietly, loginTick, purgeProjectLogins } from "./logins";
 import { forgetInspect, forgetToolchain, forgetVitals, inspectCached, liveStats, liveToolchain, QUERY_TIMEOUT_MS } from "./vitals";
 import { guestProbeSnapshot, invalidateGuestProbe, kv, peekGuestProbe, probeAgeMsOf } from "./probecache";
+import { checkConnection, connectionStatus, forgetConnection, noteConnectionFailure, noteConnectionOk } from "./connectivity";
 import { countBytes } from "./transfer";
 import { loadIgnore, plainFiles } from "./ignore";
 import { gitTokenForCreate, hasGitToken, hasGitTokenMap, migrateGitToken, setProjectGitToken } from "./gittoken";
@@ -46,6 +47,7 @@ const driver = getDriver();
  *  it — its state, its entry in the list, its guest readings — still applies. */
 function forgetVm(ref: string): void {
   forgetVitals(ref);
+  forgetConnection(ref);
   dfCache.delete(ref);
   forgetLiveList();
 }
@@ -757,6 +759,7 @@ export async function createProject(opts: {
     db.query("UPDATE projects SET state = 'running' WHERE id = ?").run(id);
     publishState(id, "running");
     forgetVm(refFor(name));
+    noteConnectionOk(id, refFor(name));
     logEvent(id, "create.done");
   } catch (e) {
     const message = redactLog(String(e));
@@ -859,9 +862,17 @@ export async function projectResources(id: string) {
     return {
       running: false, state, cpus: info?.cpus ?? p.cpus ?? null, cpuPercent: null, numProcesses: null,
       memoryUsageBytes: null, memoryLimitBytes, diskUsedBytes: null, diskTotalBytes: null, pending: false,
+      connection: connectionStatus(p.id, ref, false),
     };
   }
   const live = await liveStats(ref, info?.cpus, 0);
+  if (live.stats) noteConnectionOk(p.id, ref);
+  else if (!live.pending) {
+    // stats could not read the VM: verify whether it is still reachable so the
+    // UI shows a lost connection instead of an empty graph on a "running" VM
+    await checkConnection(p.id, ref, { timeoutMs: 3_000, minIntervalMs: 3_000 });
+  }
+  const connection = connectionStatus(p.id, ref, true);
   // the detail probe already reads the workdir's filesystem; use that while it
   // is fresh instead of another `df` (Q-03)
   const probed = peekGuestProbe(ref);
@@ -889,6 +900,8 @@ export async function projectResources(id: string) {
     networkRxBytes: netRx,
     networkTxBytes: netTx,
     pending: live.pending,
+    connection,
+    unresponsive: connection.state === "disconnected",
   };
 }
 
@@ -965,9 +978,16 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     guest = probe.guest;
     probeAgeMs = probe.ageMs;
     probeStale = probe.stale;
-    if (!Object.keys(guest).length && !probe.pending) {
-      // nothing cached and the probe has already failed: ask the agent
-      // something trivial, twice, before calling a running VM "not responding"
+    const healthBefore = connectionStatus(p.id, ref, true);
+    if (probe.ok && (healthBefore.state === "unknown" || healthBefore.state === "connected")) {
+      noteConnectionOk(p.id, ref);
+    }
+    // A failed latest probe means the last attempt to read the VM did not
+    // answer, even if older cached readings are still around. Ask something
+    // trivial twice (and recover the guest agent where the driver can) before
+    // calling a running VM unreachable.
+    const probeFailed = probe.attempted && !probe.ok && !probe.pending;
+    if (probeFailed) {
       let alive = false;
       for (let attempt = 0; attempt < 2 && !alive; attempt++) {
         if (attempt) await Bun.sleep(300);
@@ -975,10 +995,23 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
       }
       unresponsive = !alive;
       probeIncomplete = alive;
+      if (alive) noteConnectionOk(p.id, ref);
+      else noteConnectionFailure(p.id, ref);
     }
-    ({ stats, cpuPercent } = live);
-    toolchain = tc.tools;
-    partial = live.pending || tc.pending || probe.pending;
+    const health = connectionStatus(p.id, ref, true);
+    const connectionDown = health.state === "reconnecting" || health.state === "disconnected";
+    // While the connection is down (or just recovering), cached tmux/git/tool
+    // readings describe the VM before it dropped: do not show them as current.
+    if (unresponsive || connectionDown) {
+      guest = {};
+      stats = null;
+      cpuPercent = null;
+      toolchain = null;
+    } else {
+      ({ stats, cpuPercent } = live);
+      toolchain = tc.tools;
+    }
+    partial = live.pending || tc.pending || probe.pending || connectionDown;
     probePending = probe.pending;
   }
 
@@ -1039,6 +1072,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     created_at: p.created_at,
     partial,
     unresponsive,
+    connection: connectionStatus(p.id, ref, running),
     probeAgeMs,
     probeStale,
     live: info,
@@ -1404,6 +1438,7 @@ export async function rebuildProject(id: string, opts: { force?: boolean } = {})
     await provisionVM(getProject(id)!); // fresh row (current image) → secrets re-injected inside
     db.query("UPDATE projects SET state = 'running' WHERE id = ?").run(id);
     publishState(id, "running");
+    noteConnectionOk(id, refFor(p.name));
     logEvent(id, "rebuild.done");
   } catch (e) {
     const message = redactLog(String(e));
@@ -1623,6 +1658,7 @@ export async function startProject(id: string): Promise<ProjectRow> {
     changing.delete(id);
     forgetVm(ref);
   }
+  noteConnectionOk(id, ref);
   return getProject(id)!;
 }
 

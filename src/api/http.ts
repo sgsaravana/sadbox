@@ -24,6 +24,7 @@ import { deleteHistory, listHistory, liveHistoryKeys } from "../core/history";
 import { deleteAgentSession, listAgentSessions } from "../core/sessions";
 import { openAgentSession } from "../core/sessionopen";
 import { CONTEXT_ALERT_PERCENT, compactAgentContext, listAgentContext } from "../core/agentcontext";
+import { noteConnectionFailure, noteConnectionOk } from "../core/connectivity";
 import { applyToRunning, forgetLogin, listLogins } from "../core/logins";
 import { claudeLogin, refreshClaude } from "../net/claudeoauth";
 import { createRule, deleteRule, isVaultRule, listRules, moveRule, createHeaderRule, deleteHeaderRule, listHeaderRules } from "../net/rules";
@@ -952,16 +953,25 @@ export function startServer() {
           );
         } catch (e) {
           console.error(`terminal ${proj.name}: ${e instanceof Error ? e.message : e}`);
+          noteConnectionFailure(proj.id, refFor(proj.name));
           try { ws.close(1013, "the VM did not answer"); } catch {}
           return;
         }
         const openedAt = Date.now();
         let gotOutput = false;
-        term.onData((chunk) => { gotOutput = true; ws.send(chunk); });
-        term.onExit(() => {
-          // An immediate exit with no output is the agent not answering, not
-          // tmux finishing: 1013 tells the page to reconnect on its own.
-          const quick = !gotOutput && Date.now() - openedAt < 1_500;
+        let okNoted = false;
+        term.onData((chunk) => {
+          gotOutput = true;
+          if (!okNoted) { okNoted = true; noteConnectionOk(proj.id, refFor(proj.name)); }
+          ws.send(chunk);
+        });
+        term.onExit((info) => {
+          // A connection error (or an immediate exit with no output) is the
+          // guest not answering, not tmux finishing: 1013 tells the page to
+          // reconnect on its own, and health tracking schedules recovery.
+          const failed = !!info?.error && info.error !== "closed";
+          const quick = failed || (!gotOutput && Date.now() - openedAt < 1_500);
+          if (quick && proj.state === "running") noteConnectionFailure(proj.id, refFor(proj.name));
           try { ws.close(quick ? 1013 : 1000, quick ? "the VM did not answer" : "terminal closed"); } catch {}
         });
         ws.data.term = term;

@@ -122,7 +122,7 @@ describe("the container driver's fast path", () => {
     const term = driver.terminal(REF, ["sh"], { cols: 80, rows: 24 });
     const seen: string[] = [];
     term.onData((c) => seen.push(new TextDecoder().decode(c)));
-    await new Promise<void>((res) => term.onExit(res));
+    await new Promise<void>((res) => term.onExit(() => res()));
     expect(seen.join("")).toBe("term");
   });
 
@@ -131,5 +131,36 @@ describe("the container driver's fast path", () => {
     __setAgentForTest(REF, fakeAgent({ ping: async () => { pinged++; return { agent: "test", protocol: 1, pid1: false, uptimeMs: 0, kernel: "test", machine: "arm64" }; } }));
     expect(await driver.ping(REF, 1_000)).toBe(true);
     expect(pinged).toBe(1);
+  });
+
+  test("terminal reconnects after the agent connection drops", async () => {
+    const second = fakeAgent({ terminal: () => fakeTerminal("reattached") });
+    __setAgentForTest(REF, fakeAgent({
+      terminal: () => {
+        let onExit: (info?: { error?: string }) => void = () => {};
+        const t: TerminalHandle = {
+          write() {}, resize() {}, kill() {}, onData() {},
+          onExit(cb) { onExit = cb; },
+        };
+        // the stale connection fails; before the retry timer fires the driver
+        // can reach the restarted agent again
+        queueMicrotask(() => {
+          onExit({ error: "the agent hung up" });
+          __setAgentForTest(REF, second);
+        });
+        return t;
+      },
+    }));
+    const chunks: string[] = [];
+    const term = driver.terminal(REF, ["tmux", "new-session", "-A", "-s", "main"], { cols: 80, rows: 24 });
+    term.onData((c) => chunks.push(new TextDecoder().decode(c)));
+    await new Promise<void>((res) => term.onExit(() => res()));
+    expect(chunks.join("")).toBe("reattached");
+  });
+
+  test("ping re-establishes a connection when the agent has died", async () => {
+    // the agent refuses pings, but the VM itself still answers the CLI
+    __setAgentForTest(REF, fakeAgent({ ping: async () => { throw new Error("the agent hung up"); } }));
+    expect(await driver.ping(REF, 1_000)).toBe(true);
   });
 });
