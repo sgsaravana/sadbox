@@ -62,6 +62,10 @@ export interface ProbeSnapshot {
   ageMs: number | null;   // age of the readings shown (null: none yet)
   stale: boolean;         // readings older than the TTL (or none)
   pending: boolean;       // a probe is running
+  /** What the most recent completed probe did. False means the last attempt
+   *  failed even if older readings are still cached. */
+  ok: boolean;
+  attempted: boolean;     // a probe has completed at least once
 }
 
 /** Start a probe unless one is running or the cache is fresh. */
@@ -73,12 +77,11 @@ function start(ref: string, script: string, timeoutMs: number, force: boolean): 
   e.attemptAt = Date.now(); // a failed probe is cached too: no hot retry loop
   e.running = getDriver().exec(ref, ["sh", "-c", script], { timeoutMs })
     .then((r) => {
-      if (r.exitCode === 0) {
-        const guest = kv(r.stdout);
-        if (Object.keys(guest).length) { e.guest = guest; e.dataAt = Date.now(); e.ok = true; }
-      }
+      const guest = r.exitCode === 0 ? kv(r.stdout) : {};
+      if (Object.keys(guest).length) { e.guest = guest; e.dataAt = Date.now(); e.ok = true; }
+      else e.ok = false; // keep the last readings, but say the latest probe failed
     })
-    .catch(() => { /* the VM may be busy or gone; the last readings stand */ })
+    .catch(() => { e.ok = false; /* the VM may be busy or gone; the last readings stand */ })
     .finally(() => { e.running = null; });
   return e.running;
 }
@@ -97,12 +100,18 @@ export async function guestProbeSnapshot(
 ): Promise<ProbeSnapshot> {
   const e = entryOf(ref);
   const running = start(ref, script, opts.timeoutMs, opts.refresh === true);
-  if (!e.dataAt && running && (opts.firstWaitMs ?? 1_200) > 0) await briefly(running, opts.firstWaitMs ?? 1_200);
+  // the first look waits briefly for readings; an explicit refresh (the page's
+  // Refresh button) waits too, so the caller sees the new attempt's outcome
+  if ((!e.dataAt || opts.refresh === true) && running && (opts.firstWaitMs ?? 1_200) > 0) {
+    await briefly(running, opts.firstWaitMs ?? 1_200);
+  }
   const ageMs = e.dataAt ? Date.now() - e.dataAt : null;
   return {
     guest: e.guest,
     ageMs,
     stale: ageMs == null || ageMs > config.probeTtlMs,
     pending: e.running != null,
+    ok: e.ok,
+    attempted: e.attemptAt > 0,
   };
 }

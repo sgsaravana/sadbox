@@ -6,7 +6,7 @@ import { readFile, rename, rm, writeFile } from "fs/promises";
 import { dirname, join } from "path";
 import { VERSION, config, runDir } from "../config";
 import { agentClient, unixSocket, waitForAgent, type AgentClient } from "./agent";
-import type { ByteStream, ExecInput, ExecResult, ImageStore, TerminalHandle, ProjectDriver, ProjectInfo, ProjectStats, ServiceStatus } from "./types";
+import type { ByteStream, ExecInput, ExecResult, ImageStore, TerminalExit, TerminalHandle, ProjectDriver, ProjectInfo, ProjectStats, ServiceStatus } from "./types";
 
 const BIN = config.containerBin;
 const volname = (ref: string) => `${ref}-workdir`;
@@ -23,6 +23,7 @@ interface AgentState {
   starting: Promise<void> | null;
   warned: boolean;
   failedAt: number; // do not retry a broken start on every single operation
+  missing: boolean; // the image has no guest agent binary: do not ask again
 }
 const agentStates = new Map<string, AgentState>();
 const agentHostPath = (ref: string) =>
@@ -32,7 +33,7 @@ function agentState(ref: string): AgentState {
   let a = agentStates.get(ref);
   if (!a) {
     const host = agentHostPath(ref);
-    a = { host, client: agentClient(unixSocket(host)), ready: false, starting: null, warned: false, failedAt: 0 };
+    a = { host, client: agentClient(unixSocket(host)), ready: false, starting: null, warned: false, failedAt: 0, missing: false };
     agentStates.set(ref, a);
   }
   return a;
@@ -55,6 +56,7 @@ export function __setAgentForTest(ref: string, client: AgentClient | null): void
   a.ready = true;
   a.starting = null;
   a.failedAt = 0;
+  a.missing = false;
 }
 
 export function __resetAgentsForTest(): void {
@@ -83,13 +85,26 @@ async function ensureAgent(ref: string): Promise<AgentClient | null> {
   const a = agentState(ref);
   if (a.ready) return a.client;
   if (a.starting) { await a.starting; return a.ready ? a.client : null; }
-  if (a.failedAt && Date.now() - a.failedAt < 60_000) return null;
+  if (a.missing) return null;
+  // a transient failure (VM busy, socket being replaced) is retried soon; a
+  // permanent "image has no agent" is remembered in `missing`
+  if (a.failedAt && Date.now() - a.failedAt < 5_000) return null;
   a.starting = (async () => {
     try {
       const has = await run(["exec", "-u", "root", ref, "sh", "-c", `test -x ${config.guestAgentBin}`], undefined, 5_000);
+      if (has.exitCode === TIMED_OUT) {
+        // the VM itself is not answering right now; try again after the backoff
+        a.failedAt = Date.now();
+        return;
+      }
       if (has.exitCode !== 0) {
         a.failedAt = Date.now();
-        warnAgentOff(a, ref, "the image has no guest agent — rebuild it");
+        // `test -x` exits 1 with no message when the binary is absent; any
+        // other failure (CLI/runtime trouble) is transient, so retry it later
+        if (has.exitCode === 1 && !has.stderr.trim()) {
+          a.missing = true;
+          warnAgentOff(a, ref, "the image has no guest agent — rebuild it");
+        }
         return;
       }
       // maybe it is already running (a supervisor restart, the second call)
@@ -131,9 +146,16 @@ async function viaAgent<T>(ref: string, fn: (c: AgentClient) => Promise<T>): Pro
   if (!c) return null;
   try {
     const r = await fn(c);
-    if (r && typeof r === "object" && "exitCode" in r && agentUnreachable(r as unknown as ExecResult)) {
-      agentLost(ref);
-      return null;
+    if (r && typeof r === "object" && "exitCode" in r) {
+      const res = r as unknown as ExecResult;
+      if (agentUnreachable(res)) {
+        agentLost(ref);
+        return null;
+      }
+      // A timed-out agent call may mean a stale connection: mark it for a
+      // re-ping/restart on the next operation, but still report the timeout to
+      // this caller (falling back to the CLI could replay a side effect).
+      if (res.exitCode === TIMED_OUT) agentLost(ref);
     }
     return r;
   } catch {
@@ -420,7 +442,7 @@ export const containerDriver: ProjectDriver = {
     const r = await run(["start", ref], undefined, 60_000);
     if (r.exitCode !== 0) throw failed("container start failed", r.stderr);
     const a = agentStates.get(ref);
-    if (a) { a.ready = false; a.failedAt = 0; } // a fresh boot: try the agent again
+    if (a) { a.ready = false; a.failedAt = 0; a.missing = false; } // a fresh boot: try the agent again
     await ensureAgent(ref);
   },
 
@@ -509,24 +531,20 @@ export const containerDriver: ProjectDriver = {
   async stats(ref, timeoutMs): Promise<ProjectStats | null> {
     // The CLI's stats takes 1–2 s. Through the agent the same numbers come from
     // /proc in a few milliseconds (A-01); the CLI remains the fallback.
-    const c = await ensureAgent(ref);
-    if (c) {
-      try {
-        const r = await c.exec(["sh", "-c", GUEST_STATS], { timeoutMs: Math.min(timeoutMs ?? 5_000, 5_000) });
-        if (r.exitCode === 0) {
-          const s = parseGuestStats(r.stdout);
-          if (s) {
-            const info = await this.inspect(ref).catch(() => null);
-            if (info?.memoryLimitBytes) s.memoryLimitBytes = info.memoryLimitBytes;
-            return s;
-          }
-        }
-      } catch { agentLost(ref); }
+    const r = await viaAgent(ref, (c) =>
+      c.exec(["sh", "-c", GUEST_STATS], { timeoutMs: Math.min(timeoutMs ?? 5_000, 5_000) }));
+    if (r && r.exitCode === 0) {
+      const s = parseGuestStats(r.stdout);
+      if (s) {
+        const info = await this.inspect(ref).catch(() => null);
+        if (info?.memoryLimitBytes) s.memoryLimitBytes = info.memoryLimitBytes;
+        return s;
+      }
     }
-    const r = await run(["stats", "--no-stream", "--format", "json", ref], undefined, timeoutMs);
-    if (r.exitCode !== 0) return null;
+    const r2 = await run(["stats", "--no-stream", "--format", "json", ref], undefined, timeoutMs);
+    if (r2.exitCode !== 0) return null;
     try {
-      const j = JSON.parse(r.stdout);
+      const j = JSON.parse(r2.stdout);
       const s = Array.isArray(j) ? j[0] : j;
       if (!s) return null;
       return {
@@ -545,18 +563,22 @@ export const containerDriver: ProjectDriver = {
   },
 
   async ping(ref, timeoutMs = 3_000) {
-    const via = await ensureAgent(ref);
-    if (via) {
-      try { await via.ping(Math.min(timeoutMs, 2_000)); return true; }
-      catch { agentLost(ref); }
-    }
+    const pingAgent = async (c: AgentClient | null): Promise<boolean> => {
+      if (!c) return false;
+      try { await c.ping(Math.min(timeoutMs, 2_000)); return true; }
+      catch { agentLost(ref); return false; }
+    };
+    if (await pingAgent(await ensureAgent(ref))) return true;
     // no agent (or it just failed): the cheapest shell command that proves the
     // VM answers is `true`
-    try {
-      return (await run(["exec", ref, "true"], undefined, timeoutMs)).exitCode === 0;
-    } catch {
-      return false;
-    }
+    const cliOk = await run(["exec", ref, "true"], undefined, timeoutMs)
+      .then((r) => r.exitCode === 0, () => false);
+    if (!cliOk) return false;
+    // The VM is up; its guest agent connection was stale or its listener died
+    // during an idle period. Re-establish it now so the next terminal/stats/
+    // probe call does not keep failing on the dead agent socket.
+    if (await pingAgent(await ensureAgent(ref))) return true;
+    return true; // CLI answers: the VM itself is reachable even if fast exec is not
   },
 
   async exec(ref, cmd, opts) {
@@ -571,7 +593,10 @@ export const containerDriver: ProjectDriver = {
     if (c) {
       try {
         const r = await c.execWithStdin(shellCmd, stdin, { user: opts?.user, timeoutMs: opts?.timeoutMs });
-        if (!agentUnreachable(r)) return r;
+        if (!agentUnreachable(r)) {
+          if (r.exitCode === TIMED_OUT) agentLost(ref);
+          return r;
+        }
         agentLost(ref);
       } catch (e) {
         agentLost(ref);
@@ -622,8 +647,11 @@ export const containerDriver: ProjectDriver = {
     const c = await ensureAgent(ref);
     if (c) {
       for (let attempt = 0; attempt < 2; attempt++) {
-        try { return await c.execCaptureBytes(shellCmd, { timeoutMs: opts?.timeoutMs }); }
-        catch { if (attempt === 1) agentLost(ref); }
+        try {
+          const r = await c.execCaptureBytes(shellCmd, { timeoutMs: opts?.timeoutMs });
+          if (r.exitCode === TIMED_OUT) agentLost(ref);
+          return r;
+        } catch { if (attempt === 1) agentLost(ref); }
       }
     }
     const proc = Bun.spawn([BIN, "exec", ref, "sh", "-c", shellCmd], {
@@ -640,35 +668,137 @@ export const containerDriver: ProjectDriver = {
   },
 
   terminal(ref, cmd, size) {
-    const agent = config.fastExec ? agentStates.get(ref) : undefined;
-    if (agent?.ready) return agent.client.terminal(cmd, size);
-    let dataCb: (chunk: Uint8Array) => void = () => {};
-    let exitCb: () => void = () => {};
-    const proc = Bun.spawn(
-      [BIN, "exec", "-it", "--env", "COLORTERM", ref, ...cmd],
-      {
-        // Pin TERM: Bun.Terminal's `name` does not override an inherited TERM,
-        // and the guest has no terminfo for exotic host terminals (spike A).
-        env: { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor" },
-        terminal: {
-          cols: size.cols,
-          rows: size.rows,
-          name: "xterm-256color",
-          data(_t: unknown, chunk: Uint8Array) { dataCb(chunk); },
-          exit() { exitCb(); },
+    const cliTerminal = (): TerminalHandle => {
+      let dataCb: (chunk: Uint8Array) => void = () => {};
+      let exitCb: (info?: TerminalExit) => void = () => {};
+      let ended: TerminalExit | null = null;
+      const proc = Bun.spawn(
+        [BIN, "exec", "-it", "--env", "COLORTERM", ref, ...cmd],
+        {
+          // Pin TERM: Bun.Terminal's `name` does not override an inherited TERM,
+          // and the guest has no terminfo for exotic host terminals (spike A).
+          env: { ...process.env, TERM: "xterm-256color", COLORTERM: "truecolor" },
+          terminal: {
+            cols: size.cols,
+            rows: size.rows,
+            name: "xterm-256color",
+            data(_t: unknown, chunk: Uint8Array) { dataCb(chunk); },
+            exit() {
+              ended = {};
+              exitCb(ended);
+            },
+          },
         },
+      );
+      proc.exited.then((code) => {
+        if (ended) return;
+        ended = { code };
+        exitCb(ended);
+      });
+      return {
+        write(data) { proc.terminal?.write(data as any); },
+        resize(cols, rows) { proc.terminal?.resize(cols, rows); },
+        kill() {
+          const wasEnded = ended != null;
+          ended = { error: "closed" };
+          proc.kill();
+          proc.terminal?.close(); // else the PTY refs the event loop forever (spike A)
+          if (!wasEnded) exitCb(ended);
+        },
+        onData(cb) { dataCb = cb; },
+        onExit(cb) {
+          exitCb = cb;
+          if (ended) queueMicrotask(() => cb(ended!));
+        },
+      };
+    };
+
+    if (!config.fastExec) return cliTerminal();
+
+    // Keep the web terminal alive across a stale/dropped guest-agent
+    // connection. The command is tmux attach/create (-A), so reattaching after
+    // a reconnect is safe and puts the same session back on screen.
+    let dataCb: (chunk: Uint8Array) => void = () => {};
+    let exitCb: (info?: TerminalExit) => void = () => {};
+    let current: TerminalHandle | null = null;
+    let lastSize = size;
+    let pending: (Uint8Array | string)[] = [];
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let killed = false;
+    let exited = false;
+    let attempt = 0;
+
+    const retryLater = (): boolean => {
+      attempt++;
+      if (attempt > 4) return false;
+      const wait = [100, 300, 800, 1_500][Math.min(attempt - 1, 3)]!;
+      retryTimer = setTimeout(() => { retryTimer = null; void open(); }, wait);
+      retryTimer.unref?.();
+      return true;
+    };
+
+    const open = async () => {
+      if (killed || exited) return;
+      try {
+        const client = await ensureAgent(ref);
+        if (killed || exited) return;
+        const agentBacked = client != null;
+        const t = client ? client.terminal(cmd, lastSize) : cliTerminal();
+        current = t;
+        let gotData = false;
+        const startedAt = Date.now();
+        const writes = pending;
+        pending = [];
+        for (const w of writes) t.write(w);
+        t.resize(lastSize.cols, lastSize.rows);
+        t.onData((chunk) => {
+          gotData = true;
+          if (!killed && !exited) dataCb(chunk);
+        });
+        t.onExit((info) => {
+          if (current !== t) return;
+          current = null;
+          if (killed || exited) return;
+          const error = info?.error && info.error !== "closed" ? info.error : null;
+          const quick = !gotData && Date.now() - startedAt < 1_500;
+          if (error || quick) {
+            if (agentBacked) agentLost(ref);
+            if (retryLater()) return;
+          }
+          exited = true;
+          exitCb(info);
+        });
+      } catch (e) {
+        if (killed || exited) return;
+        current = null;
+        agentLost(ref);
+        if (retryLater()) return;
+        exited = true;
+        exitCb({ error: e instanceof Error ? e.message : String(e) });
+      }
+    };
+
+    const handle: TerminalHandle = {
+      write(data) {
+        if (killed || exited) return;
+        if (current) current.write(data); else pending.push(data);
       },
-    );
-    proc.exited.then(() => exitCb());
-    return {
-      write(data) { proc.terminal?.write(data as any); },
-      resize(cols, rows) { proc.terminal?.resize(cols, rows); },
+      resize(cols, rows) {
+        lastSize = { cols, rows };
+        current?.resize(cols, rows);
+      },
       kill() {
-        proc.kill();
-        proc.terminal?.close(); // else the PTY refs the event loop forever (spike A)
+        if (killed) return;
+        killed = true;
+        if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+        const t = current;
+        current = null;
+        try { t?.kill(); } catch {}
       },
       onData(cb) { dataCb = cb; },
       onExit(cb) { exitCb = cb; },
     };
+    void open();
+    return handle;
   },
 };

@@ -25,6 +25,7 @@ interface Sample { at: number; stats: ProjectStats }
 interface Vitals {
   samples: Sample[];              // newest last, at most two (CPU % needs a pair)
   statsBusy: Promise<void> | null;
+  statsGen: number;               // a sample finishing after a connection drop is stale
   tools: ToolInfo[] | null;
   toolsAt: number;
   toolsBusy: Promise<void> | null;
@@ -34,7 +35,7 @@ interface Vitals {
 const vitals = new Map<string, Vitals>();
 const of = (ref: string): Vitals => {
   let v = vitals.get(ref);
-  if (!v) vitals.set(ref, v = { samples: [], statsBusy: null, tools: null, toolsAt: 0, toolsBusy: null, toolsGen: 0 });
+  if (!v) vitals.set(ref, v = { samples: [], statsBusy: null, statsGen: 0, tools: null, toolsAt: 0, toolsBusy: null, toolsGen: 0 });
   return v;
 };
 
@@ -67,6 +68,16 @@ export function inspectCached(ref: string): Promise<ProjectInfo> {
   ).finally(() => { e!.running = null; });
   e.running = p;
   return p;
+}
+
+/** Drop cached CPU/memory samples (the VM became unreachable): the graph must
+ *  not show the last reading as current after the connection was lost. A
+ *  sample already in flight is ignored when it lands. */
+export function forgetStats(ref: string): void {
+  const v = vitals.get(ref);
+  if (!v) return;
+  v.samples = [];
+  v.statsGen++;
 }
 
 /** Forget the cached tool versions after an in-VM update; the next detail
@@ -108,10 +119,11 @@ export async function liveStats(ref: string, cpus: number | undefined, firstWait
   const v = of(ref);
   if (!v.statsBusy && (!v.samples.length || Date.now() - v.samples[v.samples.length - 1]!.at >= config.statsMinMs)) {
     const started = Date.now();
+    const gen = v.statsGen;
     v.statsBusy = getDriver().stats(ref, QUERY_TIMEOUT_MS).catch(() => null).then((stats) => {
       v.statsBusy = null;
       // stamped mid-flight: the CLI reads the counters partway through the call
-      if (stats) v.samples = [...v.samples, { at: (started + Date.now()) / 2, stats }].slice(-2);
+      if (stats && gen === v.statsGen) v.samples = [...v.samples, { at: (started + Date.now()) / 2, stats }].slice(-2);
     });
   }
   const current = () => {

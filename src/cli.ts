@@ -18,6 +18,7 @@ import { startServer } from "./api/http";
 import { refreshGuestRelays, startProxy } from "./net/proxy";
 import { startLoginLoop } from "./core/logins";
 import { startWorkspaceLoop } from "./core/workspace";
+import { startConnectionMonitor } from "./core/connectivity";
 import { join } from "path";
 import { startSnapshotLoop } from "./core/backups";
 import { dbBackupDir, listDbBackups, startDatabaseBackupLoop } from "./core/dbbackup";
@@ -364,6 +365,11 @@ export async function main(argv: string[]) {
       startWorkspaceLoop(() => db.query<{ id: string; name: string; history_key: string | null }, []>(
         "SELECT id, name, history_key FROM projects WHERE state = 'running'").all()
         .map((r) => ({ ...r, ref: refFor(r.name) })));
+      // ping every running VM periodically so an idle-dropped guest connection
+      // is noticed and re-established (guest agent restart where supported)
+      startConnectionMonitor(() => db.query<{ id: string; name: string }, []>(
+        "SELECT id, name FROM projects WHERE state = 'running'").all()
+        .map((r) => ({ id: r.id, ref: refFor(r.name) })));
       // sample resources every 30 s for the detail view's long-range graphs
       startResourceSampler();
       // progress events are kept for SADBOX_EVENTS_DAYS (default 30), pruned hourly

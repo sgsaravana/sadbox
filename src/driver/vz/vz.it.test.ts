@@ -120,7 +120,7 @@ describe.skipIf(!it)("the vz driver on real VMs", () => {
     const t = driver.terminal(ref, ["sh", "-c", "tty; stty size"], { cols: 120, rows: 40 });
     let out = "";
     t.onData((c) => { out += Buffer.from(c).toString(); });
-    await new Promise<void>((r) => t.onExit(r));
+    await new Promise<void>((r) => t.onExit(() => r()));
     expect(out).toMatch(/\/dev\/pts\/\d+/);
     expect(out).toContain("40 120");
   });

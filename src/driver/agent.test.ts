@@ -161,7 +161,7 @@ describe.skipIf(!go)("sadbox-agent client", () => {
     const t = client.terminal(["sh", "-c", "tty; stty size; read x; stty size; echo got-$x"], { cols: 100, rows: 30 });
     let out = "";
     t.onData((c) => { out += Buffer.from(c).toString(); });
-    const exited = new Promise<void>((r) => t.onExit(r));
+    const exited = new Promise<void>((r) => t.onExit(() => r()));
     for (let i = 0; i < 100 && !out.includes("30 100"); i++) await Bun.sleep(20);
     expect(out).toMatch(/\/dev\/(pts\/|ttys)\d+/);
     t.resize(132, 43);
@@ -174,7 +174,7 @@ describe.skipIf(!go)("sadbox-agent client", () => {
 
   test("terminal: kill ends it", async () => {
     const t = client.terminal(["sleep", "30"], { cols: 80, rows: 24 });
-    const exited = new Promise<void>((r) => t.onExit(r));
+    const exited = new Promise<void>((r) => t.onExit(() => r()));
     await Bun.sleep(200);
     t.kill();
     await exited;
