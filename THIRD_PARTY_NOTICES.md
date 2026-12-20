@@ -1,9 +1,9 @@
 # Third-party notices
 
-sadbox is released under the [MIT licence](LICENSE). That licence covers
+sadbox is released under the [MITNC-1.0 licence](LICENSE). That licence covers
 sadbox's own code only. The components below are separate works, by other
-authors, under their own licences; nothing here relicences them, and the MIT
-licence's warranty and liability disclaimer does not change their terms.
+authors, under their own licences; nothing here relicences them, and the
+MITNC-1.0 licence's warranty and liability disclaimer does not change their terms.
 
 This list is a summary, not the full licence texts. Each project's repository or
 package carries the authoritative text. Bundled versions change with each
@@ -59,7 +59,7 @@ between you and them.
 
 ## Notices in binary distributions
 
-Every GitHub release attaches `LICENSE` (this project's MIT licence) and
+Every GitHub release attaches `LICENSE` (this project's MITNC-1.0 licence) and
 `THIRD_PARTY_NOTICES.md` beside the binaries. The Docker image carries both under
-`/usr/share/doc/sadbox/`. `sadbox license` prints the MIT licence from the
+`/usr/share/doc/sadbox/`. `sadbox license` prints the MITNC-1.0 licence from the
 binary.

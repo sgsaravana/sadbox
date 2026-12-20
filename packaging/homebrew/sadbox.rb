@@ -9,7 +9,7 @@
 class Sadbox < Formula
   desc "Supervisor for microVM AI-agent sandboxes"
   homepage "https://github.com/sgsaravana/sadbox"
-  license "MIT"
+  license "MITNC-1.0"
 
   depends_on :macos
 

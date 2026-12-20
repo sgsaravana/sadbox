@@ -4,7 +4,7 @@
 // There is one copy of the licence: the LICENSE file at the repository root.
 import licenseText from "../../LICENSE" with { type: "text" };
 
-/** The MIT licence, as shipped in LICENSE. */
+/** The MITNC-1.0 licence, as shipped in LICENSE. */
 export const LICENSE = licenseText.trimEnd();
 
 // Follows SADBOX_REPO (as `sadbox update` does), so a fork's footer points at
