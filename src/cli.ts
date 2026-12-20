@@ -282,7 +282,7 @@ Usage: sadbox <command>
   doctor     Report environment health
   service    install | uninstall | status — run the supervisor at boot (Linux/WSL 2, systemd)
   passwd     Set the sign-in password (signs every browser out)
-  license    Print the MIT licence and the liability disclaimer
+  license    Print the MITNC-1.0 licence and the liability disclaimer
   version    Print version
   help       Show this help
 
@@ -337,7 +337,7 @@ export async function main(argv: string[]) {
       if (authEnabled()) {
         const generated = await ensurePassword();
         if (generated) {
-          console.log("sadbox is MIT-licensed and provided as is: you are responsible for the agents you run and for using it securely.");
+          console.log("sadbox is MITNC-1.0-licensed and provided as is: you are responsible for the agents you run and for using it securely.");
           console.log("  see 'sadbox license' for the licence and the disclaimer");
           console.log(`sadbox sign-in password (generated): ${generated}`);
           console.log(`  also saved in ${initialPasswordFile()} — change it with 'sadbox passwd'`);

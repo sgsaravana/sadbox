@@ -17,7 +17,7 @@ Apple's Virtualization.framework through the open-source
 through [`vfkit`](https://github.com/crc-org/vfkit) on an Intel Mac, and
 [Cloud Hypervisor](https://www.cloudhypervisor.org) on KVM on Linux.
 
-> **Use at your own risk.** sadbox is MIT-licensed and is only a tool that runs
+> **Use at your own risk.** sadbox is MITNC-1.0-licensed and is only a tool that runs
 > VMs. You are solely responsible for the AI agents you run in it and for using
 > it securely. Read the [disclaimer and liability](#disclaimer-and-liability)
 > before you rely on it.
@@ -688,7 +688,7 @@ sadbox setup     check deps, start the VM backend, build the base image
 sadbox doctor    report environment health
 sadbox service   install | uninstall | status — run at boot (Linux/WSL 2: a systemd user unit)
 sadbox passwd    set the sign-in password
-sadbox license   print the MIT licence and the liability disclaimer
+sadbox license   print the MITNC-1.0 licence and the liability disclaimer
 sadbox version
 ```
 
@@ -1918,10 +1918,11 @@ providers, agent tools, hypervisors or other software it downloads, runs or talk
 to. Their terms, availability, pricing and behaviour are theirs, and your use of
 them is between you and them.
 
-**Licence.** sadbox is released under the [MIT licence](LICENSE), which already
-disclaims warranty and liability. This notice is in addition to it, not a
-replacement for it. The components sadbox downloads, builds or runs keep their
-own licences — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+**Licence.** sadbox is released under the [MITNC-1.0 licence](LICENSE) (MIT-style
+terms with a No Claude exclusion), which already disclaims warranty and liability.
+This notice is in addition to it, not a replacement for it. The components sadbox
+downloads, builds or runs keep their own licences — see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 **Not legal advice.** This notice does not replace the licence terms of sadbox or
 of third-party software, or your own legal and security review.
