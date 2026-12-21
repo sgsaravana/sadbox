@@ -14,6 +14,7 @@ import { syncStatus, syncProject } from "../core/sync";
 import { pushProject } from "../core/push";
 import { invalidateGuestProbe } from "../core/probecache";
 import { terminalLinks } from "../core/links";
+import { uploadToTerminal } from "../core/uploads";
 import { getSettings, updateSettings } from "../core/settings";
 import { notificationsConfig, projectNotificationsView, setProjectNotifications } from "../core/notifications";
 import { flagsView, setFlag, wsEgressEnabled } from "../core/flags";
@@ -487,6 +488,14 @@ export function startServer() {
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/term\/links$/);
         if (m && req.method === "GET") return json(await terminalLinks(m[1]));
+        m = p.match(/^\/api\/projects\/([\w-]+)\/term\/upload$/);
+        if (m && req.method === "POST") {            // one file's bytes as the request body
+          const rawLen = req.headers.get("content-length");
+          const len = rawLen == null ? NaN : Number(rawLen);
+          return json(await uploadToTerminal(m[1], url.searchParams.get("name"), req.body, {
+            contentLength: Number.isFinite(len) && len >= 0 ? len : undefined,
+          }));
+        }
         m = p.match(/^\/api\/projects\/([\w-]+)\/rebuild$/);
         if (m && req.method === "POST") {
           // the workdir is copied to this machine first; force skips that when it fails
