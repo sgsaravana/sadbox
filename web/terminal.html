@@ -81,6 +81,23 @@
   .link button.go { background: #5b8cff; border-color: #5b8cff; color: #fff; font-weight: 600; }
   .link button:hover { filter: brightness(1.15); }
 
+  /* progress dialog for larger uploads */
+  #upload-modal { display: none; position: fixed; inset: 0; z-index: 40; background: #0009;
+                  align-items: center; justify-content: center; padding: 16px; }
+  #upload-modal.show { display: flex; }
+  .um-card { width: min(420px, 100%); background: #14141c; color: #e6e6ef; border: 1px solid #2a2a35;
+             border-radius: 12px; box-shadow: 0 18px 50px #000e; padding: 16px; font: 13px system-ui; }
+  .um-title { font-weight: 600; margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .um-title span { color: #9ec1ff; }
+  .um-sub { color: #8a8aa0; font-size: 12px; margin-bottom: 10px; min-height: 16px; }
+  .um-bar { height: 8px; background: #1a1a24; border: 1px solid #2a2a35; border-radius: 999px; overflow: hidden; }
+  .um-fill { height: 100%; width: 0%; background: #5b8cff; transition: width .12s linear; }
+  .um-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
+  #upload-cancel { font: inherit; font-size: 12px; border-radius: 6px; padding: 4px 10px; cursor: pointer;
+                   background: #1a1a24; color: #dbe4ff; border: 1px solid #2a2a35; }
+  #upload-cancel:hover:not(:disabled) { border-color: #5b8cff; }
+  #upload-cancel:disabled { opacity: .45; cursor: default; }
+
   @media (max-width: 760px) {
     #toolbar { flex-wrap: wrap; }
     #toolbar .tbtn { padding: 6px 9px; }
@@ -96,6 +113,7 @@
     <button class="tbtn" data-tmux="p" data-tip="Previous window (Ctrl+b p)">◀ Prev</button>
     <button class="tbtn" data-tmux="n" data-tip="Next window (Ctrl+b n)">Next ▶</button>
     <button class="tbtn" id="links-btn" data-tip="Open or copy a link shown in the terminal (e.g. a sign-in URL)">🔗 Links</button>
+    <button class="tbtn" id="upload-btn" data-tip="Upload a file into the VM and insert its path into the conversation">📎 Upload</button>
     <span class="grow"></span>
     <span id="hint"><kbd>⌥</kbd>-drag select · <kbd>⌘</kbd>C copy · <kbd>⌘</kbd>V paste</span>
     <button class="tbtn" id="reconnect">reconnect</button>
@@ -122,6 +140,15 @@
   </div>
   <div id="toast">copied</div>
   <div id="links"></div>
+  <input type="file" id="upload-file" hidden>
+  <div id="upload-modal" role="dialog" aria-modal="true" aria-labelledby="upload-modal-title">
+    <div class="um-card">
+      <div class="um-title" id="upload-modal-title">Uploading <span id="upload-modal-name"></span></div>
+      <div class="um-sub" id="upload-modal-sub"></div>
+      <div class="um-bar"><div class="um-fill" id="upload-modal-fill"></div></div>
+      <div class="um-actions"><button id="upload-cancel" type="button">Cancel</button></div>
+    </div>
+  </div>
   <script src="/vendor/xterm.js"></script>
   <script src="/vendor/addon-fit.js"></script>
   <script src="/net-asks.js"></script>
@@ -500,6 +527,104 @@
       if (open) { window.open(linkList[+open.dataset.open], "_blank", "noopener"); closeLinks(); }
       else if (copy) { flash((await writeClipboard(linkList[+copy.dataset.copy])) ? "copied" : "copy failed", false, 1200); closeLinks(); }
     });
+    // --- upload one file into the VM -----------------------------------------
+    // Clicking Upload opens the file picker; choosing one file uploads it right
+    // away to /tmp/sadbox-uploads in the VM, where the supervisor types its
+    // path into the active tmux pane so it lands in the conversation's input.
+    // Larger files show a progress dialog while the bytes stream in.
+    const UPLOAD_PROGRESS_BYTES = 2 * 1024 * 1024;
+    const uploadBtn = document.getElementById("upload-btn");
+    const uploadFile = document.getElementById("upload-file");
+    const uploadModal = document.getElementById("upload-modal");
+    const uploadModalName = document.getElementById("upload-modal-name");
+    const uploadModalSub = document.getElementById("upload-modal-sub");
+    const uploadModalFill = document.getElementById("upload-modal-fill");
+    const uploadCancel = document.getElementById("upload-cancel");
+    let uploading = false;
+    let activeXhr = null;
+    function fmtBytes(n) {
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10 * 1024 ? 1 : 0)} KB`;
+      if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+      return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`;
+    }
+    function showUploadModal(file) {
+      uploadModalName.textContent = file.name;
+      uploadModalName.title = file.name;
+      uploadModalFill.style.width = "0%";
+      uploadModalSub.textContent = `0% · 0 B of ${fmtBytes(file.size)}`;
+      uploadCancel.disabled = false;
+      uploadModal.classList.add("show");
+    }
+    function hideUploadModal() {
+      uploadModal.classList.remove("show");
+    }
+    function sendUpload(file, onProgress, onSent) {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", `/api/projects/${encodeURIComponent(projectId)}/term/upload?name=${encodeURIComponent(file.name)}`);
+      if (file.type) xhr.setRequestHeader("content-type", file.type);
+      const promise = new Promise((resolve, reject) => {
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable) onProgress?.(e.loaded, e.total);
+        };
+        xhr.upload.onload = () => onSent?.();
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText || "{}"); } catch {}
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new Error(data.error || `HTTP ${xhr.status}`));
+        };
+        xhr.onerror = () => reject(new Error("network error"));
+        xhr.onabort = () => reject(new Error("upload cancelled"));
+      });
+      xhr.send(file);
+      return { xhr, promise };
+    }
+    uploadBtn.addEventListener("click", () => {
+      if (uploading) return;
+      uploadFile.value = ""; // choosing the same file again still fires change
+      uploadFile.click();
+    });
+    uploadCancel.addEventListener("click", () => { activeXhr?.abort(); });
+    uploadFile.addEventListener("change", async () => {
+      const file = uploadFile.files[0];
+      if (!file || uploading) return;
+      uploading = true;
+      uploadBtn.disabled = true;
+      const big = file.size >= UPLOAD_PROGRESS_BYTES;
+      if (big) showUploadModal(file);
+      else flash(`uploading ${file.name}…`, false, 60_000);
+      try {
+        let sent = false;
+        const { xhr, promise } = sendUpload(file, (loaded, total) => {
+          if (!big || sent) return;
+          const pct = Math.min(100, Math.round((loaded / Math.max(1, total || file.size)) * 100));
+          uploadModalFill.style.width = `${pct}%`;
+          uploadModalSub.textContent = `${pct}% · ${fmtBytes(loaded)} of ${fmtBytes(file.size)}`;
+        }, () => {
+          if (!big) return;
+          sent = true;
+          uploadModalFill.style.width = "100%";
+          uploadModalSub.textContent = "uploaded — inserting the reference into the terminal…";
+          uploadCancel.disabled = true;
+        });
+        activeXhr = xhr;
+        const data = await promise;
+        if (big) hideUploadModal();
+        if (data.inserted) flash(`uploaded ${data.name} — path inserted`, false, 2200);
+        else flash(`uploaded to ${data.path} — no terminal session to insert into`, true, 4000);
+      } catch (e) {
+        if (big) hideUploadModal();
+        const msg = e instanceof Error ? e.message : String(e);
+        flash(msg === "upload cancelled" ? "upload cancelled" : `upload failed: ${msg}`, true, 5000);
+      } finally {
+        activeXhr = null;
+        uploading = false;
+        uploadBtn.disabled = false;
+        uploadFile.value = "";
+      }
+    });
+
     addEventListener("keydown", (e) => { if (e.key === "Escape" && linksEl.classList.contains("show")) { e.preventDefault(); closeLinks(); } }, true);
     addEventListener("mousedown", (e) => {
       if (linksEl.classList.contains("show") && !e.target.closest("#links, #links-btn")) linksEl.classList.remove("show");

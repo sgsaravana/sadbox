@@ -162,9 +162,9 @@ uninstall, remove the binary and `~/.sadbox`.
   `.env` files never enter a VM. [Details](docs/USAGE.md#source-folder-and-sync)
 - **Terminal and editor** — xterm.js over a PTY into tmux inside the VM,
   terminal workspace restore on start, Agent Sessions resume, wrapped-URL
-  recovery, phone keys; browser editor with git colours, changed-line marks,
-  staging, commit/push, branches, stash and discard.
-  [Details](docs/USAGE.md#terminal-and-editor)
+  recovery, file uploads into the VM, phone keys; browser editor with git
+  colours, changed-line marks, staging, commit/push, branches, stash and
+  discard. [Details](docs/USAGE.md#terminal-and-editor)
 - **Approvals where you work** — held network requests appear in terminal and
   editor tabs; allow for one request/window/forever or block, with the same
   prompts on the project page. [Details](docs/USAGE.md#approvals-while-you-work)

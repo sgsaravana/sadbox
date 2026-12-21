@@ -88,7 +88,13 @@ over vsock instead.
   command and the conversation opens where it was; nothing is sent to it.
   With that off, the pane is a shell in its old cwd and the
   **Agent Sessions (N)** list resumes the conversation.
-  Scrollback is not kept. **🔗 Links** in the toolbar lists every link
+  Scrollback is not kept. **📎 Upload** in the toolbar opens the file picker;
+  choosing one file streams it into `/tmp/sadbox-uploads` inside the VM and
+  types its path (with a trailing space) into the active terminal pane so the
+  agent conversation can refer to it. Files of 2 MB or more show a progress
+  dialog while they upload (with **Cancel**). Click it again for each
+  additional file.
+  **🔗 Links** in the toolbar lists every link
   currently on the terminal with **Open** and **Copy** buttons — use it for
   sign-in URLs (e.g. when authorizing an agent's provider): a long URL that a
   full-screen program wraps over several rows, often inside a drawn panel, is

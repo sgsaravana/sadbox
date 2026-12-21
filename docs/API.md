@@ -13,6 +13,7 @@ Every supervisor HTTP and WebSocket endpoint. See the [README](../README.md) for
 | POST | `/api/projects/:id/start`, `…/stop`, `…/restart` | boot a stopped VM / shut a running one down / stop and boot it again (its disk is kept) |
 | POST | `/api/projects/:id/sync` | sync-back (`{force?: bool}` overwrites files changed in the folder) |
 | GET | `/api/projects/:id/term/links` | links currently on the project's terminal (wrapped URLs re-joined) |
+| POST | `/api/projects/:id/term/upload?name=` | upload one file's bytes (the request body, up to 100 MB) to `/tmp/sadbox-uploads` in the VM and type its path into the active tmux pane; returns `{path, name, size, inserted}` |
 | GET | `/api/projects/:id/sessions` | the conversations in this project's history store (`{sessions, projectName, storeKey, legacy}`), newest first; read-only and works while the VM is stopped |
 | POST | `/api/projects/:id/sessions/open` | `{tool, sessionId}` — start the VM if stopped, then resume that conversation in a tmux window (refused unless the id is in this project's store) |
 | DELETE | `/api/projects/:id/sessions/:tool/:sessionId` | delete one saved conversation from this project's store (transcript, Claude's rewind history, or the opencode rows); only an id the index lists |
