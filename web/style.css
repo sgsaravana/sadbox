@@ -577,13 +577,16 @@ button.notify-btn .ico { margin-right: 0; }
 .field-row { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
 .field-row label { flex: 1; min-width: 120px; margin: 0; }
 /* settings: grouped fields, two columns on wide screens */
-.settings-cols { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr); gap: 16px 20px;
+.settings-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px;
   margin-bottom: 14px; }
 .settings-group { min-width: 0; padding: 14px 16px; background: #101018;
   border: 1px solid var(--border); border-radius: 9px; }
 .settings-group > h3 { margin: 0 0 10px; font-size: 12px; font-weight: 600; letter-spacing: .6px;
   text-transform: uppercase; color: var(--dim); }
-.settings-group .field-row { margin-bottom: 0; }
+.settings-rows { display: grid; gap: 8px; }
+.settings-rows label { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center;
+  gap: 12px; margin: 0; }
+.settings-rows input { margin: 0; }
 @media (max-width: 980px) {
   .settings-cols { grid-template-columns: 1fr; }
 }
