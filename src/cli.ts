@@ -27,7 +27,7 @@ import { getFlag } from "./core/flags";
 import { db } from "./db";
 import { startClaudeRefresher } from "./net/claudeoauth";
 import { migrateGitTokens } from "./core/gittoken";
-import { startResourceSampler } from "./core/projects";
+import { recoverProjectConnection, startResourceSampler } from "./core/projects";
 import { startEventRetention } from "./db";
 import { startForwards } from "./net/forwards";
 import { startRoutes } from "./net/routes";
@@ -369,7 +369,7 @@ export async function main(argv: string[]) {
       // is noticed and re-established (guest agent restart where supported)
       startConnectionMonitor(() => db.query<{ id: string; name: string }, []>(
         "SELECT id, name FROM projects WHERE state = 'running'").all()
-        .map((r) => ({ id: r.id, ref: refFor(r.name) })));
+        .map((r) => ({ id: r.id, ref: refFor(r.name) })), recoverProjectConnection);
       // sample resources every 30 s for the detail view's long-range graphs
       startResourceSampler();
       // progress events are kept for SADBOX_EVENTS_DAYS (default 30), pruned hourly

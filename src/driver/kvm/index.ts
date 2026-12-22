@@ -63,6 +63,41 @@ const readSpec = (ref: string) => readSpecAt(file(ref, "vm.json"));
 const writeSpec = (ref: string, spec: VmSpec) => writeSpecAt(file(ref, "vm.json"), spec);
 const pidOf = (ref: string) => pidOfAt(file(ref, "ch.pid"));
 
+/** The Cloud Hypervisor processes that still carry this VM's command line. The
+ *  pid file alone is not enough: a failed or interrupted boot can leave an
+ *  older VMM holding the disk while a new one is started. Exported for tests. */
+export async function vmmPids(ref: string): Promise<number[]> {
+  const proc = Bun.spawn(["ps", "-axww", "-o", "pid=,command="], { stdout: "pipe", stderr: "ignore" });
+  const text = await new Response(proc.stdout).text();
+  if ((await proc.exited) !== 0) return [];
+  const marker = `sadbox.hostname=${ref}`;
+  const out: number[] = [];
+  for (const line of text.split("\n")) {
+    const m = line.trimStart().match(/^(\d+)\s+(.*)$/);
+    if (!m) continue;
+    const at = m[2].indexOf(marker);
+    if (at < 0) continue;
+    const after = m[2].charAt(at + marker.length);
+    if (after && after !== " ") continue; // not a prefix of a longer ref
+    // only the VMM (its argv carries CH's options), never a shell running grep
+    if (!m[2].includes("--api-socket") || !m[2].includes("--kernel")) continue;
+    const pid = Number(m[1]);
+    if (pid && pid !== process.pid) out.push(pid);
+  }
+  return out;
+}
+
+/** No VM may boot while an older VMM still holds its disk. */
+async function clearStaleVmm(ref: string): Promise<void> {
+  for (const pid of await vmmPids(ref)) {
+    try { process.kill(pid, "SIGTERM"); } catch {}
+    if (await exitedWithin(pid, 5_000)) continue;
+    try { process.kill(pid, "SIGKILL"); } catch {}
+    if (await exitedWithin(pid, 3_000)) continue;
+    throw new Error(`the old Cloud Hypervisor for ${ref} (pid ${pid}) would not stop`);
+  }
+}
+
 const clients = new Map<string, AgentClient>();
 const client = (ref: string) => {
   let c = clients.get(ref);
@@ -152,6 +187,8 @@ async function boot(ref: string): Promise<void> {
   if (!spec) throw new Error(`no VM ${ref}`);
   const problems = vmmProblems();
   if (problems.length) throw new Error(problems.map((p) => p.fix ? `${p.error} — ${p.fix}` : p.error).join("; "));
+  // never a second VMM on the same disk
+  await clearStaleVmm(ref);
   rmSync(sockDir(ref), { recursive: true, force: true });
   mkdirSync(sockDir(ref), { recursive: true, mode: 0o700 });
 
@@ -296,7 +333,12 @@ export const kvmDriver: ProjectDriver = {
   async start(ref) {
     restore();
     if (!readSpec(ref)) throw new Error(`no VM ${ref}`);
-    if (await isRunning(ref)) return;
+    // CH's API can still say Running while its vsock listener is gone or
+    // wedged: that VM reads as running but every exec, terminal and editor
+    // call fails. Replace the VMM in that case instead of leaving it stuck.
+    if (await isRunning(ref)) {
+      if (await client(ref).ping(3_000).then(() => true, () => false)) return;
+    }
     const spec = readSpec(ref)!;
     if (spec.socket && !bridges.has(ref)) openBridge(ref, spec.socket);
     await boot(ref);

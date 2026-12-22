@@ -7,8 +7,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { config } from "../../config";
 import { kvmDriver as driver, chArgs, planMounts, type VmSpec } from "./index";
+import { pidAlive } from "../vm";
 import { diskPath, imageDir } from "./images";
 import { CH_VERSION, KERNEL_TAG } from "./vmm";
 import { diskImageFiles } from "../../assets";
@@ -165,6 +167,22 @@ describe.skipIf(!go)("the KVM driver, with a stand-in VMM", () => {
     expect(args).toContain("--cpus boot=3");
     expect((await driver.exec(ref, ["echo", "back"])).stdout).toBe("back\n");
     await driver.start(ref); // already up: nothing to do
+  }, 30_000);
+
+  test("a wedged VMM whose vsock is gone is replaced, not left stuck", async () => {
+    const pidFile = join(config.dataDir, "kvm", "vms", ref, "ch.pid");
+    const oldPid = Number(readFileSync(pidFile, "utf8").trim());
+    expect(pidAlive(oldPid)).toBe(true);
+    const sockDir = createHash("sha256").update(ref).digest("hex").slice(0, 12);
+    rmSync(join(tmp, "run", sockDir, "vsock.sock"), { force: true });
+    expect(await driver.ping(ref, 1_000)).toBe(false);
+
+    await driver.start(ref);
+
+    const newPid = Number(readFileSync(pidFile, "utf8").trim());
+    expect(newPid).not.toBe(oldPid);
+    expect(pidAlive(oldPid)).toBe(false);
+    expect((await driver.exec(ref, ["echo", "back again"])).stdout).toBe("back again\n");
   }, 30_000);
 
   test("destroy removes it all", async () => {

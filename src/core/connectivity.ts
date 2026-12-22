@@ -34,12 +34,20 @@ interface Entry {
   busy: Promise<boolean> | null;
   timer: ReturnType<typeof setTimeout> | null;
   published: ConnectionState;
+  downSince: number | null;     // first failure in the current outage
+  recovering: boolean;          // a recovery attempt is running
+  lastRecoverAt: number;        // cooldown so a broken VM is not restarted in a loop
 }
 
 const entries = new Map<string, Entry>(); // keyed by driver ref
 const RETRY_MS = [2_000, 4_000, 8_000, 15_000, 30_000];
 const CHECK_EVERY_MS = 15_000;
 const CHECK_TIMEOUT_MS = 4_000;
+/** How long a VM must stay unreachable before a driver-level recovery runs.
+ *  The guest agent is retried on every ping; this is for a dead VMM/channel. */
+const RECOVER_AFTER_MS = 120_000;
+const RECOVER_MIN_FAILURES = 3;
+const RECOVER_COOLDOWN_MS = 5 * 60_000;
 let monitorTimer: ReturnType<typeof setTimeout> | null = null;
 
 const snapshot = (e: Entry | undefined, state?: ConnectionState): ConnectionSnapshot => ({
@@ -54,7 +62,7 @@ function entryOf(projectId: string, ref: string): Entry {
   if (!e) {
     e = {
       projectId, ref, state: "unknown", lastOkAt: null, lastCheckAt: null, failures: 0,
-      busy: null, timer: null, published: "unknown",
+      busy: null, timer: null, published: "unknown", downSince: null, recovering: false, lastRecoverAt: 0,
     };
     entries.set(ref, e);
   } else {
@@ -101,6 +109,7 @@ export function noteConnectionOk(projectId: string, ref: string): void {
   e.lastCheckAt = Date.now();
   e.failures = 0;
   e.state = "connected";
+  e.downSince = null;
   clearRetry(e);
   publish(e);
 }
@@ -114,6 +123,7 @@ export function noteConnectionFailure(projectId: string, ref: string): void {
   if (e.lastCheckAt != null && now - e.lastCheckAt < 750 && e.failures > 0) return;
   e.lastCheckAt = now;
   e.failures++;
+  e.downSince ??= now;
   e.state = e.failures >= 2 ? "disconnected" : "reconnecting";
   forgetStats(ref); // do not keep showing a stale CPU/memory reading as current
   scheduleRetry(e);
@@ -125,6 +135,29 @@ export interface CheckConnectionOpts {
   /** If the last check was less than this ago, return that answer instead. */
   minIntervalMs?: number;
   skipDbCheck?: boolean;
+  /** Last-resort repair for a VM that stayed unreachable (see startConnectionMonitor). */
+  recover?: (projectId: string) => Promise<unknown>;
+  recoverAfterMs?: number;
+}
+
+function maybeRecover(e: Entry, opts: CheckConnectionOpts): void {
+  if (!opts.recover || e.recovering || e.failures < RECOVER_MIN_FAILURES) return;
+  const now = Date.now();
+  if (now - (e.downSince ?? now) < (opts.recoverAfterMs ?? RECOVER_AFTER_MS)) return;
+  if (e.lastRecoverAt && now - e.lastRecoverAt < RECOVER_COOLDOWN_MS) return;
+  e.lastRecoverAt = now;
+  e.recovering = true;
+  const fn = opts.recover;
+  console.warn(`⚠ ${e.ref}: unreachable for ${Math.round((now - (e.downSince ?? now)) / 1000)} s — attempting recovery`);
+  void Promise.resolve()
+    .then(() => fn(e.projectId))
+    .catch((err) => console.warn(`⚠ ${e.ref}: recovery failed: ${err instanceof Error ? err.message : err}`))
+    .finally(() => {
+      e.recovering = false;
+      if (entries.get(e.ref) !== e) return;
+      // recovery may have noted success already; one fresh ping settles the state
+      void checkConnection(e.projectId, e.ref, { timeoutMs: CHECK_TIMEOUT_MS, skipDbCheck: true }).catch(() => {});
+    });
 }
 
 /** Ping the VM now. On the container driver, ping also re-establishes a lost
@@ -156,15 +189,18 @@ export async function checkConnection(
     if (ok) {
       e.lastOkAt = e.lastCheckAt;
       e.failures = 0;
+      e.downSince = null;
       e.state = "connected";
       clearRetry(e);
       publish(e);
     } else {
       e.failures++;
+      e.downSince ??= e.lastCheckAt;
       e.state = e.failures >= 2 ? "disconnected" : "reconnecting";
       forgetStats(ref);
       scheduleRetry(e);
       publish(e);
+      maybeRecover(e, opts);
     }
     return ok;
   });
@@ -183,7 +219,10 @@ export function forgetConnection(ref: string): void {
 /** Keep every running VM's connection warm and recover it when it drops.
  *  Started once by the supervisor. A periodic ping also notices a socket
  *  bridge that goes silent while the runtime still calls the VM running. */
-export function startConnectionMonitor(projects: () => { id: string; ref: string }[]): void {
+export function startConnectionMonitor(
+  projects: () => { id: string; ref: string }[],
+  recover?: (projectId: string) => Promise<unknown>,
+): void {
   if (monitorTimer) return;
   const tick = async () => {
     monitorTimer = null;
@@ -193,7 +232,7 @@ export function startConnectionMonitor(projects: () => { id: string; ref: string
       for (;;) {
         const p = list[next++];
         if (!p) return;
-        await checkConnection(p.id, p.ref, { timeoutMs: CHECK_TIMEOUT_MS, skipDbCheck: true }).catch(() => {});
+        await checkConnection(p.id, p.ref, { timeoutMs: CHECK_TIMEOUT_MS, skipDbCheck: true, recover }).catch(() => {});
       }
     };
     await Promise.all(Array.from({ length: Math.min(3, list.length) }, worker));

@@ -981,6 +981,11 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     const healthBefore = connectionStatus(p.id, ref, true);
     if (probe.ok && (healthBefore.state === "unknown" || healthBefore.state === "connected")) {
       noteConnectionOk(p.id, ref);
+    } else if (probe.ok && (healthBefore.state === "reconnecting" || healthBefore.state === "disconnected")) {
+      // The cached probe can be older than a transient failure; one trivial
+      // ping proves whether the connection is really back, so a recovered VM
+      // does not stay marked disconnected waiting for the monitor's next tick.
+      if (await driver.ping(ref, 5_000).catch(() => false)) noteConnectionOk(p.id, ref);
     }
     // A failed latest probe means the last attempt to read the VM did not
     // answer, even if older cached readings are still around. Ask something
@@ -1587,10 +1592,10 @@ export async function startProject(id: string): Promise<ProjectRow> {
     // it. The CLI backend has no agent: poll it (a short ping, not a full
     // shell probe) until it answers (S-03).
     let up = await driver.ping(ref, 5_000).catch(() => false);
-    // The VMM says the VM is running, but its vsock listener is gone (a
-    // stuck vz vfkit, say): asks start() again, which replaces it rather than
-    // leaving a VM that reads as running yet cannot be reached.
-    if (!up && !booted && driver.name === "vz") {
+    // The VMM says the VM is running, but its guest channel is gone (a stuck
+    // vfkit or Cloud Hypervisor, say): start() replaces it rather than leaving
+    // a VM that reads as running yet cannot be reached.
+    if (!up && !booted && (driver.name === "vz" || driver.name === "kvm")) {
       await driver.start(ref);
       booted = true;
       up = await driver.ping(ref, 5_000).catch(() => false);
@@ -1672,6 +1677,24 @@ export async function restartProject(id: string): Promise<ProjectRow> {
   if (p.state === "stopped") return startProject(id);
   await stopProject(id, { backup: false });
   return startProject(id);
+}
+
+/** Last-resort repair after a running VM stayed unreachable (core/connectivity):
+ *  kvm/vz replace a wedged VMM and restore the workspace; a container VM whose
+ *  guest channel cannot be re-established is restarted. The disk is kept. */
+export async function recoverProjectConnection(id: string): Promise<boolean> {
+  const p = getProject(id);
+  if (!p || p.state !== "running" || changing.has(id)) return false;
+  const ref = refFor(p.name);
+  if (await driver.ping(ref, 5_000).catch(() => false)) return false; // already back
+  const how = driver.name === "container" ? "restarting the VM" : "replacing its VMM";
+  logEvent(id, "connection.recover", `${how} (the guest channel stayed unreachable)`);
+  if (driver.name === "container") {
+    await restartProject(id);
+  } else {
+    await startProject(id);
+  }
+  return true;
 }
 
 const MB = 1024 * 1024;

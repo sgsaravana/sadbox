@@ -6,6 +6,7 @@ import { getDriver } from "../driver";
 import { makeProject } from "../../test/helpers";
 import { getProject, refFor } from "./projects";
 import { checkConnection, connectionStatus, forgetConnection } from "./connectivity";
+import { subscribeLive } from "./live";
 
 const driver = getDriver();
 const ids: string[] = [];
@@ -70,6 +71,44 @@ describe("VM connection health", () => {
       expect(rb.state).toBe("connected");
       expect(ping).toHaveBeenCalledTimes(1);
     } finally {
+      ping.mockRestore();
+    }
+  });
+
+  test("a sustained outage triggers recovery and settles on the fresh result", async () => {
+    const { id, ref } = add("conn-recover");
+    const ping = spyOn(driver, "ping").mockResolvedValue(false);
+    let recoveries = 0;
+    const called = Promise.withResolvers<void>();
+    const connected = Promise.withResolvers<void>();
+    const unsub = subscribeLive(id, (ev) => {
+      if (!ev || typeof ev !== "object" || !("type" in ev) || ev.type !== "connection") return;
+      if (!("connection" in ev) || !ev.connection || typeof ev.connection !== "object") return;
+      if ("state" in ev.connection && ev.connection.state === "connected") connected.resolve();
+    });
+    const recover = async () => {
+      recoveries++;
+      ping.mockResolvedValue(true);
+      called.resolve();
+    };
+    try {
+      for (let i = 0; i < 3; i++) {
+        await checkConnection(id, ref, { timeoutMs: 100, recover, recoverAfterMs: 0 });
+      }
+      await called.promise;
+      await connected.promise;
+      expect(recoveries).toBe(1);
+      expect(connectionStatus(id, ref).state).toBe("connected");
+
+      // a second outage inside the cooldown does not restart the VM again
+      ping.mockResolvedValue(false);
+      for (let i = 0; i < 3; i++) {
+        await checkConnection(id, ref, { timeoutMs: 100, recover, recoverAfterMs: 0 });
+      }
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      expect(recoveries).toBe(1);
+    } finally {
+      unsub();
       ping.mockRestore();
     }
   });
