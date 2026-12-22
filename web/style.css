@@ -576,6 +576,28 @@ button.notify-btn .ico { margin-right: 0; }
 /* settings: fields on one line */
 .field-row { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; }
 .field-row label { flex: 1; min-width: 120px; margin: 0; }
+/* settings: grouped fields, two columns on wide screens */
+.settings-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px;
+  margin-bottom: 14px; }
+.settings-group { min-width: 0; padding: 14px 16px; background: #101018;
+  border: 1px solid var(--border); border-radius: 9px; }
+.settings-group > h3 { margin: 0 0 10px; font-size: 12px; font-weight: 600; letter-spacing: .6px;
+  text-transform: uppercase; color: var(--dim); }
+.settings-rows { display: grid; gap: 8px; }
+.settings-rows label { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center;
+  gap: 12px; margin: 0; }
+.settings-rows input { margin: 0; }
+@media (max-width: 980px) {
+  .settings-cols { grid-template-columns: 1fr; }
+}
+/* settings: threshold slider with its live percentage */
+.range-field { margin-bottom: 8px; }
+.range-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.range-head label { margin: 0; }
+.range-head output { color: var(--text); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.range-control { display: flex; align-items: center; gap: 8px; }
+.range-control input[type=range] { flex: 1; width: auto; margin: 0; padding: 0;
+  background: transparent; border: 0; accent-color: var(--accent); }
 /* settings: checkbox + explanatory text, aligned from the left */
 .settings-check { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 10px; line-height: 1.45; }
 .settings-check:last-of-type { margin-bottom: 12px; }
