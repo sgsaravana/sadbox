@@ -50,6 +50,15 @@ test("a failed probe clears stale tmux/stats and flags the connection", async ()
     expect(lost.resources.memoryUsageBytes).toBeNull();
     expect(lost.connection.state).toBe("reconnecting");
     expect(connectionStatus(ID, REF).state).toBe("reconnecting");
+
+    // the VM answers the probe and ping again: a fresh successful look must
+    // clear the down state instead of waiting for the monitor's next tick
+    mode = "ok";
+    ping.mockResolvedValue(true);
+    const back = await projectDetails(ID, { refresh: true });
+    expect(back.unresponsive).toBe(false);
+    expect(back.connection.state).toBe("connected");
+    expect(back.tmux.clients).toBe(1);
   } finally {
     exec.mockRestore();
     stats.mockRestore();

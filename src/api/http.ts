@@ -947,8 +947,12 @@ export function startServer() {
         if (!proj) { ws.close(4004, "project not found"); return; }
         // a stopped VM gets a code the page can offer to start it on, rather
         // than the CLI's error text (checked from the row: the project list
-        // keeps it in step with the VM)
-        if (proj.state === "stopped" || proj.state === "stopping") { ws.close(4010, "the VM is stopped"); return; }
+        // keeps it in step with the VM). A stop/start in progress is transient:
+        // let the page retry instead of giving up as if the VM were stopped.
+        if (proj.state === "stopped") { ws.close(4010, "the VM is stopped"); return; }
+        if (proj.state === "stopping" || proj.state === "starting") {
+          ws.close(1013, `the VM is ${proj.state}`); return;
+        }
         let term: TerminalHandle;
         try {
           // -A: attach to the existing session (create it only if missing) — never

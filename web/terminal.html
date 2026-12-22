@@ -366,6 +366,7 @@
       sock.onopen = () => {
         openedAt = Date.now();
         reconnectBtn.style.display = "none";
+        startBtn.style.display = "none";
         if (everConnected) term.write("\r\n\x1b[90m[reconnected]\x1b[0m\r\n");
         everConnected = true;
         term.focus();
@@ -375,10 +376,15 @@
       sock.onclose = (ev) => {
         if (ws === sock) ws = null;
         if (openedAt && Date.now() - openedAt > 5_000) attempts = 0; // it was healthy
-        if (ev.code === 4010) { // the VM is stopped: no point retrying
-          stopped = true;
-          term.write("\r\nThis project's VM is not running. Press \x1b[1mstart VM\x1b[0m above to boot it — files are as you left them.\r\n");
+        if (ev.code === 4010) { // the VM is stopped: offer to boot it, and keep checking back
           startBtn.style.display = "inline-block";
+          if (!stopped) {
+            stopped = true;
+            term.write("\r\nThis project's VM is not running. Press \x1b[1mstart VM\x1b[0m above to boot it — files are as you left them.\r\n");
+          }
+          if (!retryTimer && !document.hidden) {
+            retryTimer = setTimeout(() => { retryTimer = null; stopped = false; connect(); }, 5_000);
+          }
           return;
         }
         if (ev.code === 4004) { stopped = true; note("[this project no longer exists]"); return; }

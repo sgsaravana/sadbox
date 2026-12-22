@@ -229,8 +229,10 @@ Core pieces:
   relay.
 - **Connection tracking** — the supervisor pings each running VM every 15 s;
   a dropped guest connection is marked reconnecting/disconnected and
-  re-established without restarting the VM, and stale tmux/tool readings are
-  hidden while it recovers.
+  re-established (restarting the guest agent, or replacing a wedged VMM /
+  restarting the VM after it stays unreachable; the disk and restored
+  workspace are kept), and stale tmux/tool readings are hidden while it
+  recovers.
 
 Deep dives: [docs/USAGE.md](docs/USAGE.md) for features, [docs/CONFIG.md](docs/CONFIG.md#performance-and-tuning)
 for tuning and environment variables, [docs/API.md](docs/API.md) for the HTTP

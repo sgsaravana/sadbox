@@ -3461,7 +3461,7 @@ function paintDetail(d) {
         <h3>Status</h3>
         <dl>
           <dt>State</dt><dd><span class="dot ${d.unresponsive || conn === "disconnected" ? "error" : state}"></span>${state}${d.unresponsive || conn === "disconnected"
-            ? ` <span style="color:var(--bad)">· not responding</span> <span class="hint">reconnecting automatically — no restart needed</span>` : ""}</dd>
+            ? ` <span style="color:var(--bad)">· not responding</span> <span class="hint">reconnecting automatically — files are kept if a restart is needed</span>` : ""}</dd>
           <dt>Connection</dt><dd>${connHtml}</dd>
           <dt>Network</dt><dd>${d.net_cutoff
             ? `<span style="color:var(--bad)">internet off</span> <span class="hint">every request refused</span>`

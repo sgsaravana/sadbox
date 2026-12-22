@@ -1,10 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync, writeFileSync } from "fs";
 import { join } from "path";
 import { getDriver } from "../driver";
 import { listBackups } from "./backups";
 import { makeProject } from "../../test/helpers";
-import { getProject, projectDetails, refFor, restartProject, startProject, stopAllProjects, stopProject } from "./projects";
+import { getProject, projectDetails, recoverProjectConnection, refFor, restartProject, startProject, stopAllProjects, stopProject } from "./projects";
 
 const driver = getDriver();
 const until = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await Bun.sleep(50); };
@@ -79,6 +79,21 @@ describe("stop / start", () => {
     const id = makeProject("pw7", "stopped");
     expect((await restartProject(id)).state).toBe("running");
     expect((await driver.inspect(refFor("proj-pw7"))).state).toBe("running");
+  });
+
+  test("connection recovery restarts a container VM only when its ping is still failing", async () => {
+    const id = makeProject("pwrec");
+    const ping = spyOn(driver, "ping").mockResolvedValue(true);
+    try {
+      expect(await recoverProjectConnection(id)).toBe(false);
+      expect(ping).toHaveBeenCalledTimes(1);
+      ping.mockResolvedValueOnce(false).mockResolvedValue(true);
+      expect(await recoverProjectConnection(id)).toBe(true);
+      expect(getProject(id)!.state).toBe("running");
+      expect(await driver.inspect(refFor("proj-pwrec"))).toMatchObject({ state: "running" });
+    } finally {
+      ping.mockRestore();
+    }
   });
 
   test("starting a project that is gone is refused", async () => {
