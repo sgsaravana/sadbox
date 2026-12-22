@@ -24,8 +24,6 @@ export interface AgentContext {
   active: boolean;
 }
 
-/** The prompt shows when context usage is above this share of the window. */
-export const CONTEXT_ALERT_PERCENT = 70;
 /** A conversation counts as live while its transcript changed this recently. */
 const RECENT_MS = 30 * 60_000;
 const TAIL_BYTES = 512 * 1024;

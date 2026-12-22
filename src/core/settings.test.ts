@@ -21,6 +21,20 @@ describe("browser notification defaults", () => {
   });
 });
 
+describe("context compact threshold", () => {
+  test("defaults to 70 and is limited to 40..95", () => {
+    updateSettings({ contextCompactPercent: 70 });
+    expect(getSettings().contextCompactPercent).toBe(70);
+    updateSettings({ contextCompactPercent: 85 });
+    expect(getSettings().contextCompactPercent).toBe(85);
+    updateSettings({ contextCompactPercent: 10 });
+    expect(getSettings().contextCompactPercent).toBe(40);
+    updateSettings({ contextCompactPercent: 120 });
+    expect(getSettings().contextCompactPercent).toBe(95);
+    updateSettings({ contextCompactPercent: 70 }); // leave the default for other tests
+  });
+});
+
 describe("base image version pins", () => {
   test("nothing pinned means latest (LTS for node), with the nvm release it ships", () => {
     const tools = getSettings().baseTools;

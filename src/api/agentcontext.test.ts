@@ -8,6 +8,7 @@ import { getDriver } from "../driver";
 import { makeProject } from "../../test/helpers";
 import { historyRoot, prepareHistory } from "../core/history";
 import { getProject } from "../core/projects";
+import { updateSettings } from "../core/settings";
 import { startServer } from "./http";
 
 const ID = "77777777-7777-4777-8777-777777777777";
@@ -36,6 +37,7 @@ beforeAll(async () => {
   cookie = (r.headers.get("set-cookie") ?? "").split(";")[0];
 });
 afterAll(() => {
+  updateSettings({ contextCompactPercent: 70 });
   exec.mockRestore();
   server.stop(true);
   rmSync(historyRoot(), { recursive: true, force: true });
@@ -68,6 +70,24 @@ describe("/api/projects/:id/agent-context", () => {
 
   test("404s an unknown project", async () => {
     expect((await call("GET", "/api/projects/nope/agent-context")).status).toBe(404);
+  });
+
+  test("uses the configured threshold and clamps it to 40..95", async () => {
+    try {
+      const low = await call("PUT", "/api/settings", { contextCompactPercent: 10 });
+      expect(low.body.contextCompactPercent).toBe(40);
+      expect((await call("GET", `/api/projects/${project}/agent-context`)).body.threshold).toBe(40);
+
+      const high = await call("PUT", "/api/settings", { contextCompactPercent: 100 });
+      expect(high.body.contextCompactPercent).toBe(95);
+      expect((await call("GET", `/api/projects/${project}/agent-context`)).body.threshold).toBe(95);
+
+      const saved = await call("PUT", "/api/settings", { contextCompactPercent: 85 });
+      expect(saved.body.contextCompactPercent).toBe(85);
+      expect((await call("GET", `/api/projects/${project}/agent-context`)).body.threshold).toBe(85);
+    } finally {
+      updateSettings({ contextCompactPercent: 70 });
+    }
   });
 
   test("refuses to compact a conversation the project does not own", async () => {

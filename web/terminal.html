@@ -638,7 +638,7 @@
     });
     // say so if the VM is above 80% CPU/memory (see /vm-warn.js)
     sadboxVmWarn({ projectId, name });
-    // offer to compact a conversation whose context is above 70%
+    // offer to compact a conversation whose context is above the configured threshold
     sadboxAgentContext({ projectId, name });
   </script>
 </body>
