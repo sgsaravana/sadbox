@@ -67,10 +67,33 @@ const pidOf = (ref: string) => pidOfAt(file(ref, "ch.pid"));
  *  pid file alone is not enough: a failed or interrupted boot can leave an
  *  older VMM holding the disk while a new one is started. Exported for tests. */
 export async function vmmPids(ref: string): Promise<number[]> {
+  const marker = `sadbox.hostname=${ref}`;
+  // Linux (including the container image, which has no procps): read /proc
+  // directly instead of depending on a `ps` binary.
+  if (existsSync("/proc/self/cmdline")) {
+    const out: number[] = [];
+    for (const name of readdirSync("/proc")) {
+      if (!/^\d+$/.test(name)) continue;
+      const pid = Number(name);
+      if (!pid || pid === process.pid) continue;
+      let raw = "";
+      try { raw = readFileSync(`/proc/${name}/cmdline`, "utf8"); } catch { continue; }
+      if (!raw) continue;
+      const args = raw.split("\0").filter(Boolean);
+      // only the VMM (its argv carries CH's options), never a shell running grep
+      if (!args.includes("--api-socket") || !args.includes("--kernel")) continue;
+      const cmdline = args.find((a) => a.includes(marker));
+      if (!cmdline) continue;
+      const after = cmdline.charAt(cmdline.indexOf(marker) + marker.length);
+      if (after && after !== " ") continue; // not a prefix of a longer ref
+      out.push(pid);
+    }
+    return out;
+  }
+  // Other hosts (the KVM driver's unit tests on macOS): ask ps, if it exists.
   const proc = Bun.spawn(["ps", "-axww", "-o", "pid=,command="], { stdout: "pipe", stderr: "ignore" });
   const text = await new Response(proc.stdout).text();
   if ((await proc.exited) !== 0) return [];
-  const marker = `sadbox.hostname=${ref}`;
   const out: number[] = [];
   for (const line of text.split("\n")) {
     const m = line.trimStart().match(/^(\d+)\s+(.*)$/);
@@ -79,7 +102,6 @@ export async function vmmPids(ref: string): Promise<number[]> {
     if (at < 0) continue;
     const after = m[2].charAt(at + marker.length);
     if (after && after !== " ") continue; // not a prefix of a longer ref
-    // only the VMM (its argv carries CH's options), never a shell running grep
     if (!m[2].includes("--api-socket") || !m[2].includes("--kernel")) continue;
     const pid = Number(m[1]);
     if (pid && pid !== process.pid) out.push(pid);
