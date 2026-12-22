@@ -134,7 +134,7 @@ add it as shown. To pin a version or change the location:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sgsaravana/sadbox/main/install.sh \
-  | SADBOX_VERSION=v0.9.3 SADBOX_BIN_DIR=/usr/local/bin sh
+  | SADBOX_VERSION=v0.9.4 SADBOX_BIN_DIR=/usr/local/bin sh
 ```
 
 For a pre-release, see
