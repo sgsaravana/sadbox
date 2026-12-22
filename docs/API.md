@@ -46,7 +46,7 @@ Every supervisor HTTP and WebSocket endpoint. See the [README](../README.md) for
 | GET | `/api/system/status` | whether the VM backend is ready (Apple's `container` service on a Mac; KVM, Cloud Hypervisor and its kernel on Linux), and why not |
 | PUT | `/api/projects/:id/network` | `{cutoff: true\|false}` — cut the VM off from every network, or let it out again |
 | PATCH | `/api/projects/:id/net/rules/:rid` | `{scope: "global"\|"project"}` — move a rule between this project and all projects (a `source: "vault"` allow, id `vault-…`, is read-only: 409) |
-| GET/PUT | `/api/settings` | default VM resources (CPUs, memory, disk) for new projects, the base-image tool pins, `restoreWorkspace` (recreate the tmux layout on start) and `resumeAgents` (run each pane's resume command) |
+| GET/PUT | `/api/settings` | default VM resources (CPUs, memory, disk) for new projects, the base-image tool pins, `restoreWorkspace` (recreate the tmux layout on start), `resumeAgents` (run each pane's resume command) and `contextCompactPercent` (offer `/compact` above this context-window share, 40–95, default 70) |
 | GET | `/api/toolchain` | agents/tools + versions baked into the base image (`?refresh=1` to re-probe) |
 | GET | `/api/tools/latest` | latest releases of the updatable agent tools (cached; `?refresh=1` to re-check) |
 | POST | `/api/projects/:id/tools/:key/update` | update Claude Code, omp, opencode or Bun inside the VM (`{version}` installs a pin instead of latest) |

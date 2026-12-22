@@ -1,4 +1,5 @@
-// Prompt when a live agent's context window is filling up (above 70%).
+// Prompt when a live agent's context window is filling up (above the
+// configured threshold, default 70%).
 // Shared by the terminal, editor and main pages. Polls the lightweight
 // supervisor endpoint (the history store is mounted on the host, so this does
 // not run a command in the VM) and offers to type /compact into the agent's

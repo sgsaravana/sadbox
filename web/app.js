@@ -1928,6 +1928,7 @@ async function loadSettings() {
   f.defaultDiskGB.value = s.defaultDiskGB;
   f.restoreWorkspace.checked = s.restoreWorkspace !== false;
   f.resumeAgents.checked = s.resumeAgents !== false;
+  f.contextCompactPercent.value = s.contextCompactPercent;
   const nf = $("#notifications-form");
   if (nf) {
     nf.notificationsEnabled.checked = s.notificationsEnabled !== false;
@@ -2368,6 +2369,7 @@ $("#settings-form").onsubmit = async (e) => {
         defaultDiskGB: Number(f.get("defaultDiskGB")),
         restoreWorkspace: f.get("restoreWorkspace") === "on",
         resumeAgents: f.get("resumeAgents") === "on",
+        contextCompactPercent: Number(f.get("contextCompactPercent")),
       },
     });
     const form = $("#settings-form");
@@ -2376,7 +2378,8 @@ $("#settings-form").onsubmit = async (e) => {
     form.defaultDiskGB.value = s.defaultDiskGB;
     form.restoreWorkspace.checked = s.restoreWorkspace !== false;
     form.resumeAgents.checked = s.resumeAgents !== false;
-    $("#settings-status").textContent = "saved — resources apply to new projects; workspace restore on the next start";
+    form.contextCompactPercent.value = s.contextCompactPercent;
+    $("#settings-status").textContent = "saved — resources apply to new projects; context threshold updates open pages; workspace restore on the next start";
     $("#settings-status").style.color = "var(--ok)";
   } catch (err) {
     $("#settings-status").textContent = err.message;

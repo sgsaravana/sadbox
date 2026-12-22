@@ -24,7 +24,7 @@ import { buildBaseImage } from "../core/baseimage";
 import { deleteHistory, listHistory, liveHistoryKeys } from "../core/history";
 import { deleteAgentSession, listAgentSessions } from "../core/sessions";
 import { openAgentSession } from "../core/sessionopen";
-import { CONTEXT_ALERT_PERCENT, compactAgentContext, listAgentContext } from "../core/agentcontext";
+import { compactAgentContext, listAgentContext } from "../core/agentcontext";
 import { noteConnectionFailure, noteConnectionOk } from "../core/connectivity";
 import { applyToRunning, forgetLogin, listLogins } from "../core/logins";
 import { claudeLogin, refreshClaude } from "../net/claudeoauth";
@@ -395,8 +395,9 @@ export function startServer() {
         if (m && req.method === "GET") {
           const pj = getProject(m[1]);
           if (!pj) return json({ error: "project not found" }, 404);
-          if (pj.state !== "running") return json({ running: false, threshold: CONTEXT_ALERT_PERCENT, sessions: [] });
-          return json({ running: true, threshold: CONTEXT_ALERT_PERCENT, sessions: listAgentContext(pj) });
+          const threshold = getSettings().contextCompactPercent;
+          if (pj.state !== "running") return json({ running: false, threshold, sessions: [] });
+          return json({ running: true, threshold, sessions: listAgentContext(pj) });
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/agent-context\/compact$/);
         if (m && req.method === "POST") {
@@ -861,6 +862,7 @@ export function startServer() {
           const next = updateSettings({
             defaultCpus: b.defaultCpus, defaultMemoryMB: b.defaultMemoryMB, defaultDiskGB: b.defaultDiskGB,
             baseTools: b.baseTools, restoreWorkspace: b.restoreWorkspace, resumeAgents: b.resumeAgents,
+            contextCompactPercent: b.contextCompactPercent,
             notificationsEnabled: b.notificationsEnabled, notificationSound: b.notificationSound,
           });
           return json({ ...next, flags: flagsView() });

@@ -536,7 +536,7 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
 
         <div class="panel settings-panel" id="settings-panel-defaults" role="tabpanel" data-settings-panel="defaults">
           <h2>Defaults</h2>
-          <p class="hint">CPU, memory and disk apply to new projects. Workspace restore applies the next time any VM starts.</p>
+          <p class="hint">CPU, memory and disk apply to new projects. The context compact threshold applies to agent conversations on open terminal and editor pages. Workspace restore applies the next time any VM starts.</p>
           <form id="settings-form">
             <div class="field-row">
               <label>CPUs
@@ -546,6 +546,12 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
               <label>Disk (GB)
                 <input name="defaultDiskGB" type="number" min="1" max="500" step="1" required></label>
             </div>
+            <div class="field-row">
+              <label>Context compact threshold (%)
+                <input name="contextCompactPercent" type="number" min="40" max="95" step="1" required
+                  title="Prompt to compact an agent conversation once it uses more than this percentage of its context window"></label>
+            </div>
+            <p class="hint">Offer to compact an agent conversation once it uses more than this percentage of its context window (40–95%, default 70%).</p>
             <label class="hint settings-check">
               <input name="restoreWorkspace" type="checkbox">
               Restore each VM's terminal workspace — its tmux windows, panes and working directories — when it starts

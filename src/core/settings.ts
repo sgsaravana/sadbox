@@ -24,16 +24,17 @@ export interface Settings {
   baseTools: BaseToolPins; // versions baked into the base image (and applied to VMs)
   restoreWorkspace: boolean; // recreate the tmux windows/panes when a VM starts
   resumeAgents: boolean;     // run each pane's resume command in the restored workspace
+  contextCompactPercent: number; // prompt to compact a conversation at this share of its context window
   notificationsEnabled: boolean; // browser notifications for pending approvals (app-wide default)
   notificationSound: boolean;    // play a sound with those notifications
 }
 
 const DEFAULTS: Settings = {
   defaultCpus: 4, defaultMemoryMB: 1024, defaultDiskGB: 10, baseTools: BASE_TOOL_DEFAULTS,
-  restoreWorkspace: true, resumeAgents: true,
+  restoreWorkspace: true, resumeAgents: true, contextCompactPercent: 70,
   notificationsEnabled: true, notificationSound: true,
 };
-const LIMITS = { cpus: [1, 16], memoryMB: [256, 65536], diskGB: [1, 500] };
+const LIMITS = { cpus: [1, 16], memoryMB: [256, 65536], diskGB: [1, 500], contextCompactPercent: [40, 95] };
 
 /** A pin the build and the updater can use safely: empty (latest) or a plain
  *  version token. Anything else is a typo, not a shell fragment. */
@@ -94,6 +95,7 @@ export function getSettings(): Settings {
     baseTools,
     restoreWorkspace: map.restoreWorkspace !== "0",
     resumeAgents: map.resumeAgents !== "0",
+    contextCompactPercent: clampInt(map.contextCompactPercent ?? DEFAULTS.contextCompactPercent, LIMITS.contextCompactPercent, DEFAULTS.contextCompactPercent),
     notificationsEnabled: map.notificationsEnabled !== "0",
     notificationSound: map.notificationSound !== "0",
   };
@@ -114,6 +116,9 @@ export function updateSettings(patch: Partial<Settings>): Settings {
     baseTools: patch.baseTools != null ? cleanBaseTools(patch.baseTools) : cur.baseTools,
     restoreWorkspace: patch.restoreWorkspace != null ? !!patch.restoreWorkspace : cur.restoreWorkspace,
     resumeAgents: patch.resumeAgents != null ? !!patch.resumeAgents : cur.resumeAgents,
+    contextCompactPercent: patch.contextCompactPercent != null
+      ? clampInt(patch.contextCompactPercent, LIMITS.contextCompactPercent, cur.contextCompactPercent)
+      : cur.contextCompactPercent,
     notificationsEnabled: patch.notificationsEnabled != null ? !!patch.notificationsEnabled : cur.notificationsEnabled,
     notificationSound: patch.notificationSound != null ? !!patch.notificationSound : cur.notificationSound,
   };
@@ -127,6 +132,7 @@ export function updateSettings(patch: Partial<Settings>): Settings {
     up.run("baseTools", JSON.stringify(next.baseTools));
     up.run("restoreWorkspace", next.restoreWorkspace ? "1" : "0");
     up.run("resumeAgents", next.resumeAgents ? "1" : "0");
+    up.run("contextCompactPercent", String(next.contextCompactPercent));
     up.run("notificationsEnabled", next.notificationsEnabled ? "1" : "0");
     up.run("notificationSound", next.notificationSound ? "1" : "0");
   })();
