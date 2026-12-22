@@ -1919,6 +1919,14 @@ function renderFlags() {
   }).join("");
 }
 
+function paintContextThreshold() {
+  const range = $("#contextCompactPercent");
+  const out = $("#contextCompactValue");
+  if (range && out) out.textContent = `${range.value}%`;
+}
+
+$("#contextCompactPercent")?.addEventListener("input", paintContextThreshold);
+
 async function loadSettings() {
   showSettingsTab("defaults");
   const s = await api("/api/settings");
@@ -1929,6 +1937,7 @@ async function loadSettings() {
   f.restoreWorkspace.checked = s.restoreWorkspace !== false;
   f.resumeAgents.checked = s.resumeAgents !== false;
   f.contextCompactPercent.value = s.contextCompactPercent;
+  paintContextThreshold();
   const nf = $("#notifications-form");
   if (nf) {
     nf.notificationsEnabled.checked = s.notificationsEnabled !== false;
@@ -2379,6 +2388,7 @@ $("#settings-form").onsubmit = async (e) => {
     form.restoreWorkspace.checked = s.restoreWorkspace !== false;
     form.resumeAgents.checked = s.resumeAgents !== false;
     form.contextCompactPercent.value = s.contextCompactPercent;
+    paintContextThreshold();
     $("#settings-status").textContent = "saved — resources apply to new projects; context threshold updates open pages; workspace restore on the next start";
     $("#settings-status").style.color = "var(--ok)";
   } catch (err) {

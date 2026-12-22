@@ -538,20 +538,35 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
           <h2>Defaults</h2>
           <p class="hint">CPU, memory and disk apply to new projects. The context compact threshold applies to agent conversations on open terminal and editor pages. Workspace restore applies the next time any VM starts.</p>
           <form id="settings-form">
-            <div class="field-row">
-              <label>CPUs
-                <input name="defaultCpus" type="number" min="1" max="16" step="1" required></label>
-              <label>Memory (MB)
-                <input name="defaultMemoryMB" type="number" min="256" max="65536" step="256" required></label>
-              <label>Disk (GB)
-                <input name="defaultDiskGB" type="number" min="1" max="500" step="1" required></label>
+            <div class="settings-cols">
+              <section class="settings-group">
+                <h3>VM resources</h3>
+                <div class="field-row">
+                  <label>CPUs
+                    <input name="defaultCpus" type="number" min="1" max="16" step="1" required></label>
+                  <label>Memory (MB)
+                    <input name="defaultMemoryMB" type="number" min="256" max="65536" step="256" required></label>
+                  <label>Disk (GB)
+                    <input name="defaultDiskGB" type="number" min="1" max="500" step="1" required></label>
+                </div>
+              </section>
+              <section class="settings-group">
+                <h3>Agent context</h3>
+                <div class="range-field">
+                  <div class="range-head">
+                    <label for="contextCompactPercent">Context compact threshold</label>
+                    <output id="contextCompactValue" for="contextCompactPercent">70%</output>
+                  </div>
+                  <div class="range-control">
+                    <span class="hint">40%</span>
+                    <input id="contextCompactPercent" name="contextCompactPercent" type="range" min="40" max="95" step="1" required
+                      title="Prompt to compact an agent conversation once it uses more than this percentage of its context window">
+                    <span class="hint">95%</span>
+                  </div>
+                </div>
+                <p class="hint">Offer to compact an agent conversation once it uses more than this percentage of its context window (40–95%, default 70%).</p>
+              </section>
             </div>
-            <div class="field-row">
-              <label>Context compact threshold (%)
-                <input name="contextCompactPercent" type="number" min="40" max="95" step="1" required
-                  title="Prompt to compact an agent conversation once it uses more than this percentage of its context window"></label>
-            </div>
-            <p class="hint">Offer to compact an agent conversation once it uses more than this percentage of its context window (40–95%, default 70%).</p>
             <label class="hint settings-check">
               <input name="restoreWorkspace" type="checkbox">
               Restore each VM's terminal workspace — its tmux windows, panes and working directories — when it starts
