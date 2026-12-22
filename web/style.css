@@ -591,7 +591,7 @@ button.notify-btn .ico { margin-right: 0; }
   .settings-cols { grid-template-columns: 1fr; }
 }
 /* settings: threshold slider with its live percentage */
-.range-field { max-width: 320px; margin-bottom: 8px; }
+.range-field { margin-bottom: 8px; }
 .range-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
 .range-head label { margin: 0; }
 .range-head output { color: var(--text); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
