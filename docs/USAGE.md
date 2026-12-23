@@ -104,8 +104,10 @@ over vsock instead.
   other text hold **⌥ and drag** — this forces a native selection despite
   mouse-reporting mode, and finishing the drag copies it. A selection that is
   just one URL — broken over several rows, panel borders included, or only
-  its first row — is copied as the complete link. **⌘C**/**⌘V** (or
-  Ctrl+Shift+C/V) copy the selection and paste. On a phone, **swipe up or down
+  its first row — is copied as the complete link.   **⌘C**/**⌘V** (or
+  Ctrl+Shift+C/V) copy the selection and paste. Opening the terminal always
+  puts the pane at its newest output, leaving copy mode if it was still
+  scrolled back. On a phone, **swipe up or down
   to scroll**: tmux scrolls its own history for it (it enters copy mode, which
   **Esc** or scrolling back to the bottom leaves), and the key row just above
   the on-screen keyboard sends **Esc**, **Tab**, **^C**, **^D** and the arrow
