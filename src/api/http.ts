@@ -955,15 +955,18 @@ export function startServer() {
         }
         let term: TerminalHandle;
         try {
-          // -A: attach to the existing session (create it only if missing) — never
-          // a second session. -D: detach any other client on attach, so orphaned
-          // clients (e.g. a browser tab closed without a clean detach) don't pile
-          // up mirroring the same session and fighting over its size.
+          // Opening a terminal always shows the newest output: leave tmux copy
+          // mode (left active by a phone swipe when the tab closed) before
+          // attaching. -A attaches to the existing session (creating it only if
+          // missing) — never a second session. -D detaches any other client on
+          // attach, so orphaned clients (e.g. a browser tab closed without a
+          // clean detach) don't pile up mirroring the same session and fighting
+          // over its size. -c starts a newly created session in the workdir.
           term = driver.terminal(
             refFor(proj.name),
-            // -c: if the session has to be created here (the last shell was exited,
-            // or the VM was restarted), start it in the workdir like the original
-            ["tmux", "new-session", "-A", "-D", "-s", config.tmuxSession, "-c", config.guestWorkdir],
+            ["sh", "-c",
+              `tmux copy-mode -q -t "$1" 2>/dev/null || true; exec tmux new-session -A -D -s "$1" -c "$2"`,
+              "sh", config.tmuxSession, config.guestWorkdir],
             { cols: ws.data.cols, rows: ws.data.rows },
           );
         } catch (e) {
