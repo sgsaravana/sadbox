@@ -431,10 +431,16 @@ over vsock instead.
   starts it empty again. **Destroy** takes the same copy first, and a **Stop**
   takes one too when the workdir changed since the last copy — which is how
   work done outside an agent (a `sed`, a `rm`, a script) is covered at all.
-  The detail view's **Workdir backups** row shows how many are kept; hover the
-  count for the latest time, its size and where the copies live, and use
-  **Restore…** to write one back over the workdir (files it does not hold are
-  left alone) — the work it replaced is kept as a new backup first. Restore
+  The detail view's **Checkpoint timeline** shows those copies in order, with
+  when and why each was made (`Manual checkpoint`, `Before rebuild`,
+  `Before destroy`, `Before restore`, `Before stop`, `Automatic snapshot`, or
+  `Earlier backup` for pre-timeline archives), its size and its label. Use
+  **+ Checkpoint** to copy the workdir now (optionally with a name), **Label**
+  to rename one, **Pin** to keep it out of automatic cleanup, **Restore** to
+  write it back over the workdir (files it does not hold are left alone — the
+  work it replaced is kept as a new `Before restore` checkpoint first), and
+  **Delete** to remove an unwanted copy. Retention keeps every pinned
+  checkpoint plus the newest `SADBOX_BACKUP_KEEP` unpinned ones. Restore
   checks the archive before unpacking: absolute or parent-traversal paths,
   escaping symlinks/hard links, special files and unsupported sparse metadata
   are refused. A project

@@ -84,9 +84,10 @@ export const config = {
   // forces it. A proxy can only front a forward port if sadbox is not using
   // the public address for it, so pair either with
   // SADBOX_FORWARD_HOST=127.0.0.1 (packaging/caddy/Caddyfile.example).
-  // Workdir backups kept per project: every rebuild and destroy copies the VM's
-  // workdir to <data dir>/backups/projects/<project id>/ first (core/backups.ts),
-  // and only the newest few are kept. 0 turns the copy off.
+  // Workdir checkpoints kept per project: every rebuild and destroy copies the
+  // VM's workdir to <data dir>/backups/projects/<project id>/ first
+  // (core/backups.ts); pinned checkpoints are always kept and only the newest
+  // `backupKeep` unpinned ones remain. 0 turns the copy off.
   backupKeep: envInt("SADBOX_BACKUP_KEEP", 3, 0, 50),
   // A workdir copy nobody asked for, every this many minutes, for the running
   // projects whose workdir changed since the last one (core/backups.ts). This

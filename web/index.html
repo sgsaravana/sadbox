@@ -151,8 +151,9 @@
               and it uses the latest base image, so newly-baked tools show up. <b>Power ▾</b> also has
               <b>Restart</b> for a fresh boot without replacing the disk.</li>
             <li>A rebuild and a destroy copy the VM's workdir to this machine first, and a stop copies it
-              when anything changed. <b>Restore…</b> on the project's <b>Workdir backups</b> row puts a copy
-              back, including work made outside an agent; a timer also copies changed workdirs while they run.</li>
+              when anything changed. The project's <b>Checkpoint timeline</b> shows every copy with its label,
+              trigger and <b>Restore</b> button; pin important ones, or make a manual checkpoint before a risky change.
+              A timer also copies changed workdirs while they run.</li>
             <li><b>Push to VM</b> (also under <b>Sync ▾</b>) copies your folder's changed files into a running VM, the other way from Pull to local.
               <code>.env</code> and <code>.env.*</code> files are never copied into a VM — not on create, rebuild or push.
               Put what they hold in a <a href="#vaults">vault</a> instead.</li>
@@ -762,23 +763,6 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
       <div class="row picker-foot">
         <span id="vitem-status" class="hint"></span>
         <button type="submit" class="primary" id="vitem-save">Create</button>
-      </div>
-    </form>
-  </dialog>
-
-  <!-- Put one of the workdir copies this machine keeps back into the VM. -->
-  <dialog id="restore-backup" aria-labelledby="restore-title">
-    <form method="dialog">
-      <div class="picker-head">
-        <strong id="restore-title">Restore a workdir backup</strong>
-        <button type="button" id="restore-close" aria-label="Close restore dialog">✕</button>
-      </div>
-      <p class="hint" id="restore-hint"></p>
-      <label>Backup <select id="restore-list"></select></label>
-      <p class="hint">Its files are written over the VM's workdir; files it does not hold are left alone. A copy of what is there now is kept first, so this can be undone.</p>
-      <div class="row picker-foot">
-        <span id="restore-status" class="hint"></span>
-        <button type="button" id="restore-go" class="primary">Restore</button>
       </div>
     </form>
   </dialog>

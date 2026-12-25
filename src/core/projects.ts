@@ -1088,7 +1088,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
   const gitKnown = running && !unresponsive && !probePending && Object.keys(guest).length > 0;
 
   const num = (v: string | undefined) => (v ? Number(v) : null);
-  const kept = listBackups(p.id); // workdir copies this machine holds
+  const kept = listBackups(p.id); // checkpoints this machine holds
   return {
     id: p.id,
     name: p.name,
@@ -1105,6 +1105,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     source_branch: p.source_branch,
     workdir: config.guestWorkdir,
     backups: kept.slice(0, 3),        // what a rebuild or destroy left behind
+    checkpoints: kept,                // full timeline (label, trigger, pin)
     backup_count: kept.length,
     backup_dir: backupsFor(p.id),   // where they are kept on this machine
     branch: (guest.git_branch && noteBranch(p.id, guest.git_branch)) || getProject(p.id)?.branch || (isEmptyProject(p) ? null : branchFor(p.name)), // what is checked out now
@@ -1384,7 +1385,10 @@ async function rescueHistory(p: ProjectRow): Promise<void> {
  *  project the VM holds the only copy of the work. */
 async function keepWorkdir(p: ProjectRow, what: "rebuild" | "destroy", force?: boolean): Promise<void> {
   try {
-    const b = await backupWorkdir({ projectId: p.id, ref: refFor(p.name) });
+    const b = await backupWorkdir({
+      projectId: p.id, ref: refFor(p.name),
+      trigger: what === "destroy" ? "before-destroy" : "before-rebuild",
+    });
     if (b === null) logEvent(p.id, `${what}.backup`, "the workdir was empty — nothing to keep");
     if (b) logEvent(p.id, `${what}.backup`, `workdir kept at ${b.path}`);
   } catch (e) {
@@ -1581,7 +1585,7 @@ async function stopProjectLocked(id: string, opts: { backup?: boolean } = {}): P
     // restart skips it: the disk is not replaced, and a wedged VM must not
     // hold the restart up.
     if (opts.backup !== false) {
-      await snapshotOnStop({ projectId: p.id, ref })
+      await snapshotOnStop({ projectId: p.id, ref, trigger: "stop" })
         .catch((e) => logEvent(id, "workdir.backup.error", `before stop: ${e instanceof Error ? e.message : e}`));
     }
     await driver.stop(ref);

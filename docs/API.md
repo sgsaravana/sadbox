@@ -30,8 +30,12 @@ Every supervisor HTTP and WebSocket endpoint. See the [README](../README.md) for
 | PUT/DELETE | `/api/projects/:id/sync-folder` | connect (`{path}`) / disconnect a local folder — for a project cloned from a git URL, or an empty one whose workdir is a repository |
 | PUT | `/api/projects/:id/git-remote` | add or change the workdir's `origin` (`{remote, token?}`); a token becomes a vault item, never enters the VM. Project list/detail responses show embedded credentials redacted and set `git_remote_has_credentials` |
 | POST | `/api/projects/:id/git-init` | make an empty project's workdir a git repository (`git init` on `main`; nothing is committed) |
-| GET | `/api/projects/:id/backups` | the workdir copies kept on this machine (`{dir, backups: [{file, path, bytes, at}]}`), newest first |
-| POST | `/api/projects/:id/backups/:file/restore` | write one of them back over the VM's workdir (files it does not hold are left alone; the work in the VM is copied out first; unsafe paths, escaping links, special files and unsupported sparse metadata are refused) |
+| GET | `/api/projects/:id/checkpoints` | the workdir checkpoint timeline (`{dir, checkpoints: [{file, path, bytes, at, label, trigger, pinned}]}`), newest first |
+| POST | `/api/projects/:id/checkpoints` | copy the workdir now (`{label?}`); returns `{ok, checkpoint}` or 409 when the project has no VM or backups are disabled |
+| PATCH/DELETE | `/api/projects/:id/checkpoints/:file` | change `{label?, pinned?}` / remove a checkpoint from this machine |
+| POST | `/api/projects/:id/checkpoints/:file/restore` | write one back over the VM's workdir (files it does not hold are left alone; the work in the VM is copied out first as a `Before restore` checkpoint; unsafe paths, escaping links, special files and unsupported sparse metadata are refused) |
+| GET | `/api/projects/:id/backups` | legacy alias for the same copies (`{dir, backups}`), newest first |
+| POST | `/api/projects/:id/backups/:file/restore` | legacy alias for restoring a checkpoint |
 | GET/PUT | `/api/projects/:id/vault` | the items a project may use, with the placeholder its VM holds for each / set them (`{itemIds}`) |
 | GET/POST | `/api/vault` | list items (no secret values) / create (`{name, value, kind?: "secret"\|"variable", type?: "string"\|"number"\|"json", mode?: "proxy"\|"fetch", inEnv?, askOnFetch?, swapUrl?, swapBody?, bindings?, projectIds?}`) |
 | GET/PATCH/DELETE | `/api/vault/:id` | one item / change it (an empty `value` keeps the old one) / delete it |

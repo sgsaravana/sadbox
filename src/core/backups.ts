@@ -6,8 +6,8 @@
 //
 // A stop takes one too, when anything in the workdir is newer than the last copy
 // — that is the only cover for work done outside an agent (a `sed`, a `rm`).
-// Restoring one streams the tar back into the workdir (detail view → Workdir
-// backups → Restore…), which overwrites what the backup holds and leaves the
+// Restoring one streams the tar back into the workdir (detail view → Checkpoint
+// timeline → Restore), which overwrites what the backup holds and leaves the
 // rest; the work it replaces is copied out first, so a restore can be undone.
 import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -20,6 +20,24 @@ import { assertSafeRestore, readTar } from "./tarsafe";
 const driver = getDriver();
 const TAR = /\.tar$/;
 
+export const CHECKPOINT_TRIGGERS = [
+  "manual", "before-rebuild", "before-destroy", "before-restore", "stop", "periodic", "legacy",
+] as const;
+export type CheckpointTrigger = (typeof CHECKPOINT_TRIGGERS)[number];
+const TRIGGER_SET: Record<CheckpointTrigger, true> = {
+  manual: true, "before-rebuild": true, "before-destroy": true, "before-restore": true,
+  stop: true, periodic: true, legacy: true,
+};
+const triggerOf = (value: unknown): CheckpointTrigger =>
+  typeof value === "string" && TRIGGER_SET[value as CheckpointTrigger] ? value as CheckpointTrigger : "legacy";
+const VALID_FILE = /^[0-9A-Za-z][0-9A-Za-z.:_-]*\.tar$/;
+
+function cleanLabel(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const label = value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  return label || null;
+}
+
 export interface WorkdirBackup {
   /** file name, `2026-12-01T13-04-22.123Z.tar` */
   file: string;
@@ -28,6 +46,31 @@ export interface WorkdirBackup {
   bytes: number;
   /** when it was taken (the file's mtime), ISO */
   at: string;
+  /** user-facing name; null means show the trigger */
+  label: string | null;
+  /** why the checkpoint was made */
+  trigger: CheckpointTrigger;
+  /** pinned checkpoints survive retention pruning */
+  pinned: boolean;
+}
+
+interface CheckpointRow { file: string; label: string | null; trigger: string; pinned: number }
+
+function checkpointRows(projectId: string): CheckpointRow[] {
+  return db.query<CheckpointRow, [string]>(
+    "SELECT file, label, trigger, pinned FROM workdir_checkpoints WHERE project_id = ?").all(projectId);
+}
+
+function recordCheckpoint(projectId: string, file: string, trigger: CheckpointTrigger, label: string | null): void {
+  db.query(
+    `INSERT INTO workdir_checkpoints (project_id, file, label, trigger, pinned)
+     VALUES (?, ?, ?, ?, 0)
+     ON CONFLICT(project_id, file) DO UPDATE SET label = excluded.label, trigger = excluded.trigger`,
+  ).run(projectId, file, label, trigger);
+}
+
+function removeCheckpointRow(projectId: string, file: string): void {
+  db.query("DELETE FROM workdir_checkpoints WHERE project_id = ? AND file = ?").run(projectId, file);
 }
 
 export const backupRoot = () => join(config.dataDir, "backups");
@@ -70,20 +113,36 @@ export function migrateLegacyBackups(): number {
   return moved;
 }
 
-/** The project's backups, newest first. */
-export function listBackups(projectId: string): WorkdirBackup[] {
+/** The project's checkpoints, newest first. Archives without metadata (made
+ *  before the checkpoint table existed) appear as legacy checkpoints. */
+export function listCheckpoints(projectId: string): WorkdirBackup[] {
   const dir = backupsFor(projectId);
   let names: string[];
-  try { names = readdirSync(dir).filter((f) => TAR.test(f)); } catch { return []; }
+  try { names = readdirSync(dir).filter((f) => TAR.test(f)); } catch { names = []; }
+  const rows = new Map(checkpointRows(projectId).map((r) => [r.file, r]));
+  const present = new Set<string>();
   const out: WorkdirBackup[] = [];
   for (const file of names) {
     const path = join(dir, file);
     try {
       const s = statSync(path);
-      out.push({ file, path, bytes: s.size, at: s.mtime.toISOString() });
+      present.add(file);
+      const row = rows.get(file);
+      out.push({
+        file, path, bytes: s.size, at: s.mtime.toISOString(),
+        label: row ? cleanLabel(row.label) : null,
+        trigger: triggerOf(row?.trigger),
+        pinned: row?.pinned === 1,
+      });
     } catch {}
   }
+  for (const file of rows.keys()) if (!present.has(file)) removeCheckpointRow(projectId, file);
   return out.sort((a, b) => (a.file < b.file ? 1 : -1)); // the name is an ISO time
+}
+
+/** Compatibility name for the existing backups API. */
+export function listBackups(projectId: string): WorkdirBackup[] {
+  return listCheckpoints(projectId);
 }
 
 /** A copy that produces no data for this long is stalled (a wedged guest or
@@ -122,16 +181,22 @@ function streamToFile(ref: string, cmd: string, dest: string): Promise<number> {
   });
 }
 
-/** Drop all but the newest `config.backupKeep` backups of a project, never
- *  deleting `protectFile` (the archive a restore is about to read). */
+/** Keep all pinned checkpoints plus the newest `config.backupKeep` unpinned
+ *  ones, never deleting `protectFile` (the archive a restore is about to read). */
 function pruneBackups(projectId: string, protectFile?: string): void {
   if (config.backupKeep <= 0) return;
-  const kept = listBackups(projectId);
-  const keep = new Set(kept.slice(0, config.backupKeep).map((b) => b.file));
+  const kept = listCheckpoints(projectId);
+  const keep = new Set(kept.filter((b) => b.pinned).map((b) => b.file));
+  let unpinnedKept = 0;
+  for (const b of kept) {
+    if (b.pinned) continue;
+    if (unpinnedKept < config.backupKeep) { keep.add(b.file); unpinnedKept++; }
+  }
   if (protectFile) keep.add(protectFile);
   for (const old of kept) {
     if (keep.has(old.file)) continue;
     try { rmSync(old.path, { force: true }); } catch {}
+    removeCheckpointRow(projectId, old.file);
   }
 }
 
@@ -139,6 +204,9 @@ export interface BackupOptions {
   projectId: string;
   /** the VM's ref */
   ref: string;
+  /** why this checkpoint is being made; defaults to manual for direct calls */
+  trigger?: CheckpointTrigger;
+  label?: string | null;
 }
 
 /** Copy the VM's workdir to a tar on this machine, keeping the newest few.
@@ -179,13 +247,16 @@ export async function backupWorkdir(o: BackupOptions, opts: { protectFile?: stri
     logEvent(o.projectId, "workdir.backup", "nothing in the workdir to keep");
     return null;
   }
+  const trigger = o.trigger ?? "manual";
+  const label = cleanLabel(o.label);
+  recordCheckpoint(o.projectId, file, trigger, label);
   pruneBackups(o.projectId, opts.protectFile);
   // what a stop compares against: anything in the workdir newer than this is
   // work the last copy does not have
   await driver.exec(o.ref, ["sh", "-c",
     `mkdir -p ${dirname(marker(o.projectId))} && touch ${marker(o.projectId)}`], { timeoutMs: 10_000 }).catch(() => {});
   logEvent(o.projectId, "workdir.backup", `${entries.length} entr${entries.length === 1 ? "y" : "ies"}, ${Math.round(bytes / 1024)} KB → ${path}`);
-  return { file, path, bytes, at: new Date().toISOString() };
+  return { file, path, bytes, at: new Date().toISOString(), label, trigger, pinned: false };
 }
 
 export interface RestoreOptions extends BackupOptions {
@@ -199,7 +270,7 @@ export interface RestoreOptions extends BackupOptions {
  *  a stopped one is started. */
 export async function restoreBackup(o: RestoreOptions): Promise<{ entries: number; kept: WorkdirBackup | null }> {
   const dir = backupsFor(o.projectId);
-  if (!/^[0-9A-Za-z][0-9A-Za-z.:_-]*\.tar$/.test(o.file)) throw new Error("not a backup file name");
+  if (!VALID_FILE.test(o.file)) throw new Error("not a backup file name");
   const path = join(dir, o.file);
   if (!existsSync(path)) throw new Error("no such backup");
   const entries = readTar(path);
@@ -213,7 +284,9 @@ export async function restoreBackup(o: RestoreOptions): Promise<{ entries: numbe
 
   // what is in the VM now is as worth keeping as what is going back, but the
   // archive being restored is pinned against retention pruning
-  const kept = await backupWorkdir(o, { protectFile: o.file }).catch((e) => {
+  const kept = await backupWorkdir({
+    projectId: o.projectId, ref: o.ref, trigger: "before-restore",
+  }, { protectFile: o.file }).catch((e) => {
     logEvent(o.projectId, "workdir.backup.error", `before restore: ${e instanceof Error ? e.message : e}`);
     return null;
   });
@@ -227,6 +300,31 @@ export async function restoreBackup(o: RestoreOptions): Promise<{ entries: numbe
   if (r.exitCode !== 0) throw new Error(`could not unpack the backup in the VM: ${r.stderr.trim() || `exit ${r.exitCode}`}`);
   logEvent(o.projectId, "workdir.restore", `${entries.length} entr${entries.length === 1 ? "y" : "ies"} from ${o.file}${kept ? ` (the work before it kept at ${kept.path})` : ""}`);
   return { entries: entries.length, kept: kept ?? null };
+}
+
+/** Rename or pin/unpin a checkpoint. Creates the metadata row for a legacy
+ *  archive the first time it is changed. */
+export function updateCheckpoint(projectId: string, file: string, patch: { label?: string | null; pinned?: boolean }): WorkdirBackup {
+  if (!VALID_FILE.test(file)) throw new Error("not a backup file name");
+  const path = join(backupsFor(projectId), file);
+  if (!existsSync(path)) throw new Error("no such checkpoint");
+  const current = listCheckpoints(projectId).find((c) => c.file === file)!;
+  const label = patch.label === undefined ? current.label : cleanLabel(patch.label);
+  const pinned = patch.pinned === undefined ? current.pinned : Boolean(patch.pinned);
+  db.query(
+    `INSERT INTO workdir_checkpoints (project_id, file, label, trigger, pinned)
+     VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(project_id, file) DO UPDATE SET label = excluded.label, pinned = excluded.pinned`,
+  ).run(projectId, file, label, current.trigger, pinned ? 1 : 0);
+  return listCheckpoints(projectId).find((c) => c.file === file)!;
+}
+
+export function deleteCheckpoint(projectId: string, file: string): void {
+  if (!VALID_FILE.test(file)) throw new Error("not a backup file name");
+  const path = join(backupsFor(projectId), file);
+  if (!existsSync(path)) throw new Error("no such checkpoint");
+  rmSync(path, { force: true });
+  removeCheckpointRow(projectId, file);
 }
 
 // projects a copy is being taken of right now: the stop path and the periodic
@@ -248,7 +346,7 @@ export async function snapshotOnStop(o: BackupOptions): Promise<WorkdirBackup | 
       `find ${config.guestWorkdir} -newer ${marker(o.projectId)} -print -quit 2>/dev/null`], { timeoutMs: 20_000 }).catch(() => null);
     // only a clean "nothing is newer" answer skips the copy; a failed query does not
     if (r && r.exitCode === 0 && !r.stdout.trim()) return null;
-    return await backupWorkdir(o);
+    return await backupWorkdir({ ...o, trigger: o.trigger ?? "stop" });
   } finally { copying.delete(o.projectId); }
 }
 
@@ -258,7 +356,7 @@ export async function snapshotPass(targets: { id: string; ref: string }[]): Prom
   let made = 0;
   for (const t of targets) {
     try {
-      if (await snapshotOnStop({ projectId: t.id, ref: t.ref })) made++;
+      if (await snapshotOnStop({ projectId: t.id, ref: t.ref, trigger: "periodic" })) made++;
     } catch (e) {
       logEvent(t.id, "workdir.backup.error", `periodic snapshot: ${e instanceof Error ? e.message : e}`);
     }
