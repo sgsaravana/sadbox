@@ -79,6 +79,9 @@ go through one relay process per VM rather than a fresh process per connection.
 | `SADBOX_EVENTS_DAYS` | `30` | Retention of the `events` table (create/destroy progress logs) |
 | `SADBOX_PROXY_CACHE` | `1` | Set `0` to turn the proxy's rule/credential/DNS caches off |
 | `SADBOX_PERF` | unset | Set `1` for `/api/perf`: per-endpoint and per-driver timings, cache hits/misses, disk-clone time and the supervisor's own CPU (`self.cpuPercentOfOneCore`) |
+| `SADBOX_METRICS_TOKEN` | unset | Bearer token that enables the Prometheus `/metrics` endpoint; unset leaves it disabled (404) |
+| `SADBOX_MASTER_KEY` | unset | Optional 32-byte master key (raw 32 bytes, 64 hex, or base64) instead of `master.key`; use a Secret/KMS-backed value |
+| `SADBOX_MASTER_KEY_FILE` | unset | Optional path to the master key file when not using `SADBOX_MASTER_KEY` |
 | `SADBOX_FAST_EXEC` | `1` | Run guest commands through the agent in macOS `container` VMs; the CLI is the fallback for images without it. Set `0` to force the CLI |
 | `SADBOX_PERSISTENT_RELAY` | `1` | Carry forwards, routes and links through one relay process per VM (over the guest agent) instead of one process per connection. Set `0` to force the old `exec` bridge |
 | `SADBOX_PERSISTENT_RELAY_MAX` | `256` | Most connections the guest relay carries at once per VM (8–4096) |

@@ -48,6 +48,15 @@ export function recordResourceSample(projectId: string, s: ResourceSample, minGa
   } catch {}
 }
 
+/** Most recent stored sample for a project, or null when it has none. */
+export function latestResourceSample(projectId: string): ResourceSample | null {
+  return db.query<ResourceSample, [string]>(
+    `SELECT ts, cpu_percent AS cpu, memory_used AS memUsed, memory_limit AS memLimit,
+            disk_used AS diskUsed, disk_total AS diskTotal, net_rx AS netRx, net_tx AS netTx
+       FROM resource_samples WHERE project_id = ? ORDER BY ts DESC LIMIT 1`,
+  ).get(projectId) ?? null;
+}
+
 /** Samples in the range, downsampled to a few hundred points for drawing. */
 export function resourceSamples(projectId: string, rangeMs: number, maxPoints = MAX_POINTS): ResourceSample[] {
   const since = Date.now() - rangeMs;

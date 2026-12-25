@@ -1,7 +1,9 @@
 import { join, resolve, dirname } from "path";
 import { homedir } from "os";
 import { existsSync, readFileSync, readdirSync, statSync } from "fs";
+import { timingSafeEqual } from "crypto";
 import { config, VERSION } from "../config";
+import { renderMetrics } from "../metrics";
 import { staticRoutes, aceFiles } from "../assets";
 import { perfOn, perfSnapshot, perfTime, routeKey } from "../perf";
 import { getDriver } from "../driver";
@@ -270,6 +272,24 @@ export function startServer() {
       // reports only that the supervisor is serving
       if (p === "/api/health" && req.method === "GET") {
         return json({ ok: true });
+      }
+      // Prometheus scrape endpoint: bearer-token protected and off unless a
+      // token is configured, so a deployment cannot accidentally expose names.
+      if (p === "/metrics" && req.method === "GET") {
+        const token = config.metricsToken;
+        if (!token) return json({ error: "metrics are disabled; set SADBOX_METRICS_TOKEN" }, 404);
+        const auth = req.headers.get("authorization") ?? "";
+        const expected = `Bearer ${token}`;
+        const ok = auth.length === expected.length && timingSafeEqual(Buffer.from(auth), Buffer.from(expected));
+        if (!ok) {
+          return new Response("unauthorized\n", {
+            status: 401,
+            headers: { "content-type": "text/plain; charset=utf-8", "www-authenticate": 'Bearer realm="sadbox"' },
+          });
+        }
+        return new Response(renderMetrics(), {
+          headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" },
+        });
       }
       // Everything else needs a session, except the login page and the static
       // script/style/vendor files (which are just this public repo's assets).

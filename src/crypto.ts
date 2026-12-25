@@ -5,12 +5,34 @@
 import { randomBytes, createCipheriv, createDecipheriv, createHmac, hkdfSync } from "crypto";
 import { existsSync, writeFileSync, readFileSync, mkdirSync, chmodSync } from "fs";
 import { dirname } from "path";
-import { keyPath } from "./config";
+import { config, keyPath } from "./config";
 
 let key: Buffer | null = null;
 
+/** Accept a raw 32-byte key, 32 bytes of UTF-8, 64 hex characters, or 32 bytes
+ *  in base64. The env/file forms let Kubernetes keep the key in a Secret. */
+export function parseMasterKey(input: string | Buffer, source = "master key"): Buffer {
+  if (Buffer.isBuffer(input) && input.length === 32) return input;
+  const trimmed = (Buffer.isBuffer(input) ? input.toString("utf8") : input).trim();
+  let buf: Buffer;
+  if (Buffer.byteLength(trimmed) === 32) buf = Buffer.from(trimmed, "utf8");
+  else if (/^[0-9a-fA-F]{64}$/.test(trimmed)) buf = Buffer.from(trimmed, "hex");
+  else if (/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed) && trimmed.length % 4 === 0) buf = Buffer.from(trimmed, "base64");
+  else throw new Error(`${source} is not 32 bytes (use raw 32 bytes, 64 hex, or base64)`);
+  if (buf.length !== 32) throw new Error(`${source} is not 32 bytes`);
+  return buf;
+}
+
 function masterKey(): Buffer {
   if (key) return key;
+  if (config.masterKey) {
+    key = parseMasterKey(config.masterKey, "SADBOX_MASTER_KEY");
+    return key;
+  }
+  if (config.masterKeyFile) {
+    key = parseMasterKey(readFileSync(config.masterKeyFile), `SADBOX_MASTER_KEY_FILE (${config.masterKeyFile})`);
+    return key;
+  }
   const p = keyPath();
   if (!existsSync(p)) {
     mkdirSync(dirname(p), { recursive: true });

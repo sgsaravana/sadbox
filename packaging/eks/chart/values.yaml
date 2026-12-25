@@ -45,6 +45,26 @@ auth:
   # Only used when existingSecret is empty; the chart creates a Secret.
   password: ""
 
+# Prometheus /metrics (off by default). The supervisor requires the bearer
+# token on every scrape; point Prometheus or a ServiceMonitor here.
+metrics:
+  enabled: false
+  # existingSecret must hold a `token` key; otherwise the chart creates one.
+  existingSecret: ""
+  token: ""
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    labels: {}
+
+# Optional master key (KEK) in a Kubernetes Secret instead of /data/master.key.
+# Give an existingSecret with a `master-key` key, or a base64 32-byte value.
+crypto:
+  existingSecret: ""
+  secretKey: master-key
+  value: ""
+
 persistence:
   # The data volume: SQLite, the base disk, every project's disk, backups.
   # Kept on uninstall (helm.sh/resource-policy: keep).

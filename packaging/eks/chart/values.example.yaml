@@ -31,3 +31,16 @@ resources:
   requests:
     cpu: "8"
     memory: 16Gi
+
+# Optional Prometheus scraping (creates the token Secret and ServiceMonitor
+# when the Prometheus Operator CRDs are installed).
+# metrics:
+#   enabled: true
+#   token: change-me-to-a-long-random-scrape-token
+#   serviceMonitor:
+#     enabled: true
+
+# Optional: keep the vault/session KEK in a Secret instead of /data/master.key.
+# Generate the value with: openssl rand -base64 32
+# crypto:
+#   value: paste-the-base64-key-here

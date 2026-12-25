@@ -336,8 +336,10 @@ is [`spikes/i-eks`](../spikes/i-eks/README.md). Merged in #117.
       rather than a boot that goes nowhere.
 - [ ] **Non-root pod.** uid 1000 needs the device plugin's `/dev/kvm`
       permission and volume ownership; virtiofsd then maps ids itself.
-- [ ] **Ops:** Prometheus metrics (vitals are UI-only), volume snapshots or S3,
-      vault KEK in a Secret/KMS.
+- [x] **Ops:** Prometheus `/metrics` (bearer token, project/resource gauges),
+      EKS ServiceMonitor/Secret hooks, volume-snapshot example, and a
+      `SADBOX_MASTER_KEY`/Secret path for the vault KEK (KMS via External
+      Secrets/CSI). See [`packaging/eks/README.md`](../packaging/eks/README.md).
 
 ## Feature backlog
 
