@@ -9,10 +9,10 @@
 // Restoring one streams the tar back into the workdir (detail view → Workdir
 // backups → Restore…), which overwrites what the backup holds and leaves the
 // rest; the work it replaces is copied out first, so a restore can be undone.
-import { createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { config } from "../config";
-import { logEvent } from "../db";
+import { db, logEvent } from "../db";
 import { getDriver } from "../driver";
 import { LONG_TASK_MS } from "../driver/types";
 import { assertSafeRestore, readTar } from "./tarsafe";
@@ -31,19 +31,48 @@ export interface WorkdirBackup {
 }
 
 export const backupRoot = () => join(config.dataDir, "backups");
-/** Where a project's backups are kept: `~/.sadbox/backups/<project>/`. */
-export const backupsFor = (name: string) => join(backupRoot(), name);
+/** Where a project's backups are kept: `~/.sadbox/backups/projects/<project id>/`.
+ *  Keyed by id (never the reusable project name), and namespaced apart from
+ *  the supervisor's own database copies in `backups/db`. */
+export const backupsFor = (projectId: string) => join(backupRoot(), "projects", projectId);
 
 // ISO, with the colons swapped for dashes: sorts as it reads
 const stamp = (d = new Date()) => d.toISOString().replace(/[:]/g, "-");
 /** The guest's mark of the last copy: `find -newer` against it is portable
  *  (BSD and GNU both), where `-newermt @<epoch>` is not. One per project — a
  *  shared one would compare a project's workdir against another's copy. */
-const marker = (name: string) => join(dirname(config.guestNetEnvFile), `last-backup-${name}`);
+const marker = (projectId: string) => join(dirname(config.guestNetEnvFile), `last-backup-${projectId}`);
+
+/** One-time move of a pre-id backup folder (`backups/<name>`) to the project-id
+ *  folder. Only archives newer than the live project's own creation are moved:
+ *  an older one may belong to a destroyed project whose name was reused. */
+export function migrateLegacyBackups(): number {
+  const rows = db.query<{ id: string; name: string; created_at: string }, []>(
+    "SELECT id, name, created_at FROM projects WHERE state != 'destroyed'").all();
+  let moved = 0;
+  for (const p of rows) {
+    const legacy = join(backupRoot(), p.name);
+    const dest = backupsFor(p.id);
+    if (existsSync(dest) || !existsSync(legacy)) continue;
+    const raw = String(p.created_at);
+    const since = Date.parse(raw.includes("T") ? raw : `${raw.replace(" ", "T")}Z`) - 1000;
+    let files: string[];
+    try { files = readdirSync(legacy).filter((f) => TAR.test(f)); } catch { continue; }
+    const own = files.filter((f) => {
+      try { return statSync(join(legacy, f)).mtimeMs >= since; } catch { return false; }
+    });
+    if (!own.length) continue;
+    try { mkdirSync(dest, { recursive: true, mode: 0o700 }); } catch { continue; }
+    for (const f of own) {
+      try { renameSync(join(legacy, f), join(dest, f)); moved++; } catch {}
+    }
+  }
+  return moved;
+}
 
 /** The project's backups, newest first. */
-export function listBackups(name: string): WorkdirBackup[] {
-  const dir = backupsFor(name);
+export function listBackups(projectId: string): WorkdirBackup[] {
+  const dir = backupsFor(projectId);
   let names: string[];
   try { names = readdirSync(dir).filter((f) => TAR.test(f)); } catch { return []; }
   const out: WorkdirBackup[] = [];
@@ -93,18 +122,21 @@ function streamToFile(ref: string, cmd: string, dest: string): Promise<number> {
   });
 }
 
-/** Drop all but the newest `config.backupKeep` backups of a project. */
-function pruneBackups(name: string): void {
+/** Drop all but the newest `config.backupKeep` backups of a project, never
+ *  deleting `protectFile` (the archive a restore is about to read). */
+function pruneBackups(projectId: string, protectFile?: string): void {
   if (config.backupKeep <= 0) return;
-  for (const old of listBackups(name).slice(config.backupKeep)) {
+  const kept = listBackups(projectId);
+  const keep = new Set(kept.slice(0, config.backupKeep).map((b) => b.file));
+  if (protectFile) keep.add(protectFile);
+  for (const old of kept) {
+    if (keep.has(old.file)) continue;
     try { rmSync(old.path, { force: true }); } catch {}
   }
 }
 
 export interface BackupOptions {
   projectId: string;
-  /** the project's name — the folder its backups live in */
-  name: string;
   /** the VM's ref */
   ref: string;
 }
@@ -114,14 +146,14 @@ export interface BackupOptions {
  *  `undefined` when there is no VM to read (nothing can be lost), `null` when
  *  the workdir held nothing to save. Throws when the VM is there but cannot be
  *  read — a rebuild or a destroy decides what that means for it. */
-export async function backupWorkdir(o: BackupOptions): Promise<WorkdirBackup | null | undefined> {
+export async function backupWorkdir(o: BackupOptions, opts: { protectFile?: string } = {}): Promise<WorkdirBackup | null | undefined> {
   const state = (await driver.inspect(o.ref)).state;
   if (state === "unknown") return undefined;
   if (config.backupKeep <= 0) return undefined;
   // a stopped VM can be read: start it, the caller is about to replace it anyway
   if (state !== "running") await driver.start(o.ref);
 
-  const dir = backupsFor(o.name);
+  const dir = backupsFor(o.projectId);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = `${stamp()}.tar`;
   const path = join(dir, file);
@@ -147,11 +179,11 @@ export async function backupWorkdir(o: BackupOptions): Promise<WorkdirBackup | n
     logEvent(o.projectId, "workdir.backup", "nothing in the workdir to keep");
     return null;
   }
-  pruneBackups(o.name);
+  pruneBackups(o.projectId, opts.protectFile);
   // what a stop compares against: anything in the workdir newer than this is
   // work the last copy does not have
   await driver.exec(o.ref, ["sh", "-c",
-    `mkdir -p ${dirname(marker(o.name))} && touch ${marker(o.name)}`], { timeoutMs: 10_000 }).catch(() => {});
+    `mkdir -p ${dirname(marker(o.projectId))} && touch ${marker(o.projectId)}`], { timeoutMs: 10_000 }).catch(() => {});
   logEvent(o.projectId, "workdir.backup", `${entries.length} entr${entries.length === 1 ? "y" : "ies"}, ${Math.round(bytes / 1024)} KB → ${path}`);
   return { file, path, bytes, at: new Date().toISOString() };
 }
@@ -166,7 +198,7 @@ export interface RestoreOptions extends BackupOptions {
  *  there now is copied out first so a restore can be undone too. Needs the VM;
  *  a stopped one is started. */
 export async function restoreBackup(o: RestoreOptions): Promise<{ entries: number; kept: WorkdirBackup | null }> {
-  const dir = backupsFor(o.name);
+  const dir = backupsFor(o.projectId);
   if (!/^[0-9A-Za-z][0-9A-Za-z.:_-]*\.tar$/.test(o.file)) throw new Error("not a backup file name");
   const path = join(dir, o.file);
   if (!existsSync(path)) throw new Error("no such backup");
@@ -179,11 +211,13 @@ export async function restoreBackup(o: RestoreOptions): Promise<{ entries: numbe
   if (state === "unknown") throw new Error("this project's VM no longer exists — rebuild it before restoring into it");
   if (state !== "running") await driver.start(o.ref);
 
-  // what is in the VM now is as worth keeping as what is going back
-  const kept = await backupWorkdir(o).catch((e) => {
+  // what is in the VM now is as worth keeping as what is going back, but the
+  // archive being restored is pinned against retention pruning
+  const kept = await backupWorkdir(o, { protectFile: o.file }).catch((e) => {
     logEvent(o.projectId, "workdir.backup.error", `before restore: ${e instanceof Error ? e.message : e}`);
     return null;
   });
+  if (!existsSync(path)) throw new Error("no such backup (it was pruned before the restore)");
   const r = await driver.execWithStdin(
     o.ref,
     `tar -xf - -C ${config.guestWorkdir} --no-same-owner --no-same-permissions`,
@@ -211,7 +245,7 @@ export async function snapshotOnStop(o: BackupOptions): Promise<WorkdirBackup | 
     const state = (await driver.inspect(o.ref)).state;
     if (state !== "running") return undefined; // nothing to read (a stop path that already went down)
     const r = await driver.exec(o.ref, ["sh", "-c",
-      `find ${config.guestWorkdir} -newer ${marker(o.name)} -print -quit 2>/dev/null`], { timeoutMs: 20_000 }).catch(() => null);
+      `find ${config.guestWorkdir} -newer ${marker(o.projectId)} -print -quit 2>/dev/null`], { timeoutMs: 20_000 }).catch(() => null);
     // only a clean "nothing is newer" answer skips the copy; a failed query does not
     if (r && r.exitCode === 0 && !r.stdout.trim()) return null;
     return await backupWorkdir(o);
@@ -220,11 +254,11 @@ export async function snapshotOnStop(o: BackupOptions): Promise<WorkdirBackup | 
 
 /** One pass of the periodic snapshot: the running projects whose workdir
  *  changed since its last copy get one. Returns how many copies were made. */
-export async function snapshotPass(targets: { id: string; name: string; ref: string }[]): Promise<number> {
+export async function snapshotPass(targets: { id: string; ref: string }[]): Promise<number> {
   let made = 0;
   for (const t of targets) {
     try {
-      if (await snapshotOnStop({ projectId: t.id, name: t.name, ref: t.ref })) made++;
+      if (await snapshotOnStop({ projectId: t.id, ref: t.ref })) made++;
     } catch (e) {
       logEvent(t.id, "workdir.backup.error", `periodic snapshot: ${e instanceof Error ? e.message : e}`);
     }
@@ -236,7 +270,7 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 /** Every SADBOX_BACKUP_EVERY_MIN minutes, copy the workdir of each running
  *  project that changed. `targets` is read at each pass, so a project created,
  *  stopped or destroyed meanwhile is simply not in it. */
-export function startSnapshotLoop(targets: () => { id: string; name: string; ref: string }[]): void {
+export function startSnapshotLoop(targets: () => { id: string; ref: string }[]): void {
   if (timer || config.backupEveryMin <= 0) return;
   const every = config.backupEveryMin * 60_000;
   let busy = false;

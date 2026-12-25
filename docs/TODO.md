@@ -255,7 +255,7 @@ Built and on `main` (host-based routes):
 
 - [x] **A rebuild or a destroy copies the workdir out first.** `core/backups.ts`
       streams `tar -cf - .` from the workdir to
-      `<data dir>/backups/<project>/<iso>.tar` (never buffered in the
+      `<data dir>/backups/projects/<project-id>/<iso>.tar` (never buffered in the
       supervisor), keeps the newest `SADBOX_BACKUP_KEEP` (3), and both actions
       refuse to go on when that copy fails — a second, explicit confirmation
       (`force`) is the only way past it. The detail view shows how many are kept

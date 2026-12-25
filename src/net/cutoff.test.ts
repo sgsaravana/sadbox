@@ -80,6 +80,15 @@ describe("proxy with the network cut off", () => {
     expect(recentRequests(P).at(-1)).toMatchObject({ host: "example.com", path: "/", status: 403 });
   });
 
+  test("the vault and Claude token endpoints are refused too", async () => {
+    setCutoff(P, true);
+    expect(await ask("GET http://vault.sadbox.internal/v1/ HTTP/1.1\r\nHost: vault.sadbox.internal\r\n\r\n"))
+      .toBe("HTTP/1.1 403 Forbidden");
+    expect(recentRequests(P).at(-1)).toMatchObject({ host: "vault.sadbox.internal", status: 403, error: "network is cut off for this VM" });
+    expect(await ask("POST http://platform.claude.com/v1/oauth/token HTTP/1.1\r\nHost: platform.claude.com\r\nContent-Length: 0\r\n\r\n"))
+      .toBe("HTTP/1.1 403 Forbidden");
+  });
+
   test("switched back on, the tunnel opens again", async () => {
     setCutoff(P, false);
     expect(await ask("CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\n\r\n")).toBe("HTTP/1.1 200 Connection Established");

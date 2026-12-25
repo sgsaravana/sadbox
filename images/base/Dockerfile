@@ -83,6 +83,8 @@ COPY --chown=agent:agent tmux.conf /home/agent/.tmux.conf
 # what the guest agent runs commands as, where, and with which environment.
 # Keep this in step with the USER/WORKDIR/ENV above.
 USER root
+RUN mkdir -p /usr/local/lib/sadbox \
+ && install -o root -g root -m 0755 /home/agent/.bun/bin/bun /usr/local/lib/sadbox/bun
 RUN mkdir -p /etc/sadbox && printf '%s\n' \
       '{"User":"agent","WorkingDir":"/home/agent","Env":["PATH=/home/agent/.local/bin:/home/agent/.bun/bin:/home/agent/.nvm/current/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin","LANG=en_US.UTF-8","LC_ALL=en_US.UTF-8","NVM_DIR=/home/agent/.nvm","DISABLE_AUTOUPDATER=1"]}' \
       > /etc/sadbox/image.json \

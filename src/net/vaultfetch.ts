@@ -22,6 +22,7 @@ import { requestApproval } from "./approvals";
 import { hasFetchGrant } from "./fetchgrants";
 import { recordRequest } from "./events";
 import { gitCredentialFor } from "./credentials";
+import { CUTOFF_MESSAGE, isCutOff } from "./cutoff";
 
 export const VAULT_HOST = "vault.sadbox.internal";
 
@@ -64,6 +65,7 @@ export async function serveVault(
   const fail = (status: number, why: string) => reply(status, `sadbox-vault: ${why}\n`);
 
   if (!projectId) return fail(403, "this request does not come from a project's VM");
+  if (isCutOff(projectId)) return fail(403, CUTOFF_MESSAGE);
   if (method !== "GET") return fail(405, "only GET");
   const url = new URL(path, `http://${VAULT_HOST}`);
   if (url.pathname === "/git/credential") {

@@ -20,9 +20,9 @@ import { startLoginLoop } from "./core/logins";
 import { startWorkspaceLoop } from "./core/workspace";
 import { startConnectionMonitor } from "./core/connectivity";
 import { join } from "path";
-import { startSnapshotLoop } from "./core/backups";
+import { migrateLegacyBackups, startSnapshotLoop } from "./core/backups";
 import { dbBackupDir, listDbBackups, startDatabaseBackupLoop } from "./core/dbbackup";
-import { refFor, stopAllProjects } from "./core/projects";
+import { recoverInterruptedProjects, refFor, stopAllProjects } from "./core/projects";
 import { getFlag } from "./core/flags";
 import { db } from "./db";
 import { startClaudeRefresher } from "./net/claudeoauth";
@@ -346,6 +346,10 @@ export async function main(argv: string[]) {
       } else {
         console.log("⚠ sign-in is OFF (SADBOX_AUTH=off): anyone who can reach this port controls every VM");
       }
+      // A crash during create/rebuild leaves its row in `creating`; nothing
+      // owns it in this fresh process, so make it a retryable error first.
+      recoverInterruptedProjects();
+      migrateLegacyBackups();
       // A supervisor restart leaves each running VM's proxy relay holding the
       // previous process's dead carriers. Replace them before the API serves
       // requests, so in-VM programs (an agent working in a terminal) do not

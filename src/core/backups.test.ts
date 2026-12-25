@@ -10,7 +10,7 @@ import { getDriver } from "../driver";
 import { db } from "../db";
 import { makeProject } from "../../test/helpers";
 import { buildTar } from "../../test/tar";
-import { backupWorkdir, backupsFor, listBackups, restoreBackup, snapshotPass } from "./backups";
+import { backupWorkdir, backupsFor, listBackups, migrateLegacyBackups, restoreBackup, snapshotPass } from "./backups";
 import { destroyProject, rebuildProject, refFor, stopProject } from "./projects";
 
 const WD = process.env.SADBOX_TEST_WORKDIR!;
@@ -23,7 +23,7 @@ const project = (id: string) => {
   return { id, name: `proj-${id}`, ref: refFor(`proj-${id}`) };
 };
 const backupOf = (p: { id: string; name: string; ref: string }) =>
-  backupWorkdir({ projectId: p.id, name: p.name, ref: p.ref });
+  backupWorkdir({ projectId: p.id, ref: p.ref });
 
 /** The files in a backup, as `path → content`. */
 function unpack(path: string): Map<string, string> {
@@ -54,13 +54,13 @@ describe("backupWorkdir", () => {
     const files = unpack(b!.path);
     expect(files.get("app.ts")).toBe("export const x = 1\n");
     expect(files.get("README.md")).toBe("# hello\n");
-    expect(listBackups(p.name).map((x) => x.file)).toEqual([b!.file]);
+    expect(listBackups(p.id).map((x) => x.file)).toEqual([b!.file]);
   });
 
   test("stores nothing when the workdir is empty", async () => {
     const p = project("bk-empty");
     expect(await backupOf(p)).toBeNull();
-    expect(listBackups(p.name)).toEqual([]);
+    expect(listBackups(p.id)).toEqual([]);
   });
 
   test("keeps only the newest SADBOX_BACKUP_KEEP", async () => {
@@ -76,7 +76,7 @@ describe("backupWorkdir", () => {
       await Bun.sleep(5);
       writeFileSync(join(WD, "three.txt"), "3\n");
       const third = await backupOf(p);
-      const kept = listBackups(p.name);
+      const kept = listBackups(p.id);
       expect(kept).toHaveLength(2);
       expect(kept.map((b) => b.file)).toEqual([third!.file, second!.file]);
       expect(existsSync(first!.path)).toBe(false);
@@ -94,7 +94,7 @@ describe("what a rebuild or a destroy keeps", () => {
     // the stubbed VM create cannot finish (no volumes in the stub), so the
     // rebuild fails after the destroy; what matters is what was saved first
     await rebuildProject(p.id).catch(() => {});
-    const kept = listBackups(p.name);
+    const kept = listBackups(p.id);
     expect(kept).toHaveLength(1);
     expect(unpack(kept[0].path).get("work.txt")).toBe("the only copy\n");
   });
@@ -105,15 +105,50 @@ describe("what a rebuild or a destroy keeps", () => {
 
     await destroyProject(p.id);
     expect(db.query("SELECT state FROM projects WHERE id = ?").get(p.id)).toMatchObject({ state: "destroyed" });
-    const kept = listBackups(p.name);
+    const kept = listBackups(p.id);
     expect(kept).toHaveLength(1);
     expect(unpack(kept[0].path).get("work.txt")).toBe("before the destroy\n");
   });
 });
 
 describe("where they live", () => {
-  test("under the data dir, one folder per project", () => {
-    expect(backupsFor("sample")).toBe(join(config.dataDir, "backups", "sample"));
+  test("under the data dir, one folder per project id, apart from database copies", () => {
+    expect(backupsFor("sample")).toBe(join(config.dataDir, "backups", "projects", "sample"));
+    expect(backupsFor("db")).not.toBe(join(config.dataDir, "backups", "db"));
+  });
+
+  test("a pre-id backup folder moves to its live project, but not across a reused name", async () => {
+    const p = project("bk-legacy");
+    writeFileSync(join(WD, "legacy.txt"), "old\n");
+    const b = await backupOf(p);
+    const legacy = join(config.dataDir, "backups", p.name);
+    rmSync(legacy, { recursive: true, force: true });
+    rmSync(backupsFor(p.id), { recursive: true, force: true });
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(join(legacy, b!.file), "x");
+    expect(migrateLegacyBackups()).toBeGreaterThan(0);
+    expect(listBackups(p.id).map((x) => x.file)).toEqual([b!.file]);
+
+    const old = project("bk-legacy-old");
+    const legacyOld = join(config.dataDir, "backups", old.name);
+    mkdirSync(legacyOld, { recursive: true });
+    writeFileSync(join(legacyOld, "2020-01-01T00-00-00.000Z.tar"), "x");
+    utimesSync(join(legacyOld, "2020-01-01T00-00-00.000Z.tar"), new Date("2020-01-01T00:00:00Z"), new Date("2020-01-01T00:00:00Z"));
+    migrateLegacyBackups();
+    expect(listBackups(old.id)).toEqual([]);
+  });
+
+  test("a reused project name cannot see the old project's backups", async () => {
+    const p = project("bk-id-old");
+    writeFileSync(join(WD, "private.txt"), "old project only\n");
+    const b = await backupOf(p);
+    expect(b).not.toBeNull();
+    db.query("UPDATE projects SET state = 'destroyed' WHERE id = ?").run(p.id);
+
+    const p2 = project("bk-id-new");
+    db.query("UPDATE projects SET name = ? WHERE id = ?").run(p.name, p2.id);
+    expect(listBackups(p2.id)).toEqual([]);
+    expect(listBackups(p.id).map((x) => x.file)).toEqual([b!.file]);
   });
 });
 
@@ -126,37 +161,55 @@ describe("restoring one", () => {
     writeFileSync(join(WD, "later.txt"), "made after the backup\n");
     await Bun.sleep(5);
 
-    const r = await restoreBackup({ projectId: p.id, name: p.name, ref: p.ref, file: b!.file });
+    const r = await restoreBackup({ projectId: p.id, ref: p.ref, file: b!.file });
     expect(r.entries).toBeGreaterThan(0);
     expect(readFileSync(join(WD, "keep.txt"), "utf8")).toBe("v1\n");
     expect(readFileSync(join(WD, "later.txt"), "utf8")).toBe("made after the backup\n");
     // the work that was in the VM is a backup of its own, taken before the restore
-    const kept = listBackups(p.name);
+    const kept = listBackups(p.id);
     expect(kept).toHaveLength(2);
     expect(unpack(kept[0].path).get("keep.txt")).toBe("v2\n");
   });
 
   test("refuses an archive that would write outside the workdir", async () => {
     const p = project("bk-restore-unsafe");
-    const dir = backupsFor(p.name);
+    const dir = backupsFor(p.id);
     mkdirSync(dir, { recursive: true });
     const file = "2026-01-01T00-00-00.000Z.tar";
     writeFileSync(join(dir, file), buildTar([
       { name: "../escape.txt", data: "bad\n" },
     ]));
     try {
-      await expect(restoreBackup({ projectId: p.id, name: p.name, ref: p.ref, file }))
+      await expect(restoreBackup({ projectId: p.id, ref: p.ref, file }))
         .rejects.toThrow(/unsafe path/);
       expect(existsSync(join(WD, "..", "escape.txt"))).toBe(false);
-      expect(listBackups(p.name).map((b) => b.file)).toEqual([file]);
+      expect(listBackups(p.id).map((b) => b.file)).toEqual([file]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("retention keeps the archive the restore is reading", async () => {
+    const p = project("bk-restore-pin");
+    const before = config.backupKeep;
+    config.backupKeep = 2;
+    try {
+      writeFileSync(join(WD, "keep.txt"), "v1\n");
+      const old = await backupOf(p);
+      config.backupKeep = 1;
+      writeFileSync(join(WD, "keep.txt"), "v2\n");
+
+      const r = await restoreBackup({ projectId: p.id, ref: p.ref, file: old!.file });
+      expect(r.entries).toBeGreaterThan(0);
+      expect(existsSync(old!.path)).toBe(true);
+      expect(readFileSync(join(WD, "keep.txt"), "utf8")).toBe("v1\n");
+      expect(listBackups(p.id).map((x) => x.file)).toContain(old!.file);
+    } finally { config.backupKeep = before; }
   });
 
   test("refuses a name that is not a backup", async () => {
     const p = project("bk-restore-bad");
-    await expect(restoreBackup({ projectId: p.id, name: p.name, ref: p.ref, file: "../etc/passwd" }))
+    await expect(restoreBackup({ projectId: p.id, ref: p.ref, file: "../etc/passwd" }))
       .rejects.toThrow(/not a backup file name/);
-    await expect(restoreBackup({ projectId: p.id, name: p.name, ref: p.ref, file: "nope.tar" }))
+    await expect(restoreBackup({ projectId: p.id, ref: p.ref, file: "nope.tar" }))
       .rejects.toThrow(/no such backup/);
   });
 });
@@ -167,10 +220,10 @@ describe("a stop", () => {
     writeFileSync(join(WD, "a.txt"), "1\n");
 
     await stopProject(p.id); // no copy exists yet: one is taken
-    expect(listBackups(p.name)).toHaveLength(1);
+    expect(listBackups(p.id)).toHaveLength(1);
 
     await stopProject(p.id); // nothing changed since it
-    expect(listBackups(p.name)).toHaveLength(1);
+    expect(listBackups(p.id)).toHaveLength(1);
 
     // a change nothing journaled — the case the agent journal cannot cover.
     // (the stub says "stopped" until the VM is started again, and a stopped
@@ -180,7 +233,7 @@ describe("a stop", () => {
     const future = new Date(Date.now() + 5000);
     utimesSync(join(WD, "a.txt"), future, future);
     await stopProject(p.id);
-    const kept = listBackups(p.name);
+    const kept = listBackups(p.id);
     expect(kept).toHaveLength(2);
     expect(unpack(kept[0].path).get("a.txt")).toBe("2\n");
   });
@@ -192,11 +245,11 @@ describe("the periodic pass", () => {
     writeFileSync(join(WD, "pass.txt"), "a\n");
 
     expect(await snapshotPass([a])).toBe(1);
-    expect(listBackups(a.name)).toHaveLength(1);
+    expect(listBackups(a.id)).toHaveLength(1);
 
     // nothing changed since: a second pass writes nothing
     expect(await snapshotPass([a])).toBe(0);
-    expect(listBackups(a.name)).toHaveLength(1);
+    expect(listBackups(a.id)).toHaveLength(1);
 
     // a stopped VM is skipped: its workdir cannot have changed
     await getDriver().stop(a.ref);
@@ -210,6 +263,6 @@ describe("the periodic pass", () => {
     expect(await snapshotPass([a])).toBe(1);
     // each project has its own mark, so b's first pass still copies
     expect(await snapshotPass([b])).toBe(1);
-    expect(listBackups(b.name)).toHaveLength(1);
+    expect(listBackups(b.id)).toHaveLength(1);
   });
 });

@@ -1,8 +1,10 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { config } from "../config";
 import { db, migrateToVault } from "../db";
 import { encrypt } from "../crypto";
 import { getDriver } from "../driver";
 import { makeProject } from "../../test/helpers";
+import { getProject, refFor, startProject } from "./projects";
 import { existingPlaceholder, makePlaceholder, placeholderFor, prefixOf } from "./placeholders";
 import {
   addBinding, createItem, deleteBinding, deleteItem, getItem, injectVault, listBindings, listItems,
@@ -127,6 +129,28 @@ describe("revealing", () => {
 });
 
 describe("the env file", () => {
+  test("a failed env write fails the start and stops the VM it booted", async () => {
+    const id = makeProject("vault-startfail", "stopped");
+    const ref = refFor(`proj-${id}`);
+    await getDriver().stop(ref);
+    const orig = exec.getMockImplementation()!;
+    exec.mockImplementation(async (r, cmd, stdin) => {
+      if (r === ref && String(cmd).includes(config.guestSecretsFile)) {
+        return { exitCode: 1, stdout: "", stderr: "disk full" };
+      }
+      return orig(r, cmd, stdin);
+    });
+    const stop = spyOn(getDriver(), "stop");
+    try {
+      await expect(startProject(id)).rejects.toThrow(/secrets into the VM/);
+      expect(stop).toHaveBeenCalledWith(ref);
+      expect(getProject(id)!.state).toBe("stopped");
+    } finally {
+      exec.mockImplementation(orig);
+      stop.mockRestore();
+    }
+  });
+
   test("a proxy item is its placeholder, a fetch item marked inEnv is its value, any other fetch item is absent", async () => {
     createItem({ name: "GITHUB_TOKEN", value: GH, mode: "proxy", bindings: github, projectIds: [A] });
     createItem({ name: "OLD_STYLE", value: "plain-value", inEnv: true, projectIds: [A] });

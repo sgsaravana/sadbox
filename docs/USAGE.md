@@ -419,7 +419,7 @@ over vsock instead.
   project's original source (local folder re-copied at its current HEAD, or the
   git remote re-cloned), keeping the project's vault access, network rules,
   agent history and logins. The old VM's **workdir is copied to this machine
-  first** (`~/.sadbox/backups/<project>/`, the newest `SADBOX_BACKUP_KEEP`
+  first** (`~/.sadbox/backups/projects/<project-id>/`, the newest `SADBOX_BACKUP_KEEP`
   kept), so unsynced work is recoverable rather than lost; if that copy cannot
   be made the rebuild stops instead of destroying it, and only a second,
   explicit confirmation goes ahead without it. That matters most for a project
@@ -457,9 +457,11 @@ over vsock instead.
   and forever answers persist as rules so the host isn't re-prompted. Rules
   (allow/block by host `*.example.com`/`*`, optional path glob + method) and
   header rewrites (set/remove on request or response) are **global** (all VMs)
-  or **per-project**. A `set` value can be a literal or drawn from a **vault
-  item** (one the project may use) — so a real token can be injected per-host (e.g.
-  `Authorization` for `api.anthropic.com`) while never living inside the VM. The
+  or **per-project**. A request `set` value can be a literal or drawn from a
+  **vault item** (one the project may use) over HTTPS — so a real token can be
+  injected per-host (e.g. `Authorization` for `api.anthropic.com`) while never
+  living inside the VM; a plain-HTTP request with a secret-backed rule is refused,
+  and a response rule may only set a literal. The
   detail view's **Network** panel streams activity live over SSE, in tabs:
   **Activity** (grouped by host — requests, results, which rule lets it through,
   vault items used, one-click allow/block; or every request, filterable),

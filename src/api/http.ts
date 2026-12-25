@@ -419,14 +419,14 @@ export function startServer() {
         if (m && req.method === "GET") {
           const pj = getProject(m[1]);
           if (!pj) return json({ error: "project not found" }, 404);
-          return json({ dir: backupsFor(pj.name), backups: listBackups(pj.name) });
+          return json({ dir: backupsFor(pj.id), backups: listBackups(pj.id) });
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/backups\/([^/]+)\/restore$/);
         if (m && req.method === "POST") {
           const pj = getProject(m[1]);
           if (!pj) return json({ error: "project not found" }, 404);
           const out = await restoreBackup({
-            projectId: pj.id, name: pj.name, ref: refFor(pj.name), file: decodeURIComponent(m[2]),
+            projectId: pj.id, ref: refFor(pj.name), file: decodeURIComponent(m[2]),
           });
           invalidateGuestProbe(refFor(pj.name));
           return json({ ok: true, ...out });

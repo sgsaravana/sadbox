@@ -44,6 +44,22 @@ import {
 
 const driver = getDriver();
 
+// One lifecycle operation per project at a time. A single set covers create,
+// start, stop, restart, rebuild, destroy, memory/CPU changes and app changes —
+// overlapping operations on one VM were previously allowed to race.
+const projectOps = new Map<string, symbol>();
+
+function claimProject(id: string): symbol {
+  if (projectOps.has(id)) throw new Error("this project is busy — try again in a moment");
+  const token = Symbol(id);
+  projectOps.set(id, token);
+  return token;
+}
+
+function releaseProject(id: string, token: symbol): void {
+  if (projectOps.get(id) === token) projectOps.delete(id);
+}
+
 /** A VM was (re)created, started, stopped or destroyed: nothing cached about
  *  it — its state, its entry in the list, its guest readings — still applies. */
 function forgetVm(ref: string): void {
@@ -711,6 +727,8 @@ export async function createProject(opts: {
   }
 
   const id = retryOf?.id ?? crypto.randomUUID().slice(0, 8);
+  const opToken = claimProject(id);
+  try {
   const notes: string[] = []; // logged once the project's row exists
   const image = await resolveImage((m) => notes.push(m));
   const gitRemote = opts.git?.remote ?? null;
@@ -785,6 +803,7 @@ export async function createProject(opts: {
     throw new Error(message);
   }
   return getProject(id)!;
+  } finally { releaseProject(id, opToken); }
 }
 
 // The detail probe: cheap readings (CPU/memory/disk, tmux) plus the expensive
@@ -1058,7 +1077,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
   const gitKnown = running && !unresponsive && !probePending && Object.keys(guest).length > 0;
 
   const num = (v: string | undefined) => (v ? Number(v) : null);
-  const kept = listBackups(p.name); // workdir copies this machine holds
+  const kept = listBackups(p.id); // workdir copies this machine holds
   return {
     id: p.id,
     name: p.name,
@@ -1076,7 +1095,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     workdir: config.guestWorkdir,
     backups: kept.slice(0, 3),        // what a rebuild or destroy left behind
     backup_count: kept.length,
-    backup_dir: backupsFor(p.name),   // where they are kept on this machine
+    backup_dir: backupsFor(p.id),   // where they are kept on this machine
     branch: (guest.git_branch && noteBranch(p.id, guest.git_branch)) || getProject(p.id)?.branch || (isEmptyProject(p) ? null : branchFor(p.name)), // what is checked out now
     base_sha: p.base_sha,
     last_synced_sha: p.last_synced_sha,
@@ -1238,25 +1257,22 @@ export async function initWorkdirRepo(id: string) {
   return { repo: true, created: true, branch };
 }
 
-// One app change at a time per project: apt holds a lock, and two installs
-// racing would trip over each other.
-const appChanges = new Set<string>();
-
 /** Install an optional app into a running VM, or remove it. The choice is
  *  recorded on the project, so a Rebuild installs the installed ones again.
  *  Network for apt goes through the proxy with the provisioning window open:
  *  the person clicked Install, so there is nobody to answer an approval. */
 export async function setProjectApp(id: string, appId: unknown, install: boolean) {
-  const p = getProject(id);
-  if (!p || p.state === "destroyed") throw new Error("project not found");
+  const initial = getProject(id);
+  if (!initial || initial.state === "destroyed") throw new Error("project not found");
   const app = optionalApp(appId);
-  if (p.state === "creating") throw new Error("this project is still being created");
-  if (appChanges.has(id)) throw new Error("an app change is already in progress — try again in a moment");
-  const ref = refFor(p.name);
-  if ((await driver.inspect(ref)).state !== "running") throw new Error("start the VM first — apps are kept inside it");
-
-  appChanges.add(id);
+  if (initial.state === "creating") throw new Error("this project is still being created");
+  const opToken = claimProject(id);
   try {
+    const p = getProject(id);
+    if (!p || p.state === "destroyed") throw new Error("project not found");
+    if (p.state === "creating") throw new Error("this project is still being created");
+    const ref = refFor(p.name);
+    if ((await driver.inspect(ref)).state !== "running") throw new Error("start the VM first — apps are kept inside it");
     const ids = storedAppIds(p.optional_apps);
     if (!install) {
       logEvent(id, "app.remove", app.label);
@@ -1284,7 +1300,7 @@ export async function setProjectApp(id: string, appId: unknown, install: boolean
     logEvent(id, "app.error", `${app.label}: ${e instanceof Error ? e.message : e}`);
     throw e;
   } finally {
-    appChanges.delete(id);
+    releaseProject(id, opToken);
   }
 }
 
@@ -1293,19 +1309,23 @@ export async function setProjectApp(id: string, appId: unknown, install: boolean
  *  the proxy without an approval appearing mid-way. A Rebuild keeps the choice;
  *  the version shown on the project page comes from the VM's next probe. */
 export async function updateProjectApp(id: string, appId: unknown) {
-  const p = getProject(id);
-  if (!p || p.state === "destroyed") throw new Error("project not found");
+  const initial = getProject(id);
+  if (!initial || initial.state === "destroyed") throw new Error("project not found");
   const app = optionalApp(appId);
-  if (p.state === "creating") throw new Error("this project is still being created");
-  if (!storedAppIds(p.optional_apps).includes(app.id)) {
+  if (initial.state === "creating") throw new Error("this project is still being created");
+  if (!storedAppIds(initial.optional_apps).includes(app.id)) {
     throw new Error(`${app.label} is not installed in this VM — install it first`);
   }
-  if (appChanges.has(id)) throw new Error("an app change is already in progress — try again in a moment");
-  const ref = refFor(p.name);
-  if ((await driver.inspect(ref)).state !== "running") throw new Error("start the VM first — apps are updated inside it");
-
-  appChanges.add(id);
+  const opToken = claimProject(id);
   try {
+    const p = getProject(id);
+    if (!p || p.state === "destroyed") throw new Error("project not found");
+    if (p.state === "creating") throw new Error("this project is still being created");
+    if (!storedAppIds(p.optional_apps).includes(app.id)) {
+      throw new Error(`${app.label} is not installed in this VM — install it first`);
+    }
+    const ref = refFor(p.name);
+    if ((await driver.inspect(ref)).state !== "running") throw new Error("start the VM first — apps are updated inside it");
     logEvent(id, "app.update", `${app.label} — updating`);
     const r = await duringSetup(id, () => updateAppInGuest(ref, app));
     const what = r.previous && r.version && r.previous !== r.version
@@ -1318,7 +1338,7 @@ export async function updateProjectApp(id: string, appId: unknown) {
     logEvent(id, "app.error", `${app.label}: ${e instanceof Error ? e.message : e}`);
     throw e;
   } finally {
-    appChanges.delete(id);
+    releaseProject(id, opToken);
   }
 }
 
@@ -1353,7 +1373,7 @@ async function rescueHistory(p: ProjectRow): Promise<void> {
  *  project the VM holds the only copy of the work. */
 async function keepWorkdir(p: ProjectRow, what: "rebuild" | "destroy", force?: boolean): Promise<void> {
   try {
-    const b = await backupWorkdir({ projectId: p.id, name: p.name, ref: refFor(p.name) });
+    const b = await backupWorkdir({ projectId: p.id, ref: refFor(p.name) });
     if (b === null) logEvent(p.id, `${what}.backup`, "the workdir was empty — nothing to keep");
     if (b) logEvent(p.id, `${what}.backup`, `workdir kept at ${b.path}`);
   } catch (e) {
@@ -1367,14 +1387,12 @@ async function keepWorkdir(p: ProjectRow, what: "rebuild" | "destroy", force?: b
   }
 }
 
-const destroying = new Set<string>(); // destroy under way: a second click cannot start another
-
 export async function destroyProject(id: string, opts: { force?: boolean } = {}): Promise<void> {
   const p = getProject(id);
   if (!p) throw new Error("project not found");
   if (p.state === "destroyed") return; // already done: a repeated request is harmless
-  if (destroying.has(id)) throw new Error("this project is already being destroyed");
-  destroying.add(id);
+  const opToken = claimProject(id);
+  try {
   logEvent(id, "destroy.start", `removing ${p.name}`);
   try {
     // best effort here: a destroy must always be possible
@@ -1407,8 +1425,9 @@ export async function destroyProject(id: string, opts: { force?: boolean } = {})
   } catch (e) {
     logEvent(id, "destroy.error", String(e));
     throw e;
+  }
   } finally {
-    destroying.delete(id);
+    releaseProject(id, opToken);
   }
 }
 
@@ -1423,6 +1442,8 @@ export async function rebuildProject(id: string, opts: { force?: boolean } = {})
   const p = getProject(id);
   if (!p) throw new Error("project not found");
   if (p.state === "destroyed") throw new Error("project has been destroyed");
+  const opToken = claimProject(id);
+  try {
   const empty = isEmptyProject(p);
   const cloneMode = !p.source_path && !empty;
   if (empty) {
@@ -1469,6 +1490,7 @@ export async function rebuildProject(id: string, opts: { force?: boolean } = {})
     throw new Error(message);
   }
   return getProject(id)!;
+  } finally { releaseProject(id, opToken); }
 }
 
 /** Merge live driver state into DB rows for the UI. Degrades to DB-only
@@ -1480,12 +1502,41 @@ export async function rebuildProject(id: string, opts: { force?: boolean } = {})
 // the machine restarts, the container service is restarted, someone runs
 // `container stop`. So the recorded state follows what the VM is actually doing.
 
-const changing = new Set<string>(); // projects with a stop/start under way
+/** A supervisor that stopped mid-create or mid-rebuild leaves its row in
+ *  `creating`; nothing in this process owns it at startup, so turn it into an
+ *  ordinary error that can be retried (and log the matching *.error event so
+ *  the retry/rebuild rules see it). */
+export function recoverInterruptedProjects(onlyId?: string): void {
+  const rows = onlyId
+    ? db.query<{ id: string }, [string]>("SELECT id FROM projects WHERE state = 'creating' AND id = ?").all(onlyId)
+    : db.query<{ id: string }, []>("SELECT id FROM projects WHERE state = 'creating'").all();
+  for (const row of rows) {
+    if (projectOps.has(row.id)) continue;
+    const opToken = claimProject(row.id);
+    try {
+      const p = getProject(row.id);
+      if (!p || p.state !== "creating") continue;
+      const last = db.query<{ type: string }, [string]>(
+        `SELECT type FROM events WHERE project_id = ?
+           AND type IN ('create.start', 'rebuild.start') ORDER BY id DESC LIMIT 1`,
+      ).get(row.id);
+      const kind = last?.type === "rebuild.start" ? "rebuild" : "create";
+      const message = kind === "rebuild"
+        ? "the rebuild was interrupted (the supervisor stopped before it finished) — use Rebuild to try again"
+        : "the create was interrupted (the supervisor stopped before it finished) — try Create again";
+      db.query("UPDATE projects SET state = 'error', error = ? WHERE id = ?").run(message, row.id);
+      publishState(row.id, "error", message);
+      logEvent(row.id, `${kind}.error`, message);
+    } finally {
+      releaseProject(row.id, opToken);
+    }
+  }
+}
 
 /** Bring a project's recorded state in line with its VM (given what the driver
  *  reports for it; nothing is changed without a report). Returns the state. */
 function settle(p: ProjectRow, info: ProjectInfo | null | undefined): string {
-  if (changing.has(p.id) || !info || info.state === "unknown") return p.state;
+  if (projectOps.has(p.id) || !info || info.state === "unknown") return p.state;
   // a stop/start that never finished (the supervisor went away) is settled too
   if (!["running", "stopped", "starting", "stopping"].includes(p.state) || p.state === info.state) return p.state;
   logEvent(p.id, info.state === "running" ? "vm.running" : "vm.stopped", "noticed — changed outside sadbox");
@@ -1500,12 +1551,11 @@ function settle(p: ProjectRow, info: ProjectInfo | null | undefined): string {
   return info.state;
 }
 
-export async function stopProject(id: string, opts: { backup?: boolean } = {}): Promise<ProjectRow> {
+async function stopProjectLocked(id: string, opts: { backup?: boolean } = {}): Promise<ProjectRow> {
   const p = getProject(id);
   if (!p || p.state === "destroyed") throw new Error("project not found");
-  if (changing.has(id) || p.state === "creating") throw new Error("this project is busy — try again in a moment");
+  if (p.state === "creating") throw new Error("this project is busy — try again in a moment");
   const ref = refFor(p.name);
-  changing.add(id);
   db.query("UPDATE projects SET state = 'stopping' WHERE id = ?").run(id);
   publishState(id, "stopping");
   try {
@@ -1520,7 +1570,7 @@ export async function stopProject(id: string, opts: { backup?: boolean } = {}): 
     // restart skips it: the disk is not replaced, and a wedged VM must not
     // hold the restart up.
     if (opts.backup !== false) {
-      await snapshotOnStop({ projectId: p.id, name: p.name, ref })
+      await snapshotOnStop({ projectId: p.id, ref })
         .catch((e) => logEvent(id, "workdir.backup.error", `before stop: ${e instanceof Error ? e.message : e}`));
     }
     await driver.stop(ref);
@@ -1533,10 +1583,18 @@ export async function stopProject(id: string, opts: { backup?: boolean } = {}): 
     logEvent(id, "vm.stop.error", String(e));
     throw e;
   } finally {
-    changing.delete(id);
     forgetVm(ref);
   }
   return getProject(id)!;
+}
+
+export async function stopProject(id: string, opts: { backup?: boolean } = {}): Promise<ProjectRow> {
+  const opToken = claimProject(id);
+  try {
+    return await stopProjectLocked(id, opts);
+  } finally {
+    releaseProject(id, opToken);
+  }
 }
 
 export interface StopAllResult {
@@ -1588,17 +1646,16 @@ async function startAppServices(id: string, ref: string, p: ProjectRow): Promise
  *  the proxy relay (its only way out), current secrets, the tmux session, and
  *  the terminal workspace it last had. Also safe on a VM that is already up —
  *  it just repairs those, and leaves the running workspace alone. */
-export async function startProject(id: string): Promise<ProjectRow> {
+async function startProjectLocked(id: string): Promise<ProjectRow> {
   const p = getProject(id);
   if (!p || p.state === "destroyed") throw new Error("project not found");
-  if (changing.has(id) || p.state === "creating") throw new Error("this project is busy — try again in a moment");
+  if (p.state === "creating") throw new Error("this project is busy — try again in a moment");
   const ref = refFor(p.name);
   const before = await driver.inspect(ref);
   if (before.state === "unknown") {
     throw new Error("this project's VM no longer exists — use Rebuild to recreate it from its source");
   }
   let booted = before.state !== "running"; // this call really starts it
-  changing.add(id);
   db.query("UPDATE projects SET state = 'starting', error = NULL WHERE id = ?").run(id);
   publishState(id, "starting");
   try {
@@ -1648,7 +1705,15 @@ export async function startProject(id: string): Promise<ProjectRow> {
     await startAppServices(id, ref, p); // daemons (Docker) are not an init's job here
     await syncProjectRouteHosts(id); // a route added while it was stopped still reaches Vite
     await migrateGitToken(p).catch((e) => logEvent(id, "vault.git.migrate.error", String(e)));
-    await injectVault(id).catch((e) => logEvent(id, "vault.inject.error", String(e)));
+    try { await injectVault(id); }
+    catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      logEvent(id, "vault.inject.error", msg);
+      // never leave a shell with the previous env file: fail the start and put
+      // a VM we just booted back down so the stale values are not reachable
+      if (booted) await driver.stop(ref).catch(() => {});
+      throw new Error(`could not write the project's secrets into the VM: ${msg}`);
+    }
     await applyLoginsQuietly(p);
     void loginTick(p.id).catch(() => {}); // pick up a login made in this VM before it stopped
     const tmux = await driver.exec(ref, ["sh", "-c",
@@ -1675,41 +1740,66 @@ export async function startProject(id: string): Promise<ProjectRow> {
     logEvent(id, "vm.start.error", String(e));
     throw e;
   } finally {
-    changing.delete(id);
     forgetVm(ref);
   }
   noteConnectionOk(id, ref);
   return getProject(id)!;
 }
 
+export async function startProject(id: string): Promise<ProjectRow> {
+  const opToken = claimProject(id);
+  try {
+    return await startProjectLocked(id);
+  } finally {
+    releaseProject(id, opToken);
+  }
+}
+
 /** Shut a running VM down and boot it again. Everything on its disk — the
  *  workdir, installed packages, agent logins — is kept; what was running in it
  *  (agents, terminals, dev servers) ends. A stopped VM is simply started. */
 export async function restartProject(id: string): Promise<ProjectRow> {
-  const p = getProject(id);
-  if (!p || p.state === "destroyed") throw new Error("project not found");
-  if (changing.has(id) || p.state === "creating") throw new Error("this project is busy — try again in a moment");
-  if (p.state === "stopped") return startProject(id);
-  await stopProject(id, { backup: false });
-  return startProject(id);
+  const initial = getProject(id);
+  if (!initial || initial.state === "destroyed") throw new Error("project not found");
+  if (initial.state === "creating") throw new Error("this project is busy — try again in a moment");
+  const opToken = claimProject(id);
+  try {
+    const p = getProject(id);
+    if (!p || p.state === "destroyed") throw new Error("project not found");
+    if (p.state === "creating") throw new Error("this project is busy — try again in a moment");
+    if (p.state === "stopped") return await startProjectLocked(id);
+    await stopProjectLocked(id, { backup: false });
+    return await startProjectLocked(id);
+  } finally {
+    releaseProject(id, opToken);
+  }
 }
 
 /** Last-resort repair after a running VM stayed unreachable (core/connectivity):
  *  kvm/vz replace a wedged VMM and restore the workspace; a container VM whose
  *  guest channel cannot be re-established is restarted. The disk is kept. */
 export async function recoverProjectConnection(id: string): Promise<boolean> {
-  const p = getProject(id);
-  if (!p || p.state !== "running" || changing.has(id)) return false;
-  const ref = refFor(p.name);
-  if (await driver.ping(ref, 5_000).catch(() => false)) return false; // already back
-  const how = driver.name === "container" ? "restarting the VM" : "replacing its VMM";
-  logEvent(id, "connection.recover", `${how} (the guest channel stayed unreachable)`);
-  if (driver.name === "container") {
-    await restartProject(id);
-  } else {
-    await startProject(id);
+  const initial = getProject(id);
+  if (!initial || initial.state !== "running" || projectOps.has(id)) return false;
+  let opToken: symbol;
+  try { opToken = claimProject(id); } catch { return false; }
+  try {
+    const p = getProject(id);
+    if (!p || p.state !== "running") return false;
+    const ref = refFor(p.name);
+    if (await driver.ping(ref, 5_000).catch(() => false)) return false; // already back
+    const how = driver.name === "container" ? "restarting the VM" : "replacing its VMM";
+    logEvent(id, "connection.recover", `${how} (the guest channel stayed unreachable)`);
+    if (driver.name === "container") {
+      await stopProjectLocked(id, { backup: false });
+      await startProjectLocked(id);
+    } else {
+      await startProjectLocked(id);
+    }
+    return true;
+  } finally {
+    releaseProject(id, opToken);
   }
-  return true;
 }
 
 const MB = 1024 * 1024;
@@ -1720,32 +1810,39 @@ const MB = 1024 * 1024;
  *  just boots with the new size next time. */
 export async function setProjectMemory(id: string, memory: unknown) {
   const memoryMB = validMemoryMB(memory);
-  const p = getProject(id);
-  if (!p || p.state === "destroyed") throw new Error("project not found");
-  if (changing.has(id) || !["running", "stopped"].includes(p.state)) throw new Error("this project is busy — try again in a moment");
-  const ref = refFor(p.name);
-  const before = await driver.inspect(ref);
-  if (before.state === "unknown") throw new Error("this project's VM no longer exists — use Rebuild to recreate it from its source");
-
-  const wasRunning = before.state === "running";
-  if (wasRunning) await stopProject(id);
+  const initial = getProject(id);
+  if (!initial || initial.state === "destroyed") throw new Error("project not found");
+  const opToken = claimProject(id);
   try {
-    await driver.setMemory(ref, memoryMB);
-    db.query("UPDATE projects SET memory_mb = ? WHERE id = ?").run(memoryMB, id);
-    forgetVm(ref); // a stopped VM's recorded size changed
-  } finally {
-    // back up either way — with the new size, or as it was
-    if (wasRunning) await startProject(id);
-  }
+    const p = getProject(id);
+    if (!p || p.state === "destroyed") throw new Error("project not found");
+    if (!["running", "stopped"].includes(p.state)) throw new Error("this project is busy — try again in a moment");
+    const ref = refFor(p.name);
+    const before = await driver.inspect(ref);
+    if (before.state === "unknown") throw new Error("this project's VM no longer exists — use Rebuild to recreate it from its source");
 
-  // ask the VM itself: null when it is stopped or does not say
-  let applied: boolean | null = null;
-  if (wasRunning) {
-    const limit = (await driver.stats(ref, QUERY_TIMEOUT_MS).catch(() => null))?.memoryLimitBytes;
-    if (limit != null) applied = limit === memoryMB * MB;
+    const wasRunning = before.state === "running";
+    if (wasRunning) await stopProjectLocked(id);
+    try {
+      await driver.setMemory(ref, memoryMB);
+      db.query("UPDATE projects SET memory_mb = ? WHERE id = ?").run(memoryMB, id);
+      forgetVm(ref); // a stopped VM's recorded size changed
+    } finally {
+      // back up either way — with the new size, or as it was
+      if (wasRunning) await startProjectLocked(id);
+    }
+
+    // ask the VM itself: null when it is stopped or does not say
+    let applied: boolean | null = null;
+    if (wasRunning) {
+      const limit = (await driver.stats(ref, QUERY_TIMEOUT_MS).catch(() => null))?.memoryLimitBytes;
+      if (limit != null) applied = limit === memoryMB * MB;
+    }
+    logEvent(id, "vm.memory", `${memoryMB} MB` + (wasRunning ? " · restarted" : "") + (applied === false ? " · the VM still reports its old size" : ""));
+    return { id, state: getProject(id)!.state, memoryMB, restarted: wasRunning, applied };
+  } finally {
+    releaseProject(id, opToken);
   }
-  logEvent(id, "vm.memory", `${memoryMB} MB` + (wasRunning ? " · restarted" : "") + (applied === false ? " · the VM still reports its old size" : ""));
-  return { id, state: getProject(id)!.state, memoryMB, restarted: wasRunning, applied };
 }
 
 /** Give a project's VM a different number of vCPUs. A VM takes its count when
@@ -1753,33 +1850,40 @@ export async function setProjectMemory(id: string, memory: unknown) {
  *  memory: what was running ends, everything on its disk stays. */
 export async function setProjectCpus(id: string, cpus: unknown) {
   const count = validCpus(cpus);
-  const p = getProject(id);
-  if (!p || p.state === "destroyed") throw new Error("project not found");
-  if (changing.has(id) || !["running", "stopped"].includes(p.state)) throw new Error("this project is busy — try again in a moment");
-  const ref = refFor(p.name);
-  const before = await driver.inspect(ref);
-  if (before.state === "unknown") throw new Error("this project's VM no longer exists — use Rebuild to recreate it from its source");
-
-  const wasRunning = before.state === "running";
-  if (wasRunning) await stopProject(id);
+  const initial = getProject(id);
+  if (!initial || initial.state === "destroyed") throw new Error("project not found");
+  const opToken = claimProject(id);
   try {
-    await driver.setCpus(ref, count);
-    db.query("UPDATE projects SET cpus = ? WHERE id = ?").run(count, id);
-    forgetVm(ref); // a stopped VM's recorded count changed
-  } finally {
-    // back up either way — with the new count, or as it was
-    if (wasRunning) await startProject(id);
-  }
+    const p = getProject(id);
+    if (!p || p.state === "destroyed") throw new Error("project not found");
+    if (!["running", "stopped"].includes(p.state)) throw new Error("this project is busy — try again in a moment");
+    const ref = refFor(p.name);
+    const before = await driver.inspect(ref);
+    if (before.state === "unknown") throw new Error("this project's VM no longer exists — use Rebuild to recreate it from its source");
 
-  // ask the guest itself: the runtime's own record can lag behind the edit
-  let applied: boolean | null = null;
-  if (wasRunning) {
-    const r = await driver.exec(ref, ["nproc"], { timeoutMs: QUERY_TIMEOUT_MS }).catch(() => null);
-    const n = r?.exitCode === 0 ? Number(r.stdout.trim()) : NaN;
-    if (Number.isInteger(n) && n > 0) applied = n === count;
+    const wasRunning = before.state === "running";
+    if (wasRunning) await stopProjectLocked(id);
+    try {
+      await driver.setCpus(ref, count);
+      db.query("UPDATE projects SET cpus = ? WHERE id = ?").run(count, id);
+      forgetVm(ref); // a stopped VM's recorded count changed
+    } finally {
+      // back up either way — with the new count, or as it was
+      if (wasRunning) await startProjectLocked(id);
+    }
+
+    // ask the guest itself: the runtime's own record can lag behind the edit
+    let applied: boolean | null = null;
+    if (wasRunning) {
+      const r = await driver.exec(ref, ["nproc"], { timeoutMs: QUERY_TIMEOUT_MS }).catch(() => null);
+      const n = r?.exitCode === 0 ? Number(r.stdout.trim()) : NaN;
+      if (Number.isInteger(n) && n > 0) applied = n === count;
+    }
+    logEvent(id, "vm.cpus", `${count} vCPU` + (wasRunning ? " · restarted" : "") + (applied === false ? " · the VM still reports its old count" : ""));
+    return { id, state: getProject(id)!.state, cpus: count, restarted: wasRunning, applied };
+  } finally {
+    releaseProject(id, opToken);
   }
-  logEvent(id, "vm.cpus", `${count} vCPU` + (wasRunning ? " · restarted" : "") + (applied === false ? " · the VM still reports its old count" : ""));
-  return { id, state: getProject(id)!.state, cpus: count, restarted: wasRunning, applied };
 }
 
 // The branch each VM has checked out, for the projects list. Asking a VM costs
