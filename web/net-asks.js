@@ -49,11 +49,15 @@
           .map(([v, l]) => `<button class="durbtn" data-act="allow" data-duration="${v}" title="Allow ${v === "once" ? "just this request" : "for " + l}">${l}</button>`).join("");
         // a credential ask: the request carries a proxy secret's placeholder to a host it isn't bound to
         const who = p.tool ? `<b>${esc(p.tool)}</b>` : "A program in the VM";
-        const head = p.credential ? `🔑 Secret requested` : `⚠ Network request blocked`;
-        const note = p.credential
+        const head = p.fetch ? `🔒 Vault item requested`
+          : p.credential ? `🔑 Secret requested`
+          : `⚠ Network request blocked`;
+        const note = p.fetch
+          ? `${who} wants to read <b>${esc(p.fetch.name)}</b> from the vault. Allowing lets this project read it for that long.`
+          : p.credential
           ? `${who} wants to send <b>${esc(p.credential.name)}</b> to this host. Allowing binds the secret to it for that long.`
-          : `${who} is waiting. Allowing covers every request from this project to this host.`;
-        const always = p.credential ? ""
+          : `${who} is waiting. Allowing covers every request from this project to this host — any path or method.`;
+        const always = p.credential || p.fetch ? ""
           : `<button class="always" data-act="block" title="Add a permanent block rule for this host">always block</button>`;
         return `<div class="ask" data-id="${p.id}">
           <div class="ask-head">${head} <span class="left" data-left></span></div>

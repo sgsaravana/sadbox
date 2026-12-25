@@ -339,6 +339,15 @@
     let attempts = 0;
     let everConnected = false;
     let stopped = false;
+    let redirecting = false;
+    function redirectToLogin() {
+      if (redirecting) return;
+      redirecting = true;
+      stopped = true;
+      clearTimeout(retryTimer); retryTimer = null;
+      try { ws?.close(); } catch {}
+      location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+    }
     // a dropped socket (a proxy hiccup, a laptop waking, a supervisor restart)
     // reconnects on its own, backing off so a dead VM is not hammered
     const RETRY_MS = [500, 1000, 2000, 4000, 8000, 15000];
@@ -355,6 +364,7 @@
     }
     function connect() {
       clearTimeout(retryTimer); retryTimer = null;
+      if (redirecting) return;
       if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
       reconnectBtn.style.display = "none";
       // match the page scheme so it works behind a TLS reverse proxy (wss on https)
@@ -378,6 +388,8 @@
       sock.onerror = () => {}; // onclose follows and does the work
       sock.onclose = (ev) => {
         if (ws === sock) ws = null;
+        if (redirecting) return;
+        if (ev.code === 4401) { redirectToLogin(); return; }
         if (openedAt && Date.now() - openedAt > 5_000) attempts = 0; // it was healthy
         if (ev.code === 4010) { // the VM is stopped: offer to boot it, and keep checking back
           startBtn.style.display = "inline-block";
@@ -391,6 +403,21 @@
           return;
         }
         if (ev.code === 4004) { stopped = true; note("[this project no longer exists]"); return; }
+        // A rejected WebSocket handshake is an opaque 1006. Ask the auth status
+        // before reconnecting: an expired session goes to sign-in instead of
+        // looping on a socket that will keep failing.
+        if (!openedAt || ev.code === 1006) {
+          fetch("/api/auth/status", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null)
+            .then((s) => {
+              if (redirecting) return;
+              if (s && s.enabled && !s.signedIn) { redirectToLogin(); return; }
+              note(`[disconnected: ${ev.reason || ev.code}]`);
+              scheduleReconnect();
+            });
+          return;
+        }
         note(`[disconnected: ${ev.reason || ev.code}]`);
         scheduleReconnect();
       };
@@ -423,6 +450,7 @@
       term.write("Starting the VM…\r\n");
       try {
         const r = await fetch(`/api/projects/${projectId}/start`, { method: "POST" });
+        if (r.status === 401) { redirectToLogin(); return; }
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
         startBtn.style.display = "none";
         stopped = false; attempts = 0;
@@ -488,6 +516,7 @@
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ tool: openTool, sessionId: openSession }),
         });
+        if (r.status === 401) { redirectToLogin(); return false; }
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
         return true;

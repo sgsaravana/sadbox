@@ -9,6 +9,7 @@ import { config } from "../config";
 import { getDriver } from "../driver";
 import { db } from "../db";
 import { makeProject } from "../../test/helpers";
+import { buildTar } from "../../test/tar";
 import { backupWorkdir, backupsFor, listBackups, migrateLegacyBackups, restoreBackup, snapshotPass } from "./backups";
 import { destroyProject, rebuildProject, refFor, stopProject } from "./projects";
 
@@ -168,6 +169,22 @@ describe("restoring one", () => {
     const kept = listBackups(p.id);
     expect(kept).toHaveLength(2);
     expect(unpack(kept[0].path).get("keep.txt")).toBe("v2\n");
+  });
+
+  test("refuses an archive that would write outside the workdir", async () => {
+    const p = project("bk-restore-unsafe");
+    const dir = backupsFor(p.id);
+    mkdirSync(dir, { recursive: true });
+    const file = "2026-01-01T00-00-00.000Z.tar";
+    writeFileSync(join(dir, file), buildTar([
+      { name: "../escape.txt", data: "bad\n" },
+    ]));
+    try {
+      await expect(restoreBackup({ projectId: p.id, ref: p.ref, file }))
+        .rejects.toThrow(/unsafe path/);
+      expect(existsSync(join(WD, "..", "escape.txt"))).toBe(false);
+      expect(listBackups(p.id).map((b) => b.file)).toEqual([file]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   test("retention keeps the archive the restore is reading", async () => {

@@ -108,6 +108,9 @@
       dlg.className = "sb-ctx";
       dlg.setAttribute("role", "dialog");
       dlg.setAttribute("aria-modal", "true");
+      const uid = `sb-ctx-${Math.random().toString(36).slice(2, 8)}`;
+      dlg.setAttribute("aria-labelledby", `${uid}-title`);
+      dlg.setAttribute("aria-describedby", `${uid}-desc`);
 
       const body = document.createElement("div");
       body.className = "ctx-body";
@@ -116,9 +119,11 @@
       badge.textContent = `Context ${pct}% full`;
       const title = document.createElement("h2");
       title.className = "ctx-title";
+      title.id = `${uid}-title`;
       title.textContent = `${label} conversation is filling up`;
       const desc = document.createElement("p");
       desc.className = "ctx-desc";
+      desc.id = `${uid}-desc`;
       // textContent keeps the conversation's title (which the agent wrote) inert
       desc.append(
         `${label} is using ${pct}% of its context window for `,

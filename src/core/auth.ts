@@ -42,6 +42,7 @@ export async function setPassword(pw: string): Promise<void> {
   writeFileSync(authFile(), JSON.stringify({ hash: await Bun.password.hash(pw) }), { mode: 0o600 });
   rmSync(initialPasswordFile(), { force: true });
   db.run("DELETE FROM sessions");
+  announceSessionRevoked(null); // every open stream and terminal closes now
 }
 
 async function verifyPassword(pw: string): Promise<boolean> {
@@ -88,7 +89,34 @@ export function sessionValid(token: string | null | undefined): boolean {
 }
 
 export function logout(token: string | null | undefined): void {
-  if (token) db.query("DELETE FROM sessions WHERE token_hash = ?").run(sha(token).toString("hex"));
+  if (!token) return;
+  const hash = sha(token).toString("hex");
+  db.query("DELETE FROM sessions WHERE token_hash = ?").run(hash);
+  announceSessionRevoked(hash);
+}
+
+// Long-lived connections (SSE feeds, terminal WebSockets) authenticate once at
+// connect. They watch their session here so sign-out or a password change closes
+// them immediately instead of leaving them open until the client reconnects.
+type SessionWatcher = (revokedHash: string | null) => void;
+const sessionWatchers = new Set<SessionWatcher>();
+
+/** Call `onInvalid` when the session behind `token` is signed out, or (with
+ *  null) when every session is invalidated. The caller still checks expiry. */
+export function subscribeSession(token: string | null | undefined, onInvalid: () => void): () => void {
+  if (!authEnabled() || !token) return () => {};
+  const hash = sha(token).toString("hex");
+  const watcher: SessionWatcher = (revoked) => {
+    if (revoked !== null && revoked !== hash) return;
+    sessionWatchers.delete(watcher);
+    onInvalid();
+  };
+  sessionWatchers.add(watcher);
+  return () => { sessionWatchers.delete(watcher); };
+}
+
+function announceSessionRevoked(hash: string | null): void {
+  for (const fn of [...sessionWatchers]) { try { fn(hash); } catch {} }
 }
 
 // ---- passes to sign-in port forwards and named routes (net/forwards.ts, net/routes.ts) ----

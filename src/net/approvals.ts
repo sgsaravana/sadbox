@@ -38,7 +38,10 @@ interface Pending {
 }
 
 const byId = new Map<string, Pending>();
-const byKey = new Map<string, Pending>(); // `${projectId}|${host}`, + `|cred:${secretId}` / `|fetch:${secretId}`
+// Approvals are host-scoped: the persisted rule covers every path and method
+// on that host. Method/path therefore do not split the key; the prompt shows
+// one waiting request and says explicitly that the answer covers the host.
+const byKey = new Map<string, Pending>(); // project|protocol|host + credential/fetch scope
 
 // App-wide listeners (the notification stream): unlike the per-project proxy
 // feed, these hear about approvals in every project, even when no project page

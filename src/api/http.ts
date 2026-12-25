@@ -32,6 +32,7 @@ import { createRule, deleteRule, isVaultRule, listRules, moveRule, createHeaderR
 import { isCutOff, setCutoff } from "../net/cutoff";
 import { setWsGrant, wsGrantUntil } from "../net/wsgrant";
 import { closeProjectSockets, socketsOf } from "../net/wsregistry";
+import { redactUrl } from "../net/wsurl";
 import { clearProjectApprovals, resolveApproval, listPending, pendingCounts, subscribeApprovals } from "../net/approvals";
 import { hostSummary, recentRequests, requestsBefore, subscribe } from "../net/events";
 import { liveSubscribers, publishLive, subscribeLive } from "../core/live";
@@ -39,7 +40,7 @@ import { caCertPem } from "../net/ca";
 import { AUTH_PATH, createForward, deleteForward, getForward, listForwards, noteUiOrigin, setForwardAccess } from "../net/forwards";
 import { createNamedRoute, deleteNamedRoute, getNamedRoute, listNamedRoutes, routeDomain, routeHost, setNamedRouteAccess } from "../net/routes";
 import { createLink, deleteLink, listLinks } from "../net/links";
-import { AuthError, authEnabled, clearCookie, crossOrigin, forwardTicket, login, logout, safeNext, sessionCookie, signedIn, tokenFrom } from "../core/auth";
+import { AuthError, authEnabled, clearCookie, crossOrigin, forwardTicket, login, logout, safeNext, sessionCookie, sessionValid, signedIn, subscribeSession, tokenFrom } from "../core/auth";
 import { FileError, commitStaged, deletePath, discardPaths, listStashes, stash, fileIndex, gitStatus, headFile, lastCommit, listBranches, listDir, makeDir, pushBranch, readFile, renamePath, stageFile, stagePaths, switchBranch, writeFile } from "../core/files";
 import { displayHostPath, isWindowsPath, normalizeHostPath, windowsPathToWsl, wslRoots } from "../core/wsl";
 
@@ -77,33 +78,63 @@ function serveAsset(req: Request, file: string, type: string, maxAgeSec: number)
   return new Response(Bun.file(file), { headers });
 }
 
+// An SSE client that stops reading must not grow the supervisor's memory: the
+// stream queue is capped by bytes and closed when it fills. The same wrapper
+// closes the stream when its browser session is signed out or expires.
+const STREAM_QUEUE_BYTES = 512 * 1024;
+const STREAM_HEADERS = { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" };
+
+function eventStream(token: string | null, start: (send: (obj: unknown) => void) => () => void): Response {
+  const enc = new TextEncoder();
+  let controller: ReadableStreamDefaultController<Uint8Array> | null = null;
+  let cleanup = () => {};
+  let unwatch = () => {};
+  let hb: ReturnType<typeof setInterval> | null = null;
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (hb) { clearInterval(hb); hb = null; }
+    unwatch();
+    cleanup();
+    try { controller?.close(); } catch {}
+  };
+  const sendRaw = (text: string) => {
+    if (closed || !controller) return;
+    if (controller.desiredSize !== null && controller.desiredSize <= 0) { close(); return; }
+    try { controller.enqueue(enc.encode(text)); } catch { close(); }
+  };
+  const send = (obj: unknown) => sendRaw(`data: ${JSON.stringify(obj)}\n\n`);
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      controller = c;
+      unwatch = subscribeSession(token, close);
+      cleanup = start(send);
+      if (authEnabled() && token && !sessionValid(token)) { close(); return; }
+      hb = setInterval(() => {
+        if (authEnabled() && token && !sessionValid(token)) { close(); return; }
+        sendRaw(": ping\n\n");
+      }, 25_000);
+    },
+    cancel() { close(); },
+  }, { highWaterMark: STREAM_QUEUE_BYTES, size: (chunk) => chunk?.byteLength ?? 1 });
+  return new Response(stream, { headers: STREAM_HEADERS });
+}
+
 /** Server-sent events feed for one project's live network activity. Pushes a
  *  snapshot on connect, then request/pending/resolved events as they happen. */
-function netStream(projectId: string): Response {
-  const enc = new TextEncoder();
-  let unsub = () => {};
-  let hb: ReturnType<typeof setInterval> | null = null;
-  const stream = new ReadableStream({
-    start(controller) {
-      const send = (obj: unknown) => {
-        try { controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`)); } catch {}
-      };
-      send({
-        type: "snapshot",
-        requests: recentRequests(projectId),
-        pending: listPending(projectId),
-        rules: listRules(projectId),
-        headerRules: listHeaderRules(projectId),
-        cutoff: isCutOff(projectId),
-        ws: { available: wsEgressEnabled(), until: wsGrantUntil(projectId) },
-      });
-      unsub = subscribe(projectId, send);
-      hb = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch {} }, 25_000);
-    },
-    cancel() { unsub(); if (hb) clearInterval(hb); },
-  });
-  return new Response(stream, {
-    headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
+function netStream(projectId: string, token: string | null): Response {
+  return eventStream(token, (send) => {
+    send({
+      type: "snapshot",
+      requests: recentRequests(projectId),
+      pending: listPending(projectId),
+      rules: listRules(projectId),
+      headerRules: listHeaderRules(projectId),
+      cutoff: isCutOff(projectId),
+      ws: { available: wsEgressEnabled(), until: wsGrantUntil(projectId) },
+    });
+    return subscribe(projectId, send);
   });
 }
 
@@ -159,66 +190,38 @@ function stopLiveSampler(projectId: string): void {
  *  sample and any state change as it happens, so the page makes no periodic
  *  requests of its own. A page that loses the stream falls back to a 30 s poll
  *  in web/app.js. */
-function liveStream(projectId: string): Response {
-  const enc = new TextEncoder();
-  let unsub = () => {};
-  let hb: ReturnType<typeof setInterval> | null = null;
-  const stream = new ReadableStream({
-    start(controller) {
-      const send = (obj: unknown) => {
-        try { controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`)); } catch {}
-      };
-      unsub = subscribeLive(projectId, send);
-      startLiveSampler(projectId);
-      hb = setInterval(() => {
-        try { controller.enqueue(enc.encode(": ping\n\n")); } catch {}
-      }, 25_000);
-    },
-    cancel() {
+function liveStream(projectId: string, token: string | null): Response {
+  return eventStream(token, (send) => {
+    const unsub = subscribeLive(projectId, send);
+    startLiveSampler(projectId);
+    return () => {
       unsub();
-      if (hb) clearInterval(hb);
       if (liveSubscribers(projectId) === 0) stopLiveSampler(projectId);
-    },
-  });
-  return new Response(stream, {
-    headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
+    };
   });
 }
 
 /** App-wide approval stream for browser notifications: approvals from every
  *  project, so a page can notify the user even when no project page is open. */
-function notificationsStream(): Response {
-  const enc = new TextEncoder();
-  let unsub = () => {};
-  let hb: ReturnType<typeof setInterval> | null = null;
-  const stream = new ReadableStream({
-    start(controller) {
-      const send = (obj: unknown) => {
-        try { controller.enqueue(enc.encode(`data: ${JSON.stringify(obj)}\n\n`)); } catch {}
-      };
-      const names = Object.fromEntries(listProjects().map((p) => [p.id, p.name]));
-      send({
-        type: "snapshot",
-        pending: listPending().map((p) => ({ ...p, projectName: names[p.projectId] ?? p.projectId })),
-        projects: names,
-      });
-      unsub = subscribeApprovals((ev) => {
-        if (ev.type === "pending") {
-          send({ ...ev, projectName: getProject(ev.projectId)?.name ?? ev.projectId });
-        } else {
-          send(ev);
-        }
-      });
-      hb = setInterval(() => { try { controller.enqueue(enc.encode(": ping\n\n")); } catch {} }, 25_000);
-    },
-    cancel() { unsub(); if (hb) clearInterval(hb); },
-  });
-  return new Response(stream, {
-    headers: { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" },
+function notificationsStream(token: string | null): Response {
+  return eventStream(token, (send) => {
+    const names = Object.fromEntries(listProjects().map((p) => [p.id, p.name]));
+    send({
+      type: "snapshot",
+      pending: listPending().map((p) => ({ ...p, projectName: names[p.projectId] ?? p.projectId })),
+      projects: names,
+    });
+    return subscribeApprovals((ev) => {
+      if (ev.type === "pending") {
+        send({ ...ev, projectName: getProject(ev.projectId)?.name ?? ev.projectId });
+      } else {
+        send(ev);
+      }
+    });
   });
 }
 
-type TermConn = { projectId: string; cols: number; rows: number; term?: TerminalHandle };
+type TermConn = { projectId: string; cols: number; rows: number; token: string | null; term?: TerminalHandle; stopAuth?: () => void };
 
 export function startServer() {
   const driver = getDriver();
@@ -324,7 +327,7 @@ export function startServer() {
       if (termMatch) {
         const cols = Math.max(2, Number(url.searchParams.get("cols")) || 80);
         const rows = Math.max(2, Number(url.searchParams.get("rows")) || 24);
-        if (server.upgrade(req, { data: { projectId: termMatch[1], cols, rows } })) return;
+        if (server.upgrade(req, { data: { projectId: termMatch[1], cols, rows, token: tokenFrom(req) } })) return;
         return new Response("upgrade failed", { status: 400 });
       }
 
@@ -435,7 +438,7 @@ export function startServer() {
         m = p.match(/^\/api\/projects\/([\w-]+)\/live$/);
         if (m && req.method === "GET") {
           if (!getProject(m[1])) return json({ error: "project not found" }, 404);
-          return liveStream(m[1]);
+          return liveStream(m[1], tokenFrom(req));
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/resources\/history$/);
         if (m && req.method === "GET") {
@@ -537,7 +540,7 @@ export function startServer() {
 
         // --- per-project network proxy: live feed, approvals, rules, headers ---
         m = p.match(/^\/api\/projects\/([\w-]+)\/net\/stream$/);
-        if (m && req.method === "GET") return netStream(m[1]);
+        if (m && req.method === "GET") return netStream(m[1], tokenFrom(req));
         m = p.match(/^\/api\/projects\/([\w-]+)\/net\/requests$/);
         if (m && req.method === "GET") {
           // ?before=<ms>&limit=N pages back through the stored log; without it: the live view's recent requests
@@ -598,7 +601,7 @@ export function startServer() {
             available: wsEgressEnabled(),
             until: wsGrantUntil(m[1]),
             sockets: socketsOf(m[1]).map((h) => ({
-              id: h.id, host: h.host, path: h.path, ruleId: h.ruleId, openedAt: h.openedAt,
+              id: h.id, host: h.host, path: redactUrl(h.path).path, ruleId: h.ruleId, openedAt: h.openedAt,
               bytesIn: h.bytesIn, bytesOut: h.bytesOut,
             })),
           });
@@ -871,7 +874,7 @@ export function startServer() {
           return json(notificationsConfig());
         }
         if (p === "/api/notifications/stream" && req.method === "GET") {
-          return notificationsStream();
+          return notificationsStream(tokenFrom(req));
         }
 
         // ---- vault ----
@@ -945,6 +948,19 @@ export function startServer() {
       open(ws) {
         const proj = getProject(ws.data.projectId);
         if (!proj) { ws.close(4004, "project not found"); return; }
+        // A terminal authenticates at upgrade; watch the session so sign-out or
+        // a password change ends it now rather than at the next reconnect.
+        const token = ws.data.token;
+        const expired = () => authEnabled() && !!token && !sessionValid(token);
+        const closeForAuth = () => {
+          ws.data.stopAuth?.();
+          try { ws.close(4401, "signed out"); } catch {}
+          ws.data.term?.kill();
+        };
+        const unwatch = subscribeSession(token, closeForAuth);
+        const authTimer = setInterval(() => { if (expired()) closeForAuth(); }, 25_000);
+        ws.data.stopAuth = () => { unwatch(); clearInterval(authTimer); };
+        if (expired()) { closeForAuth(); return; }
         // a stopped VM gets a code the page can offer to start it on, rather
         // than the CLI's error text (checked from the row: the project list
         // keeps it in step with the VM). A stop/start in progress is transient:
@@ -987,6 +1003,7 @@ export function startServer() {
           // A connection error (or an immediate exit with no output) is the
           // guest not answering, not tmux finishing: 1013 tells the page to
           // reconnect on its own, and health tracking schedules recovery.
+          ws.data.stopAuth?.();
           const failed = !!info?.error && info.error !== "closed";
           const quick = failed || (!gotOutput && Date.now() - openedAt < 1_500);
           if (quick && proj.state === "running") noteConnectionFailure(proj.id, refFor(proj.name));
@@ -1007,6 +1024,7 @@ export function startServer() {
         term.write(msg);
       },
       close(ws) {
+        ws.data.stopAuth?.();
         ws.data.term?.kill(); // detaches this client; tmux session lives on in the VM
       },
     },

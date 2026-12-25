@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 import { makeProject } from "../../test/helpers";
-import { getProject, refFor, remoteAdoption, reposFromProbe, setGitRemote, sourceKindOf } from "./projects";
+import { getProject, projectEvents, redactRemoteUrl, refFor, remoteAdoption, reposFromProbe, setGitRemote, sourceKindOf } from "./projects";
 
 const WD = process.env.SADBOX_TEST_WORKDIR!;
 const git = (...args: string[]) => Bun.spawnSync(["git", "-C", WD, ...args]).stdout.toString().trim();
@@ -26,6 +26,17 @@ describe("setGitRemote", () => {
     git("remote", "add", "origin", "https://example.com/old.git");
     await setGitRemote(id, { remote: "https://example.com/new.git" });
     expect(git("remote", "get-url", "origin")).toBe("https://example.com/new.git");
+  });
+
+  test("credentials in a remote URL never reach the event log", async () => {
+    const id = makeProject("gr-redact");
+    const remote = "https://user:ghp_abcdefghijklmnopqrstuvwxyz@github.com/o/r.git?access_token=opaque-secret";
+    await setGitRemote(id, { remote });
+    const detail = projectEvents(id).filter((e) => e.type === "git.remote").at(-1)!.detail;
+    expect(detail).toContain("https://***@github.com/o/r.git?access_token=…");
+    expect(detail).not.toContain("ghp_");
+    expect(detail).not.toContain("opaque-secret");
+    expect(redactRemoteUrl(remote)).toBe("https://***@github.com/o/r.git?access_token=…");
   });
 
   test("refuses a non-http URL and a stopped VM", async () => {

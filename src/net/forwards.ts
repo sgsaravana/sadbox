@@ -56,18 +56,29 @@ function refOf(projectId: string): string | null {
 }
 
 // ---- the bridge: one connection, carried into the VM ----
+const MAX_PREBUFFER_BYTES = 256 * 1024;
+
 export function bridgeConnection(projectId: string, guestPort: number, client: net.Socket, sockets: Set<net.Socket>): void {
   sockets.add(client);
   client.on("error", () => {});
   // Queue the client's bytes until the bridge into the VM is up. Not
   // pause()+pipe(): under Bun a socket paused before it ever flowed is not
-  // resumed by pipe(), and the connection hangs with nothing forwarded.
+  // resumed by pipe(), and the connection hangs with nothing forwarded. The
+  // queue is bounded: a client that sends more than this before the bridge is
+  // ready is dropped instead of growing supervisor memory.
   let tunnel: ByteStream | null = null;
   let queue: Uint8Array[] | null = [];
+  let queuedBytes = 0;
   let ended = false;
-  client.on("data", (d: Buffer) => { if (queue) queue.push(d); else tunnel!.write(d); });
-  client.on("end", () => { ended = true; if (!queue) tunnel!.end(); });
-  client.on("close", () => { sockets.delete(client); tunnel?.kill(); });
+  client.on("data", (d: Buffer) => {
+    if (queue) {
+      queuedBytes += d.length;
+      if (queuedBytes > MAX_PREBUFFER_BYTES) { queue = null; client.destroy(); return; }
+      queue.push(d);
+    } else tunnel!.write(d);
+  });
+  client.on("end", () => { ended = true; if (!queue) tunnel?.end(); });
+  client.on("close", () => { sockets.delete(client); queue = null; tunnel?.kill(); });
 
   (async () => {
     const ref = refOf(projectId);
@@ -83,8 +94,9 @@ export function bridgeConnection(projectId: string, guestPort: number, client: n
     // the bridge exits when the app closes the connection, or at once when
     // nothing is listening on that port in the VM
     tunnel.onClose(() => { try { client.end(); } catch {} });
-    for (const d of queue!) tunnel.write(d);
+    const pending = queue ?? [];
     queue = null;
+    for (const d of pending) tunnel.write(d);
     if (ended) tunnel.end();
   })();
 }

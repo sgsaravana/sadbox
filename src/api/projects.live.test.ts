@@ -82,6 +82,28 @@ describe("/api/projects/:id/live", () => {
     expect(seen.find((ev) => ev.type === "state" && ev.state === "stopping")).toMatchObject({ type: "state", state: "stopping" });
   }, 10_000);
 
+  test("signing out closes an open stream", async () => {
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: "POST", headers: { "content-type": "application/json", origin: base },
+      body: JSON.stringify({ password: config.password }),
+    });
+    const tmpCookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+    const ac = new AbortController();
+    const r = await fetch(`${base}/api/projects/${A}/live`, {
+      headers: { cookie: tmpCookie, origin: base }, signal: ac.signal,
+    });
+    const reader = r.body!.getReader();
+    await reader.read(); // the first resources sample proves the stream is live
+    const out = await fetch(`${base}/api/auth/logout`, {
+      method: "POST", headers: { cookie: tmpCookie, origin: base },
+    });
+    expect(out.status).toBe(200);
+    let done = false;
+    for (let i = 0; i < 10 && !done; i++) done = (await reader.read()).done;
+    ac.abort();
+    expect(done).toBe(true);
+  }, 5_000);
+
   test("an unknown project is a 404", async () => {
     const r = await fetch(`${base}/api/projects/no-such-project/live`, { headers: { cookie, origin: base } });
     expect(r.status).toBe(404);
