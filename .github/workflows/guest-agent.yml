@@ -25,7 +25,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, macos-latest]
+        include:
+          - name: linux
+            runner: ubuntu-24.04
+          # GitHub-hosted macos-latest was not acquirable for this repository;
+          # the local Mac runner carries the default self-hosted labels.
+          - name: macos
+            runner: [self-hosted, macOS, ARM64]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
