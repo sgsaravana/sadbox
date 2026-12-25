@@ -112,8 +112,6 @@ export function readTar(file: string): TarEntry[] | null {
       const size = headerSize(h);
       if (size === null) return null;
       const payloadAt = offset + BLOCK;
-      const padded = Math.ceil(size / BLOCK) * BLOCK;
-      if (!Number.isSafeInteger(padded) || payloadAt + padded > total) return null;
       const flag = h[156] === 0 ? "0" : String.fromCharCode(h[156]);
       if (flag === "x" || flag === "g" || flag === "L" || flag === "K") {
         const payload = readAt(fd, total, size, payloadAt);
@@ -121,6 +119,7 @@ export function readTar(file: string): TarEntry[] | null {
         if (flag === "x" || flag === "g") {
           const pax = parsePax(payload);
           if (!pax) return null;
+          if (Object.keys(pax).some((k) => k.startsWith("GNU.sparse."))) return null;
           if (flag === "x") nextPax = { ...nextPax, ...pax };
           else Object.assign(globalPax, pax);
         } else {
@@ -128,28 +127,33 @@ export function readTar(file: string): TarEntry[] | null {
           if (flag === "L") longName = value;
           else longLink = value;
         }
-      } else {
-        let name = text(h, 0, 100);
-        const prefix = text(h, 345, 155);
-        if (prefix) name = `${prefix}/${name}`;
-        let linkname = text(h, 157, 100);
-        const pax = { ...globalPax, ...nextPax };
-        if (longName !== null) name = longName;
-        if (longLink !== null) linkname = longLink;
-        if (pax.path !== undefined) name = pax.path;
-        if (pax.linkpath !== undefined) linkname = pax.linkpath;
-        let entrySize = size;
-        if (pax.size !== undefined) {
-          const n = Number(pax.size);
-          if (!Number.isSafeInteger(n) || n < 0) return null;
-          entrySize = n;
-        }
-        entries.push({ name, type: kindOf(flag), linkname, size: entrySize });
-        longName = null;
-        longLink = null;
-        nextPax = {};
+        const padded = Math.ceil(size / BLOCK) * BLOCK;
+        if (!Number.isSafeInteger(padded) || payloadAt + padded > total) return null;
+        offset = payloadAt + padded;
+        continue;
       }
-      offset = payloadAt + padded;
+      let name = text(h, 0, 100);
+      const prefix = text(h, 345, 155);
+      if (prefix) name = `${prefix}/${name}`;
+      let linkname = text(h, 157, 100);
+      const pax = { ...globalPax, ...nextPax };
+      if (longName !== null) name = longName;
+      if (longLink !== null) linkname = longLink;
+      if (pax.path !== undefined) name = pax.path;
+      if (pax.linkpath !== undefined) linkname = pax.linkpath;
+      let entrySize = size;
+      if (pax.size !== undefined) {
+        const n = Number(pax.size);
+        if (!Number.isSafeInteger(n) || n < 0) return null;
+        entrySize = n;
+      }
+      const entryPadded = Math.ceil(entrySize / BLOCK) * BLOCK;
+      if (!Number.isSafeInteger(entryPadded) || payloadAt + entryPadded > total) return null;
+      entries.push({ name, type: kindOf(flag), linkname, size: entrySize });
+      longName = null;
+      longLink = null;
+      nextPax = {};
+      offset = payloadAt + entryPadded;
     }
     return null; // no end-of-archive marker: a torn tar
   } finally {

@@ -76,6 +76,7 @@ export interface GateOptions {
 export interface Gate {
   handler: (req: http.IncomingMessage, res: http.ServerResponse) => void;
   upgrade: (req: http.IncomingMessage, socket: net.Socket, head: Buffer) => void;
+  revalidate: () => void;
   close: () => void;
 }
 
@@ -84,6 +85,20 @@ export function createGate(g: GateOptions): Gate {
   const agent = new http.Agent({ keepAlive: true });
   const allowed = (req: http.IncomingMessage) =>
     (g.isOpen?.() ?? false) || forwardPassValid(g.id, cookieValue(req.headers.cookie, g.cookie));
+  // A pass can end (sign-out, password change, a route switching back to
+  // sign-in) while a WebSocket is already open; re-check at least once a second
+  // and on changes the gate's owner knows about.
+  const upgrades = new Map<net.Socket, () => boolean>();
+  let closed = false;
+  const revalidate = () => {
+    for (const [socket, stillAllowed] of upgrades) {
+      if (stillAllowed()) continue;
+      upgrades.delete(socket);
+      try { socket.destroy(); } catch {}
+    }
+  };
+  const sweep = setInterval(revalidate, 1_000);
+  sweep.unref?.();
 
   const handler = (req: http.IncomingMessage, res: http.ServerResponse) => {
     const url = req.url || "/";
@@ -129,10 +144,14 @@ export function createGate(g: GateOptions): Gate {
   // WebSockets (and any other Upgrade): the same check, then a raw pipe
   const upgrade = (req: http.IncomingMessage, socket: net.Socket, head: Buffer) => {
     socket.on("error", () => {});
-    if (!allowed(req)) {
+    if (closed || !allowed(req)) {
       socket.end("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
       return;
     }
+    const pass = cookieValue(req.headers.cookie, g.cookie);
+    const stillAllowed = () => (g.isOpen?.() ?? false) || forwardPassValid(g.id, pass);
+    upgrades.set(socket, stillAllowed);
+    socket.on("close", () => upgrades.delete(socket));
     const up = net.connect(g.socketPath, () => {
       let h = `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n`;
       for (let i = 0; i < req.rawHeaders.length; i += 2) {
@@ -149,5 +168,14 @@ export function createGate(g: GateOptions): Gate {
     socket.on("close", () => up.destroy());
   };
 
-  return { handler, upgrade, close: () => agent.destroy() };
+  return {
+    handler, upgrade, revalidate,
+    close: () => {
+      closed = true;
+      clearInterval(sweep);
+      for (const socket of upgrades.keys()) { try { socket.destroy(); } catch {} }
+      upgrades.clear();
+      agent.destroy();
+    },
+  };
 }

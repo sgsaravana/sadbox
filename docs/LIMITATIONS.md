@@ -37,7 +37,8 @@ Detailed current limitations and caveats. See the [README](../README.md#known-li
   [`docs/windows-wsl2.md`](windows-wsl2.md).
 - A change to an item still written to the env file reaches new shells/panes
   only — proxy items take effect on the next request, fetch items on the next
-  read.
+  read. A failed live rewrite marks the affected project access **pending** and
+  logs the error; the next VM start rewrites the env file.
 - Proxy items protect the **value**, not its use: the agent can still call the
   bound hosts with it, so prefer narrow bindings and least-privilege tokens.
   Response redaction covers string values of 8+ characters in textual bodies;

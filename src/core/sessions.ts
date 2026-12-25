@@ -4,10 +4,11 @@
 // command there. Nothing here writes the stores: the agents own them.
 import { Database } from "bun:sqlite";
 import { createHash } from "crypto";
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, rmSync, unlinkSync } from "fs";
-import { join, sep } from "path";
+import { lstatSync, readdirSync, rmSync, unlinkSync } from "fs";
+import { join } from "path";
 import { config } from "../config";
 import { historyKeyOf, historyRoot, HISTORY_TOOLS, type HistoryOwner, type HistoryTool } from "./history";
+import { dirWithin, head, plainFileWithin } from "./safepath";
 
 export interface AgentSession {
   tool: HistoryTool;
@@ -61,45 +62,6 @@ function textOf(content: unknown): string {
     if (c && typeof c === "object" && typeof (c as { text?: unknown }).text === "string") return (c as { text: string }).text;
     return "";
   }).join(" ");
-}
-
-function inside(rootReal: string, path: string): boolean {
-  try {
-    const real = realpathSync(path);
-    return real === rootReal || real.startsWith(rootReal + sep);
-  } catch { return false; }
-}
-
-function rootRealOf(root: string): string | null {
-  try { return realpathSync(root); } catch { return null; }
-}
-
-function plainFileWithin(root: string, path: string): boolean {
-  const rootReal = rootRealOf(root);
-  if (!rootReal) return false;
-  try { return lstatSync(path).isFile() && inside(rootReal, path); } catch { return false; }
-}
-
-function dirWithin(root: string, dir: string): boolean {
-  const rootReal = rootRealOf(root);
-  if (!rootReal) return false;
-  try { return lstatSync(dir).isDirectory() && inside(rootReal, dir); } catch { return false; }
-}
-
-/** The first bytes of a file as text. A partial last line is ignored by the
- *  JSONL parser, and a title always comes from the first lines. */
-function head(path: string): string {
-  let fd: number | null = null;
-  try {
-    // A transcript is written by the VM; never follow a link at the final
-    // component, and only read an ordinary file.
-    fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
-    if (!fstatSync(fd).isFile()) return "";
-    const buf = Buffer.alloc(HEAD_BYTES);
-    const n = readSync(fd, buf, 0, HEAD_BYTES, 0);
-    return buf.subarray(0, n).toString("utf8");
-  } catch { return ""; }
-  finally { if (fd != null) try { closeSync(fd); } catch {} }
 }
 
 function jsonLines(text: string): unknown[] {
@@ -163,7 +125,7 @@ function claudeSessions(root: string): AgentSession[] {
       const id = f.path.slice(f.path.lastIndexOf("/") + 1, -".jsonl".length);
       if (!SAFE_ID.test(id)) continue;
       let cwd: unknown, summary = "", first = "";
-      for (const line of jsonLines(head(f.path))) {
+      for (const line of jsonLines(head(f.path, HEAD_BYTES))) {
         if (!isObj(line)) continue;
         if (cwd === undefined && typeof line.cwd === "string") cwd = line.cwd;
         if (!summary && line.type === "summary" && typeof line.summary === "string") summary = line.summary;
@@ -187,7 +149,7 @@ function ompSessions(root: string): AgentSession[] {
       const base = f.path.slice(f.path.lastIndexOf("/") + 1, -".jsonl".length);
       const fileId = base.includes("_") ? base.slice(base.lastIndexOf("_") + 1) : base;
       let id = fileId, headerId = "", cwd: unknown, slotTitle = "", headerTitle = "", first = "";
-      for (const line of jsonLines(head(f.path))) {
+      for (const line of jsonLines(head(f.path, HEAD_BYTES))) {
         if (!isObj(line)) continue;
         if (line.type === "title" && typeof line.title === "string") slotTitle ||= line.title;
         if (line.type === "session") {

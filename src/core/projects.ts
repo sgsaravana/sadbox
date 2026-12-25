@@ -125,7 +125,7 @@ export function sourceKindOf(p: Pick<ProjectRow, "source_path" | "git_remote" | 
 export function reposFromProbe(guest: Record<string, string>): { dir: string; branch: string | null; remote: string | null }[] {
   return (guest.git_repos ?? "").split("|").filter(Boolean).map((rec) => {
     const [dir = "", branch = "", remote = ""] = rec.split("\t");
-    return { dir, branch: branch || null, remote: remote || null };
+    return { dir, branch: branch || null, remote: remote ? redactRemoteUrl(remote) : null };
   }).filter((r) => r.dir);
 }
 
@@ -365,6 +365,11 @@ export function redactRemoteUrl(remote: string): string {
   } catch {
     return redactLog(raw);
   }
+}
+
+function remoteFields(remote: string | null) {
+  const shown = remote ? redactRemoteUrl(remote) : null;
+  return { git_remote: shown, git_remote_has_credentials: !!remote && shown !== remote };
 }
 
 /** One raw log line, shown under the "Logs" tab while a project is created. */
@@ -769,7 +774,7 @@ export async function createProject(opts: {
   for (const n of notes) logEvent(id, "image", n);
   // a new project starts its own history store (keyed by its id): nothing an
   // earlier project of the same name left behind is mounted into it
-  logEvent(id, "create.start", redactLog(empty ? `${name}, empty workdir` : cloneMode ? `${name} cloning ${gitRemote}` : `${name} from ${sourcePath}`));
+  logEvent(id, "create.start", redactLog(empty ? `${name}, empty workdir` : cloneMode ? `${name} cloning ${gitRemote ? redactRemoteUrl(gitRemote) : ""}` : `${name} from ${sourcePath}`));
 
   try {
     if (retryOf) {
@@ -1101,7 +1106,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     last_synced_sha: p.last_synced_sha,
     apps: JSON.parse(p.apps),
     optional_apps: optionalAppsFromGuest(guest, running && !unresponsive && !probeIncomplete ? null : storedAppIds(p.optional_apps)), // catalog apps + what this VM has
-    git_remote: p.git_remote,
+    ...remoteFields(p.git_remote),
     has_git_token: hasGitToken(p),
     net_cutoff: p.net_cutoff === 1,
     ws_egress_until: p.ws_egress_until ?? null,
@@ -1141,7 +1146,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
       currentBranch: guest.git_branch || null,
       // the workdir's own repository: null when the VM is not running (unknown)
       repo: gitKnown ? guest.git_root_repo === "1" : null,
-      origin: gitKnown && guest.git_root_repo === "1" ? (guest.git_origin || null) : null,
+      origin: gitKnown && guest.git_root_repo === "1" && guest.git_origin ? redactRemoteUrl(guest.git_origin) : null,
       // repositories cloned into a workdir that is not one itself
       repos: gitKnown ? reposFromProbe(guest) : [],
     },
@@ -1228,7 +1233,7 @@ export async function setGitRemote(id: string, git: { remote?: string; token?: s
   if (b?.exitCode === 0 && b.stdout.trim()) noteBranch(id, b.stdout.trim());
   const after = getProject(id)!;
   logEvent(id, "git.remote", `${p.git_remote ? `${redactRemoteUrl(p.git_remote)} → ` : ""}${redactRemoteUrl(remote)}${token ? " (with token, kept in the vault)" : ""}`);
-  return { git_remote: remote, has_git_token: hasGitToken(after) };
+  return { ...remoteFields(remote), has_git_token: hasGitToken(after) };
 }
 
 /** Make the workdir a git repository, for a project that was created empty (or
@@ -1461,7 +1466,7 @@ export async function rebuildProject(id: string, opts: { force?: boolean } = {})
   await rescueHistory(p); // an older VM's agent history, before the VM goes
   await keepWorkdir(p, "rebuild", opts.force); // …and the workdir, on this machine
   logEvent(id, "rebuild.start", redactLog(
-    (empty ? "empty workdir" : cloneMode ? `re-clone ${p.git_remote}` : `re-copy ${p.source_path}`) +
+    (empty ? "empty workdir" : cloneMode ? `re-clone ${p.git_remote ? redactRemoteUrl(p.git_remote) : ""}` : `re-copy ${p.source_path}`) +
     (image !== p.image ? ` · image ${p.image} → ${image}` : "")));
   db.query("UPDATE projects SET state = 'creating', error = NULL, image = ? WHERE id = ?").run(image, id);
   publishState(id, "creating");
@@ -1961,7 +1966,7 @@ export async function projectsWithLiveState() {
     empty: isEmptyProject(r),
     source_kind: sourceKindOf(r),
     source_branch: r.source_branch,
-    git_remote: r.git_remote,
+    ...remoteFields(r.git_remote),
     has_git_token: tokens.get(r.id) ?? false,
     error: r.error,
     created_at: r.created_at,

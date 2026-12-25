@@ -230,6 +230,7 @@ export function setNamedRouteAccess(projectId: string, id: string, access: unkno
   if (r.access !== access) {
     db.query("UPDATE named_routes SET access=? WHERE id=?").run(access, id);
     if (access === "open") dropForwardPasses(id);
+    live.get(id)?.gate.revalidate();
     logEvent(projectId, "route.access", `${routeHost(r.name)} → vm:${r.guest_port}: ${access === "open" ? "open to anyone" : "sign-in"}`);
   }
   return listNamedRoutes(projectId).find((x) => x.id === id)!;

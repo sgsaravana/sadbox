@@ -13,6 +13,7 @@ import { ensureGuestTools } from "./guest";
 import { openGuestTunnel } from "./bridge";
 import { VAULT_HOST } from "./vaultfetch";
 import { redactUrl } from "./wsurl";
+import { normalizeRequestPath } from "./path";
 import { CUTOFF_MESSAGE, isCutOff, onCutoff } from "./cutoff";
 
 // local copy of core/projects' refFor to avoid an import cycle
@@ -92,6 +93,7 @@ export function deleteLink(projectId: string, id: string): void {
     "SELECT * FROM project_links WHERE id=? AND (from_project=? OR to_project=?)").get(id, projectId, projectId);
   if (!l) return;
   db.query("DELETE FROM project_links WHERE id=?").run(id);
+  for (const t of [...(linkTunnelsById.get(id) ?? [])]) t.close();
   const from = projectRow(l.from_project), to = projectRow(l.to_project);
   if (from) logEvent(from.id, "link.remove", `no longer reaches ${to?.name ?? l.to_project}:${l.port}`);
   if (to) logEvent(to.id, "link.remove", `port ${l.port} no longer reachable from ${from?.name ?? l.from_project}`);
@@ -100,36 +102,43 @@ export function deleteLink(projectId: string, id: string): void {
 /** Destroy-time cleanup, both directions (project rows are soft-deleted, so
  *  ON DELETE CASCADE never fires). */
 export function purgeProjectLinks(projectId: string): void {
+  for (const t of [...(linkTunnels.get(projectId) ?? [])]) t.close();
   db.query("DELETE FROM project_links WHERE from_project=? OR to_project=?").run(projectId, projectId);
 }
 
 // ---- carrying a connection ----
-/** Is there a link from `fromId` to project `toName` on `port`? The target row when there is. */
-function allowed(fromId: string | null, toName: string | null, port: number): Row | null {
+/** Is there a link from `fromId` to project `toName` on `port`? The link and target row when there are. */
+function allowed(fromId: string | null, toName: string | null, port: number): { link: ProjectLink; to: Row } | null {
   if (!fromId || !toName) return null;
   const to = projectByName(toName);
   if (!to) return null;
-  return db.query("SELECT 1 FROM project_links WHERE from_project=? AND to_project=? AND port=?").get(fromId, to.id, port)
-    ? to : null;
+  const link = db.query<ProjectLink, [string, string, number]>(
+    "SELECT * FROM project_links WHERE from_project=? AND to_project=? AND port=?").get(fromId, to.id, port);
+  return link ? { link, to } : null;
 }
 
 type LinkTunnel = { close: () => void };
 const linkTunnels = new Map<string, Set<LinkTunnel>>();
+const linkTunnelsById = new Map<string, Set<LinkTunnel>>();
 
-function trackLinkTunnel(projects: string[], tunnel: LinkTunnel): () => void {
+function trackLinkTunnel(linkId: string, projects: string[], tunnel: LinkTunnel): () => void {
   const ids = [...new Set(projects)];
-  for (const id of ids) {
-    let set = linkTunnels.get(id);
-    if (!set) { set = new Set(); linkTunnels.set(id, set); }
+  const add = (map: Map<string, Set<LinkTunnel>>, id: string) => {
+    let set = map.get(id);
+    if (!set) { set = new Set(); map.set(id, set); }
     set.add(tunnel);
-  }
+  };
+  const remove = (map: Map<string, Set<LinkTunnel>>, id: string) => {
+    const set = map.get(id);
+    if (!set) return;
+    set.delete(tunnel);
+    if (!set.size) map.delete(id);
+  };
+  add(linkTunnelsById, linkId);
+  for (const id of ids) add(linkTunnels, id);
   return () => {
-    for (const id of ids) {
-      const set = linkTunnels.get(id);
-      if (!set) continue;
-      set.delete(tunnel);
-      if (!set.size) linkTunnels.delete(id);
-    }
+    remove(linkTunnelsById, linkId);
+    for (const id of ids) remove(linkTunnels, id);
   };
 }
 
@@ -166,7 +175,12 @@ export function carryLink(
       path = u.pathname + u.search;
     }
   } catch { return refuse(socket, 403, "sadbox: bad request"); }
-  const to = allowed(fromId, linkTarget(host) ?? null, port);
+  if (!connect) {
+    const normalized = normalizeRequestPath(path);
+    if (normalized === null) return refuse(socket, 403, "sadbox: bad request path");
+    path = normalized;
+  }
+  const found = allowed(fromId, linkTarget(host) ?? null, port);
   const red = redactUrl(path);
   const entry = { method, scheme: connect ? "tunnel" : "http", host: `${host}:${port}`, path: red.path, reqBytes: 0, respBytes: 0 };
   const log = (status: number | null, decision: "allowed" | "blocked", error?: string) => {
@@ -181,11 +195,12 @@ export function carryLink(
     log(403, "blocked", CUTOFF_MESSAGE);
     return refuse(socket, 403, `sadbox: ${CUTOFF_MESSAGE}`);
   }
-  if (!to) {
+  if (!found) {
     log(403, "blocked", "no link");
     const from = fromId ? projectRow(fromId)?.name : null;
     return refuse(socket, 403, `sadbox: ${from ?? "this VM"} has no link to ${host}:${port} — add one on the project page (Links)`);
   }
+  const { link, to } = found;
   if (isCutOff(to.id)) {
     log(403, "blocked", CUTOFF_MESSAGE);
     return refuse(socket, 403, `sadbox: ${CUTOFF_MESSAGE}`);
@@ -219,7 +234,7 @@ export function carryLink(
       log(413, "blocked", "too much data before the tunnel was ready");
       return refuse(socket, 413, "sadbox: too much data before the tunnel was ready");
     }
-    unregister = trackLinkTunnel([fromId!, to.id], { close: closeTunnel });
+    unregister = trackLinkTunnel(link.id, [fromId!, to.id], { close: closeTunnel });
     if (isCutOff(fromId!) || isCutOff(to.id)) { closeTunnel(); return; }
     const overLimit = () => {
       failed = true;

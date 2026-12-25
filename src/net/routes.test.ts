@@ -137,6 +137,27 @@ function wsEcho(host: string, path: string, cookie?: string): Promise<string> {
   });
 }
 
+/** Open a WebSocket through the route listener, run `trigger` on 101, and wait for close. */
+function wsOpenUntilClosed(host: string, path: string, cookie: string | undefined, trigger: () => void): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const s = net.connect(port, "127.0.0.1", () => {
+      const key = Buffer.from("0123456789abcdef").toString("base64");
+      s.write(
+        `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+        `Sec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n` +
+        (cookie ? `Cookie: ${cookie}\r\n` : "") + "\r\n",
+      );
+    });
+    const timer = setTimeout(() => { s.destroy(); reject(new Error("WebSocket stayed open")); }, 3000);
+    let opened = false;
+    s.on("data", (buf: Buffer) => {
+      if (!opened && buf.toString("latin1").includes("HTTP/1.1 101")) { opened = true; trigger(); }
+    });
+    s.on("close", () => { clearTimeout(timer); resolve(); });
+    s.on("error", () => { clearTimeout(timer); resolve(); });
+  });
+}
+
 /** A signed-in UI session, as core/auth's login() would leave it. */
 function session(): string {
   const token = randomBytes(16).toString("hex");
@@ -322,6 +343,23 @@ describe("sign-in routes", () => {
     expect(await wsEcho(routeHost("ws-test"), "/ws")).toBe("refused");
     const { cookie } = await signIn(r);
     expect(await wsEcho(routeHost("ws-test"), "/ws", `${cookie}; app=2`)).toBe("echo ping (cookie: app=2)");
+  });
+
+  test("switching a route back to sign-in closes an open WebSocket", async () => {
+    const g = await guestApp();
+    const r = await createNamedRoute(A, { name: "ws-access", guestPort: g, access: "open" });
+    await wsOpenUntilClosed(routeHost("ws-access"), "/ws", undefined, () => {
+      setNamedRouteAccess(A, r.id, "signin");
+    });
+  });
+
+  test("an established WebSocket closes when its UI session ends", async () => {
+    const g = await guestApp();
+    const r = await createNamedRoute(A, { name: "ws-session", guestPort: g });
+    const { cookie, token } = await signIn(r);
+    await wsOpenUntilClosed(routeHost("ws-session"), "/ws", cookie, () => {
+      db.query("DELETE FROM sessions WHERE token_hash = ?").run(createHash("sha256").update(token).digest("hex"));
+    });
   });
 
   test("nothing listening in the VM is a 502, not a hang", async () => {

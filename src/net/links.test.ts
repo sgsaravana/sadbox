@@ -161,6 +161,27 @@ describe("carrying a request over a link", () => {
     } finally { setCutoff(A, false); setCutoff(B, false); }
   });
 
+  test("deleting a link closes an already-open tunnel", async () => {
+    const port = app();
+    const link = createLink(A, { to: B, port });
+    const proxy = new URL(proxyFor(A));
+    const closed = new Promise<void>((resolve, reject) => {
+      const s = net.connect(Number(proxy.port), "127.0.0.1", () => {
+        s.write(`CONNECT proj-lnk-b.sadbox.internal:${port} HTTP/1.1\r\nHost: proj-lnk-b.sadbox.internal:${port}\r\n\r\n`);
+      });
+      const timer = setTimeout(() => { s.destroy(); reject(new Error("tunnel stayed open")); }, 3000);
+      let opened = false;
+      s.on("data", (d) => {
+        if (opened || !d.toString().includes("200 Connection Established")) return;
+        opened = true;
+        deleteLink(A, link.id);
+      });
+      s.on("close", () => { clearTimeout(timer); resolve(); });
+      s.on("error", () => { clearTimeout(timer); resolve(); });
+    });
+    await closed;
+  });
+
   test("CONNECT becomes a raw tunnel to the linked port only", async () => {
     const port = app();
     createLink(A, { to: B, port });
