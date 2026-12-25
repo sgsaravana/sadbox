@@ -5,8 +5,8 @@ import { db } from "../db";
 import { getDriver } from "../driver";
 import { makeProject } from "../../test/helpers";
 import { isCutOff, setCutoff } from "./cutoff";
-import { listPending, requestApproval } from "./approvals";
-import { recentRequests, subscribe } from "./events";
+import { listPending, requestApproval, resolveApproval } from "./approvals";
+import { recentRequests, subscribe, type PendingView } from "./events";
 import { startProxy, stopProxy } from "./proxy";
 
 const A = makeProject("cut-a");
@@ -83,5 +83,27 @@ describe("proxy with the network cut off", () => {
   test("switched back on, the tunnel opens again", async () => {
     setCutoff(P, false);
     expect(await ask("CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\n\r\n")).toBe("HTTP/1.1 200 Connection Established");
+  });
+
+  test("query strings are redacted from approval prompts and request logs", async () => {
+    setCutoff(P, false);
+    const pending = Promise.withResolvers<PendingView>();
+    const unsub = subscribe(P, (ev) => { if (ev.type === "pending") pending.resolve(ev.pending); });
+    const answered = Promise.withResolvers<void>();
+    const s = net.connect(config.proxyPort, "127.0.0.1", () => {
+      s.write("GET http://93.184.216.34/items?token=super-secret-value HTTP/1.1\r\nHost: 93.184.216.34\r\n\r\n");
+    });
+    s.on("error", () => {});
+    try {
+      const p = await pending.promise;
+      expect(p.path).toBe("/items?token=…");
+      expect(JSON.stringify(p)).not.toContain("super-secret-value");
+      s.once("data", () => answered.resolve());
+      resolveApproval(p.id, "block", "once");
+      await answered.promise;
+      const last = recentRequests(P).at(-1)!;
+      expect(last.path).toBe("/items?token=…");
+      expect(JSON.stringify(last)).not.toContain("super-secret-value");
+    } finally { s.destroy(); unsub(); }
   });
 });

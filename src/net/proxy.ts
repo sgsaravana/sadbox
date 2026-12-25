@@ -339,8 +339,16 @@ function makeHandler(scheme: "http" | "https") {
     const method = req.method || "GET";
     const started = Date.now();
     const tool = toolFromHeaders(req.headers);
-
     const projectId = ctx.projectId ?? (await projectForIp(ctx.clientIp))?.id ?? null;
+    // The proxy needs the raw path for rules and the upstream; its own log and
+    // approval prompts keep the shape and drop query values and secret-like
+    // path segments, as WebSocket URLs already do.
+    const red = redactUrl(path);
+    const record = (entry: RequestEntry) => log(projectId, {
+      ...entry, path: red.path,
+      ...(red.fp ? { urlFp: red.fp } : {}),
+      ...(red.params.length ? { urlSecretParams: red.params } : {}),
+    });
 
     // the vault, as a VM sees it: answered here, never forwarded anywhere
     if (host.toLowerCase() === VAULT_HOST) {
@@ -353,7 +361,7 @@ function makeHandler(scheme: "http" | "https") {
     if (isCutOff(projectId)) {
       req.resume();
       try { res.writeHead(403, { "content-type": "text/plain" }); res.end(`sadbox: ${CUTOFF_MESSAGE}\n`); } catch {}
-      log(projectId, { id: rid(), ts: started, method, scheme, host, path, status: 403, decision: "blocked", reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, error: CUTOFF_MESSAGE });
+      record({ id: rid(), ts: started, method, scheme, host, path, status: 403, decision: "blocked", reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, error: CUTOFF_MESSAGE });
       return;
     }
 
@@ -363,7 +371,7 @@ function makeHandler(scheme: "http" | "https") {
       const { chunks } = await readBody(req, BODY_CAP);
       const name = db.query<{ name: string }, [string]>("SELECT name FROM projects WHERE id = ?").get(projectId)?.name ?? projectId;
       const r = await answerTokenRequest(projectId, name, host, Buffer.concat(chunks).toString("utf8"), String(req.headers["content-type"] || ""), res);
-      log(projectId, {
+      record({
         id: rid(), ts: started, method, scheme, host, path, status: r.status, decision: "allowed",
         reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, credentials: [CLAUDE_LOGIN_NAME],
         ...(r.status >= 400 ? { error: r.note } : {}),
@@ -374,12 +382,12 @@ function makeHandler(scheme: "http" | "https") {
     // link names are handled before a request gets here (see acceptClient); one
     // arriving any other way — a Host header inside some other tunnel — is refused
     const { verdict, target, selfBlocked } = await authorizeDestination(projectId, {
-      host, path, method, port, scheme, protocol: "http", ...(tool ? { tool } : {}),
+      host, path, method, port, scheme, protocol: "http", displayPath: red.path, ...(tool ? { tool } : {}),
     });
     if (verdict.decision === "allow" && !target) {
       req.resume();
       try { res.writeHead(502, { "content-type": "text/plain" }); res.end(`sadbox: cannot resolve ${host}\n`); } catch {}
-      log(projectId, { id: rid(), ts: started, method, scheme, host, path, status: 502, decision: "allowed", reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, error: "cannot resolve host" });
+      record({ id: rid(), ts: started, method, scheme, host, path, status: 502, decision: "allowed", reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, error: "cannot resolve host" });
       return;
     }
 
@@ -389,7 +397,7 @@ function makeHandler(scheme: "http" | "https") {
         ? `sadbox: blocked ${host} — it resolves to this machine, so add an allow rule for exactly this host under Settings (* and wildcards do not count; loopback and sadbox's own ports stay closed)\n`
         : `sadbox: blocked ${host}\n`;
       try { res.writeHead(403, { "content-type": "text/plain" }); res.end(why); } catch {}
-      log(projectId, { id: rid(), ts: started, method, scheme, host, path, status: 403, decision: "blocked", reqBytes: 0, respBytes: 0, durationMs: Date.now() - started });
+      record({ id: rid(), ts: started, method, scheme, host, path, status: 403, decision: "blocked", reqBytes: 0, respBytes: 0, durationMs: Date.now() - started });
       return;
     }
 
@@ -420,14 +428,14 @@ function makeHandler(scheme: "http" | "https") {
       for (const u of why ? [] : creds.unbound) {
         // the provisioning window has nobody to ask, so an unbound secret is simply refused
         const d = inSetup(projectId) ? "block"
-          : await requestApproval({ projectId, host, method, scheme, path, credential: u, ...(tool ? { tool } : {}) });
+          : await requestApproval({ projectId, host, method, scheme, path: red.path, credential: u, ...(tool ? { tool } : {}) });
         if (d === "block") { why = `${u.name} is not allowed to ${host}`; break; }
         approved.add(u.secretId);
       }
       if (why) {
         req.resume();
         try { res.writeHead(403, { "content-type": "text/plain" }); res.end(`sadbox: ${why}\n`); } catch {}
-        log(projectId, {
+        record({
           id: rid(), ts: started, method, scheme, host, path, status: 403, decision: "blocked",
           reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, error: why,
           ...(creds.inUrl.length ? { credentialInUrl: creds.inUrl } : {}),
@@ -482,7 +490,7 @@ function makeHandler(scheme: "http" | "https") {
           }
           try { res.writeHead(status, out as any); } catch {}
           upRes.on("data", (c: Buffer) => { respBytes += c.length; });
-          const done = () => log(projectId, {
+          const done = () => record({
             id: rid(), ts: started, method, scheme, host, path, status: upRes.statusCode ?? null,
             decision: "allowed", ruleId: verdict.rule?.id ?? null, reqBytes, respBytes, durationMs: Date.now() - started,
             ...credLog([...new Set([...redacted, ...(redactor?.redacted ?? [])])]),
@@ -510,7 +518,7 @@ function makeHandler(scheme: "http" | "https") {
           return;
         }
         try { res.writeHead(502, { "content-type": "text/plain" }); res.end(`sadbox: upstream error: ${e.message}\n`); } catch {}
-        log(projectId, {
+        record({
           id: rid(), ts: started, method, scheme, host, path, status: 502, decision: "allowed",
           ruleId: verdict.rule?.id ?? null, reqBytes, respBytes, durationMs: Date.now() - started, error: e.message,
           ...credLog(),
@@ -1180,10 +1188,14 @@ function acceptClient(socket: net.Socket, knownProject?: string, onActive?: () =
     if (!owner) { socket.destroy(); return; }
     // network cut off: refuse the tunnel itself, before any TLS (the request is logged)
     if (isCutOff(owner)) {
+      const rawPath = method === "CONNECT" ? "" : pathOfUrl(target);
+      const red = redactUrl(rawPath);
       recordRequest(owner, {
         id: rid(), ts: Date.now(), method: method || "?", scheme: method === "CONNECT" ? "https" : "http",
-        host: method === "CONNECT" ? splitHostPort(target || "", 443).host : hostOfUrl(target), path: method === "CONNECT" ? "" : pathOfUrl(target),
+        host: method === "CONNECT" ? splitHostPort(target || "", 443).host : hostOfUrl(target), path: red.path,
         status: 403, decision: "blocked", reqBytes: 0, respBytes: 0, durationMs: 0, error: CUTOFF_MESSAGE,
+        ...(red.fp ? { urlFp: red.fp } : {}),
+        ...(red.params.length ? { urlSecretParams: red.params } : {}),
       });
       try { socket.write(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nsadbox: ${CUTOFF_MESSAGE}\n`); socket.end(); } catch {}
       return;

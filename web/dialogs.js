@@ -91,6 +91,9 @@
       dlg.className = "sb-dialog";
       dlg.setAttribute("role", kind === "alert" ? "alertdialog" : "dialog");
       dlg.setAttribute("aria-modal", "true");
+      const uid = `sb-dlg-${Math.random().toString(36).slice(2, 8)}`;
+      dlg.setAttribute("aria-labelledby", `${uid}-title`);
+      dlg.setAttribute("aria-describedby", `${uid}-desc`);
       const form = document.createElement("form");
       form.noValidate = true;
 
@@ -98,9 +101,11 @@
       head.className = "sb-head";
       const h = document.createElement("h2");
       h.className = "sb-title";
+      h.id = `${uid}-title`;
       h.textContent = title;
       const desc = document.createElement("p");
       desc.className = "sb-desc";
+      desc.id = `${uid}-desc`;
       desc.textContent = String(message ?? "");
       head.append(h, desc);
 

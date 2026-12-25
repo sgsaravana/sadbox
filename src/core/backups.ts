@@ -15,6 +15,7 @@ import { config } from "../config";
 import { logEvent } from "../db";
 import { getDriver } from "../driver";
 import { LONG_TASK_MS } from "../driver/types";
+import { assertSafeRestore, readTar } from "./tarsafe";
 
 const driver = getDriver();
 const TAR = /\.tar$/;
@@ -92,13 +93,6 @@ function streamToFile(ref: string, cmd: string, dest: string): Promise<number> {
   });
 }
 
-/** Entries in a tar on this machine, or undefined when it cannot be read. */
-function tarEntries(file: string): string[] | undefined {
-  const r = Bun.spawnSync(["tar", "-tf", file], { stderr: "pipe" });
-  if (r.exitCode !== 0) return undefined;
-  return r.stdout.toString().split("\n").filter(Boolean);
-}
-
 /** Drop all but the newest `config.backupKeep` backups of a project. */
 function pruneBackups(name: string): void {
   if (config.backupKeep <= 0) return;
@@ -141,12 +135,14 @@ export async function backupWorkdir(o: BackupOptions): Promise<WorkdirBackup | n
   });
 
   // an empty workdir is one entry ("./"); a tar that cannot be read back is not a backup
-  const entries = tarEntries(path);
+  const entries = readTar(path);
   if (!entries) {
     rmSync(path, { force: true });
     throw new Error(`the workdir archive could not be read back (${bytes} bytes)`);
   }
-  if (entries.every((e) => e === "./" || e === ".")) {
+  // macOS tar may add an AppleDouble metadata entry for the root directory;
+  // neither that nor "." is workdir content.
+  if (entries.every((e) => e.name === "./" || e.name === "." || e.name === "._.")) {
     rmSync(path, { force: true });
     logEvent(o.projectId, "workdir.backup", "nothing in the workdir to keep");
     return null;
@@ -174,8 +170,10 @@ export async function restoreBackup(o: RestoreOptions): Promise<{ entries: numbe
   if (!/^[0-9A-Za-z][0-9A-Za-z.:_-]*\.tar$/.test(o.file)) throw new Error("not a backup file name");
   const path = join(dir, o.file);
   if (!existsSync(path)) throw new Error("no such backup");
-  const entries = tarEntries(path);
+  const entries = readTar(path);
   if (!entries) throw new Error("this backup cannot be read (a torn tar)");
+  try { assertSafeRestore(entries); }
+  catch (e) { throw new Error(`this backup cannot be restored: ${e instanceof Error ? e.message : e}`); }
 
   const state = (await driver.inspect(o.ref)).state;
   if (state === "unknown") throw new Error("this project's VM no longer exists — rebuild it before restoring into it");
@@ -188,7 +186,7 @@ export async function restoreBackup(o: RestoreOptions): Promise<{ entries: numbe
   });
   const r = await driver.execWithStdin(
     o.ref,
-    `tar -xf - -C ${config.guestWorkdir}`,
+    `tar -xf - -C ${config.guestWorkdir} --no-same-owner --no-same-permissions`,
     Bun.file(path),
     { timeoutMs: LONG_TASK_MS },
   );

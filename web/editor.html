@@ -41,8 +41,8 @@
   .row.g-renamed .nm { color: var(--accent); }
   .row.g-conflict .nm { color: var(--bad); }
   .row.g-ignored .nm { color: var(--faint); }
-  .row .acts { display: none; }
-  .row:hover .acts { display: flex; }
+  .row .acts { display: flex; opacity: .55; }
+  .row:hover .acts, .row:focus-within .acts, .row.active .acts { opacity: 1; }
   .row .acts button { color: var(--faint); padding: 0 4px; font-size: 12px; border-radius: 3px; }
   .row .acts button:hover { color: var(--text); background: var(--bar); }
   .tree-msg { padding: 3px 12px; color: var(--faint); font-style: italic; }
@@ -91,6 +91,9 @@
 
   #st-stage { color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 0 8px; font-size: 12px; line-height: 18px; }
   #st-stage:hover { border-color: var(--accent); }
+  #st-save { color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 0 9px; font-size: 12px; line-height: 18px; }
+  #st-save:hover:not(:disabled) { border-color: var(--accent); }
+  #st-save:disabled { opacity: .45; cursor: default; }
 
   /* commit */
   #commit { display: none; position: fixed; inset: 0; z-index: 50; background: #0006; justify-content: center; align-items: flex-start; padding-top: 10vh; }
@@ -116,8 +119,8 @@
   .cm-row.g-new .nm { color: var(--ok); } .cm-row.g-modified .nm { color: var(--warn); }
   .cm-row.g-renamed .nm { color: var(--accent); } .cm-row.g-conflict .nm { color: var(--bad); }
   .cm-row.g-deleted .nm { color: var(--bad); text-decoration: line-through; }
-  .cm-row .cm-x { visibility: hidden; border: 0 !important; padding: 0 6px !important; color: var(--dim) !important; font-size: 14px !important; }
-  .cm-row:hover .cm-x { visibility: visible; }
+  .cm-row .cm-x { visibility: visible; opacity: .55; border: 0 !important; padding: 0 6px !important; color: var(--dim) !important; font-size: 14px !important; }
+  .cm-row:hover .cm-x, .cm-row:focus-within .cm-x { opacity: 1; }
   .cm-row .cm-x:hover { color: var(--bad) !important; }
   #commit button.bad { color: var(--bad); }
   #commit button.bad:hover:not(:disabled) { border-color: var(--bad); }
@@ -208,12 +211,12 @@
     <aside id="side">
       <div id="side-head">
         <span class="title" id="proj-name">workdir</span>
-        <button class="icon-btn" id="btn-open" data-tip="Go to file (⌘P)">⌕</button>
-        <button class="icon-btn" id="btn-newfile" data-tip="New file">＋</button>
-        <button class="icon-btn" id="btn-newdir" data-tip="New folder">▣</button>
-        <button class="icon-btn" id="btn-commit" data-tip="Commit… — stage files and commit them in the VM">✓</button>
-        <button class="icon-btn" id="btn-refresh" data-tip="Refresh the tree">⟳</button>
-        <button class="icon-btn" id="btn-ignored" data-tip="Show ignored files">◌</button>
+        <button type="button" class="icon-btn" id="btn-open" data-tip="Go to file (⌘P)" aria-label="Go to file">⌕</button>
+        <button type="button" class="icon-btn" id="btn-newfile" data-tip="New file" aria-label="New file">＋</button>
+        <button type="button" class="icon-btn" id="btn-newdir" data-tip="New folder" aria-label="New folder">▣</button>
+        <button type="button" class="icon-btn" id="btn-commit" data-tip="Commit… — stage files and commit them in the VM" aria-label="Commit or stage changes">✓</button>
+        <button type="button" class="icon-btn" id="btn-refresh" data-tip="Refresh the tree" aria-label="Refresh file tree">⟳</button>
+        <button type="button" class="icon-btn" id="btn-ignored" data-tip="Show ignored files" aria-label="Show ignored files">◌</button>
         <button class="icon-btn" id="side-close" aria-label="Close file tree">✕</button>
       </div>
       <div id="tree"></div>
@@ -242,6 +245,7 @@
   <div id="status">
     <button id="st-branch" hidden data-tip="Switch branch in the VM"></button>
     <span class="grow" id="st-path"></span>
+    <button type="button" id="st-save" title="Save (⌘S)" aria-label="Save current file" disabled>Save</button>
     <button id="st-stage" hidden></button>
     <span id="st-msg"></span>
     <span id="st-pos"></span>
@@ -388,10 +392,11 @@
         const label = twin && parent(t.path) ? `${base(t.path)} — ${parent(t.path)}` : base(t.path);
         const g = gitState(t.path, false);
         return `<div class="tab${t === active ? " active" : ""}${t.dirty ? " dirty" : ""}${t.stale ? " stale" : ""}${g ? ` g-${g}` : ""}" data-i="${i}" data-tip="${esc(t.path)}${g ? ` — ${GIT_LABEL[g]}` : ""}">
-          <span class="lbl">${esc(label)}</span><button class="x" data-close="${i}" data-tip="Close"></button></div>`;
+          <span class="lbl">${esc(label)}</span><button type="button" class="x" data-close="${i}" data-tip="Close" aria-label="Close ${esc(t.path)}"></button></div>`;
       }).join("");
       $("#tabs .tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
       showStageBtn();
+      $("#st-save").disabled = !active || !active.dirty;
     }
 
     // ---- staging whole files, and committing ----
@@ -436,7 +441,7 @@
       $("#cm-count").textContent = rows.length ? `${n} of ${rows.length} staged` : "";
       $("#cm-list").innerHTML = rows.length
         ? rows.map((r) => `<label class="cm-row g-${r.st}"><input type="checkbox" data-path="${esc(r.path)}"${r.staged === "all" ? " checked" : ""}${r.staged === "some" ? " data-some" : ""}>
-            <span class="nm">${esc(r.path)}${r.dir ? "/" : ""}</span><span class="st">${r.staged === "some" ? "partly staged · " : ""}${r.dir ? "new folder" : r.st}</span><button class="cm-x" data-discard="${esc(r.path)}" data-tip="Discard the changes to this ${r.dir ? "folder" : "file"}">↶</button></label>`).join("")
+            <span class="nm">${esc(r.path)}${r.dir ? "/" : ""}</span><span class="st">${r.staged === "some" ? "partly staged · " : ""}${r.dir ? "new folder" : r.st}</span><button type="button" class="cm-x" data-discard="${esc(r.path)}" data-tip="Discard the changes to this ${r.dir ? "folder" : "file"}" aria-label="Discard changes to ${esc(r.path)}">↶</button></label>`).join("")
         : `<div class="pal-empty">nothing has changed since the last commit</div>`;
       for (const c of $("#cm-list").querySelectorAll("[data-some]")) c.indeterminate = true;
       const unsaved = tabs.filter((t) => t.dirty).length;
@@ -1056,7 +1061,7 @@
         const g = gitState(k.path, isDir);
         out.push(`<div class="row ${isDir ? "dir" : "file"}${g ? ` g-${g}` : ""}" data-path="${esc(k.path)}" data-type="${k.type}" style="padding-left:${pad}px" data-tip="${esc(k.path)}${g ? ` — ${isDir && git.inside.has(k.path) && g !== "ignored" ? "contains changes" : GIT_LABEL[g]}` : ""}">
           <span class="tw">${isDir ? (k.open ? "▾" : "▸") : ""}</span><span class="nm">${esc(k.name)}</span>
-          <span class="acts"><button data-act="rename" data-tip="Rename / move">✎</button><button data-act="delete" data-tip="Delete">✕</button></span></div>`);
+          <span class="acts"><button type="button" data-act="rename" data-tip="Rename / move" aria-label="Rename or move ${esc(k.path)}">✎</button><button type="button" data-act="delete" data-tip="Delete" aria-label="Delete ${esc(k.path)}">✕</button></span></div>`);
         if (isDir && k.open) {
           if (k.kids && !k.kids.length) out.push(`<div class="tree-msg" style="padding-left:${pad + 26}px">empty</div>`);
           rowsFor(k, depth + 1, out);
@@ -1279,6 +1284,7 @@
     $("#pal-list").addEventListener("click", (e) => { const it = e.target.closest(".pal-item"); if (it) pickPalette(+it.dataset.i); });
     $("#palette").addEventListener("mousedown", (e) => { if (e.target === $("#palette")) closePalette(); });
 
+    $("#st-save").onclick = () => save();
     // ---- keys ----
     addEventListener("keydown", (e) => {
       const mod = e.metaKey || e.ctrlKey;

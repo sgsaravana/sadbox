@@ -21,6 +21,7 @@ import { purgeProjectForwards } from "../net/forwards";
 import { purgeProjectNamedRoutes, syncProjectRouteHosts } from "../net/routes";
 import { purgeProjectLinks } from "../net/links";
 import { duringSetup } from "../net/setup";
+import { redactUrl } from "../net/wsurl";
 import { type ToolInfo } from "./toolchain";
 import { ensureBaseImage } from "./baseimage";
 import { isEnvFile } from "./envfiles";
@@ -336,6 +337,20 @@ export function redactLog(text: string): string {
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,})\b/g, "***");
 }
 
+/** A git remote as it may be logged or shown: credentials in the URL (userinfo
+ *  or query) are replaced, the host and path shape stay readable. */
+export function redactRemoteUrl(remote: string): string {
+  const raw = String(remote ?? "");
+  try {
+    const u = new URL(raw);
+    const auth = u.username || u.password ? "***@" : "";
+    const red = redactUrl(u.pathname + u.search);
+    return `${u.protocol}//${auth}${u.host}${red.path}`;
+  } catch {
+    return redactLog(raw);
+  }
+}
+
 /** One raw log line, shown under the "Logs" tab while a project is created. */
 export function logLine(projectId: string, source: string, line: string): void {
   const text = redactLog(line).replace(/\r/g, "").replace(/\s+$/, "");
@@ -385,7 +400,7 @@ async function configureGitRemote(ref: string, project: ProjectRow) {
     `&& git remote set-url origin ${shellArg(url)} ` +
     `|| git remote add origin ${shellArg(url)})`;
   const r = await repeatableGuestExec(ref, setRemote);
-  if (r.exitCode !== 0) throw new Error(`git remote setup failed: ${r.stderr}`);
+  if (r.exitCode !== 0) throw new Error(`git remote setup failed: ${redactLog(r.stderr)}`);
 }
 
 /** Clone an external repo into the guest workdir (the "git only" create mode).
@@ -397,7 +412,7 @@ async function configureGitRemote(ref: string, project: ProjectRow) {
  *  Returns the cloned default branch + its HEAD (the project's base). */
 async function cloneIntoWorkdir(ref: string, url: string, name: string, projectId: string): Promise<{ base: string; branch: string }> {
   const wd = config.guestWorkdir;
-  logLine(projectId, "clone", `git clone ${url}`);
+  logLine(projectId, "clone", `git clone ${redactRemoteUrl(url)}`);
   const script =
     `set -e; ` +
     `[ -f ${config.guestNetEnvFile} ] && . ${config.guestNetEnvFile}; ` +
@@ -1033,7 +1048,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
       origin: guest.git_origin || null,
     });
     if (adopted) {
-      logEvent(p.id, "git.remote", `${p.git_remote ? `${p.git_remote} → ` : ""}${adopted.git_remote ?? "none"} (from the VM)`);
+      logEvent(p.id, "git.remote", `${p.git_remote ? `${redactRemoteUrl(p.git_remote)} → ` : ""}${adopted.git_remote ? redactRemoteUrl(adopted.git_remote) : "none"} (from the VM)`);
       db.query("UPDATE projects SET git_remote = ?, empty = ? WHERE id = ?").run(adopted.git_remote, adopted.empty, p.id);
       p = getProject(id)!;
     }
@@ -1193,7 +1208,7 @@ export async function setGitRemote(id: string, git: { remote?: string; token?: s
   const b = await driver.exec(ref, ["sh", "-c", `cd ${config.guestWorkdir} && git branch --show-current`]).catch(() => null);
   if (b?.exitCode === 0 && b.stdout.trim()) noteBranch(id, b.stdout.trim());
   const after = getProject(id)!;
-  logEvent(id, "git.remote", `${p.git_remote ? `${p.git_remote} → ` : ""}${remote}${token ? " (with token, kept in the vault)" : ""}`);
+  logEvent(id, "git.remote", `${p.git_remote ? `${redactRemoteUrl(p.git_remote)} → ` : ""}${redactRemoteUrl(remote)}${token ? " (with token, kept in the vault)" : ""}`);
   return { git_remote: remote, has_git_token: hasGitToken(after) };
 }
 

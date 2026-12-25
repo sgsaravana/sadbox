@@ -5,7 +5,7 @@ import { config } from "../config";
 import { db } from "../db";
 import {
   AuthError, COOKIE, clearCookie, crossOrigin, ensurePassword, initialPasswordFile, login, logout,
-  resetThrottle, safeNext, sessionCookie, sessionValid, setPassword, signedIn, tokenFrom,
+  resetThrottle, safeNext, sessionCookie, sessionValid, setPassword, signedIn, subscribeSession, tokenFrom,
 } from "./auth";
 
 const authFile = join(config.dataDir, "auth.json");
@@ -102,6 +102,18 @@ describe("login and sessions", () => {
     logout(a);
     expect(sessionValid(a)).toBe(false);
     expect(sessionValid(b)).toBe(true);
+  });
+
+  test("open streams are told when their session or every session ends", async () => {
+    const [a, b] = [await login("correct horse battery"), await login("correct horse battery")];
+    const ended: string[] = [];
+    const offA = subscribeSession(a, () => ended.push("a"));
+    const offB = subscribeSession(b, () => ended.push("b"));
+    logout(a);
+    expect(ended).toEqual(["a"]);
+    await setPassword("correct horse battery");
+    expect(ended).toEqual(["a", "b"]);
+    offA(); offB();
   });
 
   test("repeated failures lock sign-in, even for the right password", async () => {

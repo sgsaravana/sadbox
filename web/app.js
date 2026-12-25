@@ -902,12 +902,18 @@ function pushSummary(r) {
   return `Nothing was pushed: these files have uncommitted changes in the VM, which the push would overwrite:\n\n` +
     `${r.blocking.map((f) => "  " + f).join("\n")}\n\nCommit or stash them in the VM and push again — or overwrite them with the folder's versions.${env}${odd}`;
 }
+function showSyncResult(container, html) {
+  const out = container.querySelector(".sync-result");
+  if (!out) return;
+  out.innerHTML = html;
+  out.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
 async function runPush(id, container, force) {
   const r = await api(`/api/projects/${id}/push`, { method: "POST", body: { force } });
   const again = r.applied === "not-applied"
     ? `<button class="danger mini" data-push="${id}" data-force="1">Overwrite ${r.blocking.length} file${r.blocking.length === 1 ? "" : "s"} in the VM</button>`
     : "";
-  container.querySelector(".sync-result").innerHTML = `<pre class="result">${escapeHtml(pushSummary(r))}</pre>${again}`;
+  showSyncResult(container, `<pre class="result">${escapeHtml(pushSummary(r))}</pre>${again}`);
 }
 
 /** Run a sync and show what it did under the project (with a way to force it
@@ -919,8 +925,7 @@ async function runSync(id, container, force) {
     : r.applied === "current" && r.note
       ? `<button class="mini" data-sync="${id}" data-force="1" title="Write the VM's files over the folder's again">Make the folder match the VM again</button>`
       : "";
-  container.querySelector(".sync-result").innerHTML =
-    `<pre class="result">${escapeHtml(syncSummary(r))}</pre>${again}`;
+  showSyncResult(container, `<pre class="result">${escapeHtml(syncSummary(r))}</pre>${again}`);
 }
 
 // Icons for the action buttons — drawn in the button's own colour
@@ -1902,6 +1907,21 @@ function showSettingsTab(key) {
   }
 }
 
+$("#view-settings .settings-tabs")?.addEventListener("keydown", (e) => {
+  const tabs = [...e.currentTarget.querySelectorAll("[data-settings-tab]")];
+  const i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  let next = -1;
+  if (e.key === "ArrowRight") next = (i + 1) % tabs.length;
+  else if (e.key === "ArrowLeft") next = (i - 1 + tabs.length) % tabs.length;
+  else if (e.key === "Home") next = 0;
+  else if (e.key === "End") next = tabs.length - 1;
+  else return;
+  e.preventDefault();
+  tabs[next].focus();
+  showSettingsTab(tabs[next].dataset.settingsTab);
+});
+
 function renderFlags() {
   const el = $("#settings-flags");
   if (!el) return;
@@ -2439,7 +2459,6 @@ $("#create-form").onsubmit = async (e) => {
     form.reset();
     $("#git-fields").hidden = true;
     syncSrcMode();
-    showCreateHistory();
     refreshProjects().catch(() => {});
     closeCreateForm();
     // select it: route() opens the detail view and marks it in the nav
@@ -2518,7 +2537,8 @@ function showDetailSkeleton() {
   // live by SSE — keep them separate so the poll never wipes the network view.
   // Replacing the body also replaces those panels, so their caches go with them.
   $("#detail-body").innerHTML =
-    `<div id="detail-stats">
+    `<div class="sync-result" role="status" aria-live="polite"></div>
+     <div id="detail-stats">
        <div class="loading-bar"><span class="spinner"></span> Loading VM details…</div>
        <div class="detail-grid">${skeletonPanel(6) + skeletonPanel(5) + skeletonPanel(4)}</div>
      </div>
@@ -2528,8 +2548,7 @@ function showDetailSkeleton() {
        <div id="detail-tools"></div>
        <div id="detail-conn"></div>
      </div>
-     <div id="detail-net">${skeletonNet()}</div>
-     <div class="sync-result"></div>`;
+     <div id="detail-net">${skeletonNet()}</div>`;
 }
 
 // ---- live resource usage graph (CPU, memory, disk) ----
@@ -3894,13 +3913,16 @@ async function renderLinks(id) {
 let netES = null;
 let netRetry = null;
 let netId = null;
+let netFilterTimer = null;
 let netModel = { requests: [], pending: [], rules: [], headerRules: [], cutoff: false, isolated: null, older: [], noOlder: false, summary: null,
   ws: { available: false, until: null, sockets: [] } };
 let wsTimer = null;
 const DUR_OPTS = [["once", "once"], ["1m", "1 min"], ["5m", "5 min"], ["30m", "30 min"], ["60m", "60 min"], ["forever", "forever"]];
 
 function openNet(id) {
+  const previous = netId;
   closeNet();
+  if (previous !== id) netUi.filter = "";
   netId = id;
   netModel = { requests: [], pending: [], rules: [], headerRules: [], cutoff: false, isolated: null, older: [], noOlder: false, summary: null,
     ws: { available: false, until: null, sockets: [] } };
@@ -3940,6 +3962,7 @@ function headerSecretOptions(scope) {
 function closeNet() {
   if (netES) { try { netES.close(); } catch {} netES = null; }
   if (netRetry) { clearTimeout(netRetry); netRetry = null; }
+  if (netFilterTimer) { clearTimeout(netFilterTimer); netFilterTimer = null; }
   if (wsTimer) { clearInterval(wsTimer); wsTimer = null; }
   netId = null;
 }
@@ -4071,7 +4094,7 @@ function netShellHtml() {
           <option value="24h"${netUi.range === "24h" ? " selected" : ""}>last 24 hours</option>
           <option value="7d"${netUi.range === "7d" ? " selected" : ""}>last 7 days</option>
         </select>
-        <input id="net-filter" type="search" placeholder="filter host or path">
+        <input id="net-filter" type="search" placeholder="filter host or path" value="${escapeHtml(netUi.filter)}">
         <label class="net-chk"><input type="checkbox" id="net-blocked-only"${netUi.blockedOnly ? " checked" : ""}> blocked only</label>
         <span class="grow"></span>
         <span id="net-activity-note" class="hint"></span>
@@ -4229,12 +4252,20 @@ function pendingHtml() {
       ? `<div class="approval-cred">🔑 sends <b>${escapeHtml(p.credential.name)}</b> to this host — allowing binds the secret to it</div>`
       : "";
     const who = p.tool ? `<div class="approval-who">Requested by <b>${escapeHtml(p.tool)}</b></div>` : "";
+    const scope = p.fetch
+      ? "Allowing lets this project read this vault item."
+      : p.credential
+      ? "Allowing binds this secret to this host for that long."
+      : p.protocol === "ws"
+      ? "Allowing covers every WebSocket handshake from this project to this host for that long."
+      : "Allowing covers every request from this project to this host — other paths and methods included.";
     return `<div class="approval${p.credential || p.fetch ? " cred" : ""}" data-aid="${p.id}">${cred}${who}
       <div class="approval-req">
         <span class="badge">${p.scheme}</span>${p.protocol === "ws" ? ` <span class="badge">ws</span>` : ""}
         <b>${escapeHtml(p.method)}</b>
         <span class="host">${escapeHtml(p.host)}</span><span class="path">${escapeHtml(p.path)}</span>
       </div>
+      <div class="hint approval-scope">${scope}</div>
       <div class="approval-actions">
         <span class="hint">Allow for</span>${opts}
         <button class="danger" data-block>Block</button>
@@ -4578,11 +4609,10 @@ function bindNetHandlers(el) {
         .then(() => refreshWs()).catch((err) => sadboxAlert(err.message));
     }
   });
-  let filterTimer = null;
   el.querySelector("#net-filter").addEventListener("input", (e) => {
     const value = e.target.value;
-    clearTimeout(filterTimer);
-    filterTimer = setTimeout(() => { netUi.filter = value; renderActivity(); }, 200);
+    clearTimeout(netFilterTimer);
+    netFilterTimer = setTimeout(() => { netFilterTimer = null; netUi.filter = value; renderActivity(); }, 200);
   });
   el.querySelector("#net-range").addEventListener("change", (e) => {
     netUi.range = e.target.value; saveNetUi(); netModel.summary = null; renderActivity();

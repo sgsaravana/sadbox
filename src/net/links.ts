@@ -12,9 +12,11 @@ import { recordRequest } from "./events";
 import { ensureGuestTools } from "./guest";
 import { openGuestTunnel } from "./bridge";
 import { VAULT_HOST } from "./vaultfetch";
+import { redactUrl } from "./wsurl";
 
 // local copy of core/projects' refFor to avoid an import cycle
 const refFor = (name: string) => `sadbox-${name}`;
+const MAX_PREBUFFER_BYTES = 256 * 1024;
 
 /** The name a VM uses for another project: <project-name>.sadbox.internal */
 export const LINK_DOMAIN = "sadbox.internal";
@@ -111,8 +113,9 @@ function allowed(fromId: string | null, toName: string | null, port: number): Ro
 }
 
 function refuse(socket: net.Socket, status: number, text: string): void {
+  const reason = status === 403 ? "Forbidden" : status === 413 ? "Payload Too Large" : "Bad Gateway";
   try {
-    socket.end(`HTTP/1.1 ${status} ${status === 403 ? "Forbidden" : "Bad Gateway"}\r\ncontent-type: text/plain\r\n` +
+    socket.end(`HTTP/1.1 ${status} ${reason}\r\ncontent-type: text/plain\r\n` +
       `content-length: ${Buffer.byteLength(text) + 1}\r\nconnection: close\r\n\r\n${text}\n`);
   } catch {}
 }
@@ -139,11 +142,14 @@ export function carryLink(
     }
   } catch { return refuse(socket, 403, "sadbox: bad request"); }
   const to = allowed(fromId, linkTarget(host) ?? null, port);
-  const entry = { method, scheme: connect ? "tunnel" : "http", host: `${host}:${port}`, path, reqBytes: 0, respBytes: 0 };
+  const red = redactUrl(path);
+  const entry = { method, scheme: connect ? "tunnel" : "http", host: `${host}:${port}`, path: red.path, reqBytes: 0, respBytes: 0 };
   const log = (status: number | null, decision: "allowed" | "blocked", error?: string) => {
     if (fromId) recordRequest(fromId, {
       id: `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, ts: started, ...entry,
       status, decision, durationMs: Date.now() - started, ...(error ? { error } : {}),
+      ...(red.fp ? { urlFp: red.fp } : {}),
+      ...(red.params.length ? { urlSecretParams: red.params } : {}),
     });
   };
   if (!to) {
@@ -162,17 +168,36 @@ export function carryLink(
     const ref = refFor(to.name);
     let tunnel: ByteStream | null = null;
     let queue: Buffer[] | null = [rest];
+    let queuedBytes = rest.length;
     let ended = false, gotStatus = false;
-    socket.on("data", (d: Buffer) => { entry.reqBytes += d.length; if (queue) queue.push(d); else tunnel!.write(d); });
-    socket.on("end", () => { ended = true; if (!queue) tunnel!.end(); });
     let failed = false;
+    const overLimit = () => {
+      failed = true;
+      queue = null;
+      log(413, "blocked", "too much data before the tunnel was ready");
+      try { socket.destroy(); } catch {}
+    };
+    if (queuedBytes > MAX_PREBUFFER_BYTES) {
+      failed = true;
+      log(413, "blocked", "too much data before the tunnel was ready");
+      return refuse(socket, 413, "sadbox: too much data before the tunnel was ready");
+    }
+    socket.on("data", (d: Buffer) => {
+      entry.reqBytes += d.length;
+      if (queue) {
+        queuedBytes += d.length;
+        if (queuedBytes > MAX_PREBUFFER_BYTES) { overLimit(); return; }
+        queue.push(d);
+      } else tunnel!.write(d);
+    });
+    socket.on("end", () => { ended = true; if (!queue) tunnel?.end(); });
     socket.on("close", () => { tunnel?.kill(); if (!failed) log(gotStatus ? status : null, "allowed"); });
     socket.on("error", () => {});
     let status: number | null = null;
     ensureGuestTools(ref).then(async () => {
-      if (socket.destroyed) return;
+      if (socket.destroyed || failed) return;
       tunnel = await openGuestTunnel(ref, port);
-      if (socket.destroyed) { tunnel.kill(); return; }
+      if (socket.destroyed || failed) { tunnel.kill(); return; }
       tunnel.onData((chunk) => {
         if (!gotStatus && !connect) {
           gotStatus = true;
@@ -184,10 +209,12 @@ export function carryLink(
       });
       tunnel.onClose(() => { try { socket.end(); } catch {} });
       if (connect) { gotStatus = true; status = 200; try { socket.write("HTTP/1.1 200 Connection Established\r\n\r\n"); } catch {} }
-      for (const d of queue!) if (d.length) tunnel.write(d);
+      const pending = queue ?? [];
       queue = null;
+      for (const d of pending) if (d.length) tunnel.write(d);
       if (ended) tunnel.end();
     }).catch((e) => {
+      if (failed) return;
       failed = true;
       log(502, "allowed", (e as Error).message);
       refuse(socket, 502, `sadbox: cannot reach ${to.name}: ${(e as Error).message}`);

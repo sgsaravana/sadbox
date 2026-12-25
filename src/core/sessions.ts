@@ -4,8 +4,8 @@
 // command there. Nothing here writes the stores: the agents own them.
 import { Database } from "bun:sqlite";
 import { createHash } from "crypto";
-import { closeSync, lstatSync, openSync, readdirSync, readSync, rmSync, statSync, unlinkSync } from "fs";
-import { join } from "path";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, rmSync, unlinkSync } from "fs";
+import { join, sep } from "path";
 import { config } from "../config";
 import { historyKeyOf, historyRoot, HISTORY_TOOLS, type HistoryOwner, type HistoryTool } from "./history";
 
@@ -63,12 +63,38 @@ function textOf(content: unknown): string {
   }).join(" ");
 }
 
+function inside(rootReal: string, path: string): boolean {
+  try {
+    const real = realpathSync(path);
+    return real === rootReal || real.startsWith(rootReal + sep);
+  } catch { return false; }
+}
+
+function rootRealOf(root: string): string | null {
+  try { return realpathSync(root); } catch { return null; }
+}
+
+function plainFileWithin(root: string, path: string): boolean {
+  const rootReal = rootRealOf(root);
+  if (!rootReal) return false;
+  try { return lstatSync(path).isFile() && inside(rootReal, path); } catch { return false; }
+}
+
+function dirWithin(root: string, dir: string): boolean {
+  const rootReal = rootRealOf(root);
+  if (!rootReal) return false;
+  try { return lstatSync(dir).isDirectory() && inside(rootReal, dir); } catch { return false; }
+}
+
 /** The first bytes of a file as text. A partial last line is ignored by the
  *  JSONL parser, and a title always comes from the first lines. */
 function head(path: string): string {
   let fd: number | null = null;
   try {
-    fd = openSync(path, "r");
+    // A transcript is written by the VM; never follow a link at the final
+    // component, and only read an ordinary file.
+    fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    if (!fstatSync(fd).isFile()) return "";
     const buf = Buffer.alloc(HEAD_BYTES);
     const n = readSync(fd, buf, 0, HEAD_BYTES, 0);
     return buf.subarray(0, n).toString("utf8");
@@ -96,14 +122,25 @@ function filesIn(dir: string): FileInfo[] {
   for (const e of entries) {
     if (!e.isFile()) continue; // only plain files: the store is written by a VM
     const path = join(dir, e.name);
-    try { out.push({ path, mtime: statSync(path).mtime }); } catch {}
+    try {
+      const st = lstatSync(path);
+      if (st.isFile()) out.push({ path, mtime: st.mtime });
+    } catch {}
   }
   return out;
 }
 const newestFirst = (a: FileInfo, b: FileInfo) => b.mtime.getTime() - a.mtime.getTime();
-function dirsIn(dir: string): string[] {
-  try { return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(dir, e.name)); }
-  catch { return []; }
+function dirsIn(dir: string, root: string): string[] {
+  if (!dirWithin(root, dir)) return [];
+  let entries;
+  try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+  const out: string[] = [];
+  for (const e of entries) {
+    if (!e.isDirectory()) continue;
+    const child = join(dir, e.name);
+    if (dirWithin(root, child)) out.push(child);
+  }
+  return out;
 }
 
 function session(tool: HistoryTool, id: string, title: string, cwd: unknown, at: Date): AgentSession | null {
@@ -121,7 +158,7 @@ function session(tool: HistoryTool, id: string, title: string, cwd: unknown, at:
  *  carrying cwd/sessionId and the first user turn soon after. */
 function claudeSessions(root: string): AgentSession[] {
   const out: AgentSession[] = [];
-  for (const bucket of dirsIn(join(root, "claude", "projects"))) {
+  for (const bucket of dirsIn(join(root, "claude", "projects"), root)) {
     for (const f of filesIn(bucket).filter((f) => f.path.endsWith(".jsonl")).sort(newestFirst)) {
       const id = f.path.slice(f.path.lastIndexOf("/") + 1, -".jsonl".length);
       if (!SAFE_ID.test(id)) continue;
@@ -145,7 +182,7 @@ function claudeSessions(root: string): AgentSession[] {
  *  first and the session header right after it. */
 function ompSessions(root: string): AgentSession[] {
   const out: AgentSession[] = [];
-  for (const bucket of dirsIn(join(root, "omp", "sessions"))) {
+  for (const bucket of dirsIn(join(root, "omp", "sessions"), root)) {
     for (const f of filesIn(bucket).filter((f) => f.path.endsWith(".jsonl")).sort(newestFirst)) {
       const base = f.path.slice(f.path.lastIndexOf("/") + 1, -".jsonl".length);
       const fileId = base.includes("_") ? base.slice(base.lastIndexOf("_") + 1) : base;
@@ -177,6 +214,7 @@ function ompSessions(root: string): AgentSession[] {
  *  simply yields no sessions. */
 function opencodeSessions(root: string): AgentSession[] {
   const path = join(root, "opencode", "db", "opencode.db");
+  if (!plainFileWithin(root, path)) return [];
   let db: Database | null = null;
   try {
     db = new Database(path, { readonly: true });
@@ -247,7 +285,7 @@ export function resumeCommand(tool: HistoryTool, id: string): string {
  *  the file history `/rewind` uses for it. Links are never followed. */
 function deleteClaude(root: string, id: string): void {
   const projects = join(root, "claude", "projects");
-  for (const bucket of dirsIn(projects)) {
+  for (const bucket of dirsIn(projects, root)) {
     const file = join(bucket, `${id}.jsonl`);
     try { if (lstatSync(file).isFile()) unlinkSync(file); } catch {}
     // tool-results and subagent transcripts live in a sibling session folder
@@ -261,7 +299,7 @@ function deleteClaude(root: string, id: string): void {
 /** Remove an omp conversation: the JSONL file whose id suffix is this id. Its
  *  title index in history.db is left alone; omp ignores an entry with no file. */
 function deleteOmp(root: string, id: string): void {
-  for (const bucket of dirsIn(join(root, "omp", "sessions"))) {
+  for (const bucket of dirsIn(join(root, "omp", "sessions"), root)) {
     for (const e of readdirSync(bucket, { withFileTypes: true })) {
       if (!e.isFile() || !e.name.endsWith(".jsonl")) continue;
       const base = e.name.slice(0, -".jsonl".length);
@@ -283,7 +321,7 @@ function deleteOpencode(root: string, id: string): void {
   const path = join(root, "opencode", "db", "opencode.db");
   let st;
   try { st = lstatSync(path); } catch { return; }
-  if (!st.isFile()) throw new Error("opencode's database is not a plain file — refusing to delete from it");
+  if (!st.isFile() || !plainFileWithin(root, path)) throw new Error("opencode's database is not a plain file — refusing to delete from it");
   let db: Database | null = null;
   try {
     db = new Database(path);

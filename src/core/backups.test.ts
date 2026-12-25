@@ -2,13 +2,14 @@
 // machine first. For an empty project — no folder, no remote — that copy is the
 // only thing between a rebuild and losing everything.
 import { beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { config } from "../config";
 import { getDriver } from "../driver";
 import { db } from "../db";
 import { makeProject } from "../../test/helpers";
+import { buildTar } from "../../test/tar";
 import { backupWorkdir, backupsFor, listBackups, restoreBackup, snapshotPass } from "./backups";
 import { destroyProject, rebuildProject, refFor, stopProject } from "./projects";
 
@@ -133,6 +134,22 @@ describe("restoring one", () => {
     const kept = listBackups(p.name);
     expect(kept).toHaveLength(2);
     expect(unpack(kept[0].path).get("keep.txt")).toBe("v2\n");
+  });
+
+  test("refuses an archive that would write outside the workdir", async () => {
+    const p = project("bk-restore-unsafe");
+    const dir = backupsFor(p.name);
+    mkdirSync(dir, { recursive: true });
+    const file = "2026-01-01T00-00-00.000Z.tar";
+    writeFileSync(join(dir, file), buildTar([
+      { name: "../escape.txt", data: "bad\n" },
+    ]));
+    try {
+      await expect(restoreBackup({ projectId: p.id, name: p.name, ref: p.ref, file }))
+        .rejects.toThrow(/unsafe path/);
+      expect(existsSync(join(WD, "..", "escape.txt"))).toBe(false);
+      expect(listBackups(p.name).map((b) => b.file)).toEqual([file]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
   test("refuses a name that is not a backup", async () => {

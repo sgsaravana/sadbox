@@ -2,7 +2,8 @@
 // opening a conversation only ever resumes an id that store knows.
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { config } from "../config";
 import { db } from "../db";
@@ -77,6 +78,32 @@ describe("the session index", () => {
       tool: "opencode", id: OC_ID, title: "Ship the picker",
       cwd: config.guestWorkdir, updatedAt: new Date(1_770_000_000_000).toISOString(),
     }]);
+  });
+
+  test("never follows symlinks in a VM-written store", () => {
+    const p = project("sess-symlink");
+    const outside = mkdtempSync(join(tmpdir(), "sadbox-sess-outside-"));
+    try {
+      const transcript = join(outside, "transcript.jsonl");
+      writeFileSync(transcript, jsonl([
+        { type: "user", message: { role: "user", content: "outside" }, cwd: config.guestWorkdir, sessionId: CLAUDE_ID },
+      ]));
+      const bucket = join(rootOf(p.id), "claude/projects/-home-agent-workdir");
+      mkdirSync(bucket, { recursive: true });
+      symlinkSync(transcript, join(bucket, `${CLAUDE_ID}.jsonl`));
+
+      const ocOutside = join(outside, "opencode.db");
+      const dbOut = new Database(ocOutside);
+      dbOut.run("CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER)");
+      dbOut.run("INSERT INTO session VALUES (?, NULL, ?, ?, ?, NULL)", [OC_ID, config.guestWorkdir, "Outside", 1_770_000_000_000]);
+      dbOut.close();
+      const ocPath = join(rootOf(p.id), "opencode/db/opencode.db");
+      mkdirSync(dirname(ocPath), { recursive: true });
+      symlinkSync(ocOutside, ocPath);
+
+      symlinkSync(outside, join(rootOf(p.id), "omp/sessions/-outside"));
+      expect(listAgentSessions(p).sessions).toEqual([]);
+    } finally { rmSync(outside, { recursive: true, force: true }); }
   });
 
   test("never reads another project's store", () => {
