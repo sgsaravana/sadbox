@@ -48,7 +48,9 @@ over vsock instead.
   the VM; a workdir with an origin counts as a source, and a Rebuild re-clones
   it instead of starting empty. Repositories cloned into a workdir that is not
   a repository itself are listed on its page with their branch and remote —
-  commit and push those from the terminal.
+  commit and push those from the terminal. A remote URL with embedded
+  credentials is shown redacted in the UI, API responses and logs; enter the
+  full URL again to replace it.
 - **Env files never enter a VM**: `.env` and `.env.*` (`.env.local`,
   `.env.production`, …) at any depth, and anything under a `.env` directory,
   are left out of every copy into a VM — create, rebuild and push. Put what
@@ -432,7 +434,10 @@ over vsock instead.
   The detail view's **Workdir backups** row shows how many are kept; hover the
   count for the latest time, its size and where the copies live, and use
   **Restore…** to write one back over the workdir (files it does not hold are
-  left alone) — the work it replaced is kept as a new backup first. A project
+  left alone) — the work it replaced is kept as a new backup first. Restore
+  checks the archive before unpacking: absolute or parent-traversal paths,
+  escaping symlinks/hard links, special files and unsupported sparse metadata
+  are refused. A project
   that keeps **running** is covered too: every `SADBOX_BACKUP_EVERY_MIN`
   minutes (60) its workdir is copied if anything in it changed. The
   supervisor's **own database** gets the same treatment — `VACUUM INTO` at boot
@@ -456,7 +461,10 @@ over vsock instead.
   `downloads.claude.ai` and the npm registry (`registry.npmjs.org`, for omp
   and opencode) — are allowed without a rule (a block rule still stops them).
   Timed
-  and forever answers persist as rules so the host isn't re-prompted. Rules
+  and forever answers persist as rules so the host isn't re-prompted. Paths are
+  canonicalized once (percent-decoding and dot segments resolved) before rules
+  and vault bindings match them, and the same canonical path is forwarded
+  upstream; malformed paths get a 400. Rules
   (allow/block by host `*.example.com`/`*`, optional path glob + method) and
   header rewrites (set/remove on request or response) are **global** (all VMs)
   or **per-project**. A request `set` value can be a literal or drawn from a
@@ -557,7 +565,9 @@ On a project's detail view these are three tabs of one **Access** card:
     a one-time ticket, which the forward trades for a cookie good for that
     port alone, ending when you sign out of sadbox (or the password changes).
     A page loaded without one is sent to the UI to get it (signing in first if
-    need be); other requests get 401, WebSockets included. sadbox's own
+    need be); other requests get 401, WebSockets included. Existing WebSockets
+    are re-checked and closed when the pass, route access or UI session ends.
+    sadbox's own
     cookies are removed from every request before it reaches the app, and the
     app cannot set them. The path `/__sadbox/auth` is sadbox's, not the app's.
   - **🔓 anyone**: raw TCP for anyone who can reach the host — for a database
@@ -593,7 +603,8 @@ On a project's detail view these are three tabs of one **Access** card:
     reverse direction (a link is one-way), or a caller with no link. Every
     attempt, allowed or refused, appears in the caller's live network log.
   - Links are listed on both projects (**Can be reached from** on the target),
-    can be removed from either end, and are deleted with either project.
+    can be removed from either end, and are deleted with either project;
+    removing a link closes its open tunnels.
   - It works for clients that use the proxy (`HTTP_PROXY`): curl, Bun and
     Node `fetch`, axios, Vite's dev-server proxy, Next.js server code.
     `https://` and other `CONNECT` clients get a raw tunnel to that one port.

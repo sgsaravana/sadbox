@@ -176,6 +176,24 @@ describe("the env file", () => {
 });
 
 describe("changing items", () => {
+  test("a failed live rewrite marks the project's access pending and logs the error", async () => {
+    const s = createItem({ name: "TOKEN", value: "one", inEnv: true, projectIds: [A] });
+    await injectVault(A);
+    const orig = exec.getMockImplementation()!;
+    exec.mockImplementation(async (ref, cmd, stdin) => {
+      if (ref === refFor("proj-" + A)) return { exitCode: 1, stdout: "", stderr: "disk full" };
+      return orig(ref, cmd, stdin);
+    });
+    try {
+      await updateItem(s.id, { value: "two" });
+      expect(db.query("SELECT status FROM project_secrets WHERE project_id=? AND secret_id=?").get(A, s.id))
+        .toEqual({ status: "pending" });
+      expect(events("vault.inject.error").at(-1)).toContain("disk full");
+    } finally {
+      exec.mockImplementation(orig);
+    }
+  });
+
   test("a new value reaches the running projects that use it, not stopped ones", async () => {
     const s = createItem({ name: "TOKEN", value: "one", inEnv: true, projectIds: [A, OFF] });
     await updateItem(s.id, { value: "two" });

@@ -89,4 +89,24 @@ describe("restore safety", () => {
     const entries = inspect([{ name: "pipe", type: "fifo" }]);
     expect(() => assertSafeRestore(entries)).toThrow(/unsupported entry type/);
   });
+
+  test("a PAX size overrides the header size when finding the next entry", () => {
+    const entries = inspect([
+      { name: "ok.txt", pax: { size: "0" }, headerSize: 512 },
+      { name: "hidden", type: "fifo" },
+    ]);
+    expect(entries.map((e) => [e.name, e.type])).toEqual([["ok.txt", "file"], ["hidden", "other"]]);
+    expect(() => assertSafeRestore(entries)).toThrow(/unsupported entry type/);
+  });
+
+  test("sparse PAX metadata is refused", () => {
+    const file = archive([{
+      name: "sparse",
+      pax: { "GNU.sparse.major": "1", "GNU.sparse.minor": "0" },
+      data: "x",
+    }]);
+    try {
+      expect(readTar(file)).toBeNull();
+    } finally { rmSync(join(file, ".."), { recursive: true, force: true }); }
+  });
 });

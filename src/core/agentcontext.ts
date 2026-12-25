@@ -3,13 +3,14 @@
 // the one action the UI offers when it fills up — asking the agent to compact
 // the conversation. Nothing here writes a transcript.
 import { Database } from "bun:sqlite";
-import { closeSync, openSync, readdirSync, readSync, statSync } from "fs";
+import { lstatSync, readdirSync } from "fs";
 import { basename, join } from "path";
 import { config } from "../config";
 import { getDriver } from "../driver";
 import { HISTORY_TOOLS, historyKeyOf, historyRoot, type HistoryOwner, type HistoryTool } from "./history";
 import { getProject, refFor } from "./projects";
 import { captureWorkspace, findSessionPane } from "./workspace";
+import { dirWithin, plainFileWithin, readSlice } from "./safepath";
 
 export interface AgentContext {
   tool: HistoryTool;
@@ -64,19 +65,6 @@ export function contextWindowFor(model: string | null | undefined, opts: { betas
   return 200_000;
 }
 
-function readSlice(path: string, maxBytes: number, fromEnd: boolean): string {
-  let fd: number | null = null;
-  try {
-    fd = openSync(path, "r");
-    const size = statSync(path).size;
-    const len = Math.min(size, maxBytes);
-    const start = fromEnd ? size - len : 0;
-    const buf = Buffer.alloc(len);
-    const n = readSync(fd, buf, 0, len, start);
-    return buf.subarray(0, n).toString("utf8");
-  } catch { return ""; }
-  finally { if (fd != null) try { closeSync(fd); } catch {} }
-}
 const readHead = (path: string) => readSlice(path, HEAD_BYTES, false);
 const readTail = (path: string) => readSlice(path, TAIL_BYTES, true);
 
@@ -103,8 +91,9 @@ function cleanTitle(v: unknown): string {
   return typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 160) : "";
 }
 
-/** Newest `.jsonl` under `dir` (up to a few levels of buckets). */
-function newestJsonl(dir: string, depth = 3): { path: string; mtimeMs: number } | null {
+/** Newest plain `.jsonl` under `dir` (up to a few levels of buckets), confined to `root`. */
+function newestJsonl(root: string, dir: string, depth = 3): { path: string; mtimeMs: number } | null {
+  if (!dirWithin(root, dir)) return null;
   let best: { path: string; mtimeMs: number } | null = null;
   let entries;
   try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return null; }
@@ -112,12 +101,12 @@ function newestJsonl(dir: string, depth = 3): { path: string; mtimeMs: number } 
     const p = join(dir, e.name);
     if (e.isDirectory()) {
       if (depth > 0) {
-        const found = newestJsonl(p, depth - 1);
+        const found = newestJsonl(root, p, depth - 1);
         if (found && (!best || found.mtimeMs > best.mtimeMs)) best = found;
       }
-    } else if (e.isFile() && e.name.endsWith(".jsonl")) {
+    } else if (e.name.endsWith(".jsonl") && plainFileWithin(root, p)) {
       try {
-        const mtimeMs = statSync(p).mtimeMs;
+        const mtimeMs = lstatSync(p).mtimeMs;
         if (!best || mtimeMs > best.mtimeMs) best = { path: p, mtimeMs };
       } catch {}
     }
@@ -141,7 +130,7 @@ function makeContext(
 }
 
 function readClaude(root: string, now: number): AgentContext | null {
-  const file = newestJsonl(join(root, "claude", "projects"));
+  const file = newestJsonl(root, join(root, "claude", "projects"));
   if (!file) return null;
   const id = basename(file.path, ".jsonl");
   if (!SAFE_ID.test(id)) return null;
@@ -179,7 +168,7 @@ function readClaude(root: string, now: number): AgentContext | null {
 }
 
 function readOmp(root: string, now: number): AgentContext | null {
-  const file = newestJsonl(join(root, "omp", "sessions"));
+  const file = newestJsonl(root, join(root, "omp", "sessions"));
   if (!file) return null;
   const base = basename(file.path, ".jsonl");
   let id = base.includes("_") ? base.slice(base.lastIndexOf("_") + 1) : base;
@@ -217,6 +206,7 @@ function readOmp(root: string, now: number): AgentContext | null {
 
 function readOpencode(root: string, now: number): AgentContext | null {
   const path = join(root, "opencode", "db", "opencode.db");
+  if (!plainFileWithin(root, path)) return null;
   let db: Database | null = null;
   try {
     db = new Database(path, { readonly: true });

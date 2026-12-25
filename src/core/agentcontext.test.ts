@@ -2,7 +2,7 @@
 // compact action that types the agent's own /compact into its tmux pane.
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from "fs";
+import { mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { config } from "../config";
 import { getDriver } from "../driver";
@@ -113,6 +113,35 @@ describe("reading agent context usage", () => {
       tokens: 720_000, contextWindow: 1_000_000,
     });
     expect(ctx.percent).toBeCloseTo(72, 5);
+  });
+
+  test("symlinked files, directories and opencode databases are ignored", () => {
+    const a = project("ctx-link-a");
+    const b = project("ctx-link-b");
+    const bClaude = join(storeOf(b.id), "claude/projects/-home-agent-workdir", `${CLAUDE_ID}.jsonl`);
+    put(bClaude, jsonl([{ type: "user", message: { role: "user", content: "not mine" } }]));
+    const aClaude = join(storeOf(a.id), "claude/projects/-home-agent-workdir", `${CLAUDE_ID}.jsonl`);
+    mkdirSync(dirname(aClaude), { recursive: true });
+    symlinkSync(bClaude, aClaude);
+
+    const bOmp = join(storeOf(b.id), "omp/sessions/-workdir", `20261206T100000_${OMP_ID}.jsonl`);
+    put(bOmp, jsonl([{ type: "title", title: "not mine" }]));
+    const aOmpDir = join(storeOf(a.id), "omp/sessions");
+    rmSync(aOmpDir, { recursive: true, force: true });
+    mkdirSync(dirname(aOmpDir), { recursive: true });
+    symlinkSync(dirname(bOmp), aOmpDir, "dir");
+
+    const bDb = join(storeOf(b.id), "opencode/db/opencode.db");
+    mkdirSync(dirname(bDb), { recursive: true });
+    const oc = new Database(bDb);
+    oc.run("CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER, model TEXT)");
+    oc.run("INSERT INTO session VALUES (?, NULL, ?, ?, ?, NULL, ?)", [OC_ID, config.guestWorkdir, "not mine", Date.now(), "claude-opus-5-5"]);
+    oc.close();
+    const aDb = join(storeOf(a.id), "opencode/db/opencode.db");
+    mkdirSync(dirname(aDb), { recursive: true });
+    symlinkSync(bDb, aDb);
+
+    expect(listAgentContext(a)).toEqual([]);
   });
 
   test("only the project's own store is read", () => {

@@ -7,6 +7,7 @@ import { makeProject } from "../../test/helpers";
 import { isCutOff, setCutoff } from "./cutoff";
 import { listPending, requestApproval, resolveApproval } from "./approvals";
 import { recentRequests, subscribe, type PendingView } from "./events";
+import { createRule, deleteRule } from "./rules";
 import { startProxy, stopProxy } from "./proxy";
 
 const A = makeProject("cut-a");
@@ -100,6 +101,25 @@ describe("proxy with the network cut off", () => {
       .toBe("HTTP/1.1 400 Bad Request");
     expect(await ask("GET http://vault.sadbox.internal/v1/ HTTP/1.1\r\nHost: vault.sadbox.internal\r\nConnection: close\r\n\r\n"))
       .toBe("HTTP/1.1 200 OK");
+  });
+
+  test("path rules match the canonical path, not dot-segment traversal", async () => {
+    setCutoff(P, false);
+    const rule = createRule({ scope: "global", action: "block", host: "path-test.example", path: "/admin*" });
+    try {
+      expect(await ask("GET http://path-test.example/safe/../admin HTTP/1.1\r\nHost: path-test.example\r\nConnection: close\r\n\r\n"))
+        .toBe("HTTP/1.1 403 Forbidden");
+      expect(recentRequests(P).at(-1)).toMatchObject({ host: "path-test.example", path: "/admin", status: 403, decision: "blocked" });
+    } finally {
+      deleteRule(rule.id);
+    }
+  });
+
+  test("a malformed request path is rejected before rules or the upstream", async () => {
+    setCutoff(P, false);
+    expect(await ask("GET http://example.com/%ZZ HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"))
+      .toBe("HTTP/1.1 400 Bad Request");
+    expect(recentRequests(P).at(-1)).toMatchObject({ host: "example.com", status: 400, decision: "blocked", error: "bad request path" });
   });
 
   test("query strings are redacted from approval prompts and request logs", async () => {

@@ -415,7 +415,11 @@ async function reinject(projectIds: string[]) {
       db.query("UPDATE project_secrets SET status = 'pending' WHERE project_id = ?").run(pid);
       continue;
     }
-    await injectVault(pid).catch((e) => logEvent(pid, "vault.inject.error", String(e)));
+    await injectVault(pid).catch((e) => {
+      // A failed live rewrite must not leave the previous env value looking current.
+      db.query("UPDATE project_secrets SET status = 'pending' WHERE project_id = ?").run(pid);
+      logEvent(pid, "vault.inject.error", String(e));
+    });
   }
 }
 
@@ -438,8 +442,14 @@ export async function injectVault(projectId: string) {
     refFor(p.name),
     `mkdir -p $(dirname ${config.guestSecretsFile}) && umask 077 && cat > ${config.guestSecretsFile}`,
     { stdin: new TextEncoder().encode(lines.join("\n") + "\n") },
-  );
-  if (r.exitCode !== 0) throw new Error(`vault injection failed: ${r.stderr.trim() || `exit ${r.exitCode}`}`);
+  ).catch((e) => {
+    db.query("UPDATE project_secrets SET status = 'pending' WHERE project_id = ?").run(projectId);
+    throw e;
+  });
+  if (r.exitCode !== 0) {
+    db.query("UPDATE project_secrets SET status = 'pending' WHERE project_id = ?").run(projectId);
+    throw new Error(`vault injection failed: ${r.stderr.trim() || `exit ${r.exitCode}`}`);
+  }
   db.query("UPDATE project_secrets SET status = 'injected' WHERE project_id = ?").run(projectId);
   logEvent(projectId, "vault.inject", `${lines.length} of ${rows.length} item(s) in the env file`);
 }

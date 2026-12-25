@@ -16,7 +16,8 @@ beforeEach(() => {
 describe("setGitRemote", () => {
   test("adds origin to a VM created without one, and records it", async () => {
     const id = makeProject("gr1");
-    expect(await setGitRemote(id, { remote: "https://github.com/o/r.git" })).toEqual({ git_remote: "https://github.com/o/r.git", has_git_token: false });
+    expect(await setGitRemote(id, { remote: "https://github.com/o/r.git" }))
+      .toEqual({ git_remote: "https://github.com/o/r.git", git_remote_has_credentials: false, has_git_token: false });
     expect(git("remote", "get-url", "origin")).toBe("https://github.com/o/r.git");
     expect(getProject(id)!.git_remote).toBe("https://github.com/o/r.git");
   });
@@ -31,7 +32,11 @@ describe("setGitRemote", () => {
   test("credentials in a remote URL never reach the event log", async () => {
     const id = makeProject("gr-redact");
     const remote = "https://user:ghp_abcdefghijklmnopqrstuvwxyz@github.com/o/r.git?access_token=opaque-secret";
-    await setGitRemote(id, { remote });
+    expect(await setGitRemote(id, { remote })).toEqual({
+      git_remote: "https://***@github.com/o/r.git?access_token=…",
+      git_remote_has_credentials: true,
+      has_git_token: false,
+    });
     const detail = projectEvents(id).filter((e) => e.type === "git.remote").at(-1)!.detail;
     expect(detail).toContain("https://***@github.com/o/r.git?access_token=…");
     expect(detail).not.toContain("ghp_");
@@ -79,6 +84,8 @@ describe("what the page reads from the guest probe", () => {
       { dir: "app", branch: "main", remote: "https://github.com/o/app.git" },
       { dir: "libs/core", branch: null, remote: null },
     ]);
+    expect(reposFromProbe({ git_repos: "app\tmain\thttps://user:ghp_abcdefghijklmnopqrstuvwxyz@github.com/o/app.git?access_token=secret" })[0].remote)
+      .toBe("https://***@github.com/o/app.git?access_token=…");
   });
 
   test("how a workdir was sourced", () => {

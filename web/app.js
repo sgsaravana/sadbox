@@ -1405,7 +1405,7 @@ $("#psec-apply").onclick = async () => {
 // ---- git remote of an existing project (origin in the VM's workdir) ----
 const gitremote = $("#gitremote");
 let gitremoteFor = null;
-function openGitRemote({ gitRemote: id, name, current, token, cloned }) {
+function openGitRemote({ gitRemote: id, name, current, token, cloned, credentials }) {
   gitremoteFor = id;
   const f = $("#gitremote-form");
   f.reset();
@@ -1414,6 +1414,7 @@ function openGitRemote({ gitRemote: id, name, current, token, cloned }) {
   $("#gitremote-title").textContent = `Git remote — ${name}`;
   $("#gitremote-hint").textContent = "Set as origin in the VM's workdir, so the agent can fetch and push."
     + " A token is kept in the vault; the VM only gets a placeholder."
+    + (credentials === "1" && !current ? " This remote's URL has embedded credentials and is shown redacted; enter the full URL to replace it." : "")
     + (cloned === "1" && current ? " Rebuild re-clones from this URL." : "");
   $("#gitremote-status").textContent = "";
   gitremote.showModal();
@@ -3384,7 +3385,9 @@ function gitRowsHtml(d, state) {
     <dt>Git remote</dt><dd>${d.git_remote
       ? `${truncHtml(d.git_remote)}${d.has_git_token ? " 🔑" : ""}`
       : `<span class="dim">none</span>`}
-      <button class="mini ${d.git_remote ? "tone-change" : "tone-connect"}" data-git-remote="${d.id}" data-name="${escapeHtml(d.name)}" data-current="${escapeHtml(d.git_remote || "")}"
+      <button class="mini ${d.git_remote ? "tone-change" : "tone-connect"}" data-git-remote="${d.id}" data-name="${escapeHtml(d.name)}"
+        data-current="${escapeHtml(d.git_remote && !d.git_remote_has_credentials ? d.git_remote : "")}"
+        data-credentials="${d.git_remote_has_credentials ? 1 : 0}"
         data-token="${d.has_git_token ? 1 : 0}" data-cloned="${d.source_path ? 0 : 1}"
         ${state === "running" ? "" : `disabled title="Start the VM to change its git remote"`}>${d.git_remote ? "Change" : "Connect a remote…"}</button></dd>`;
 }

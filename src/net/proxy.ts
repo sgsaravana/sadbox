@@ -31,6 +31,7 @@ import { getDriver } from "../driver";
 import { ensureCA, certificateForHost, leafKey, caCertPem, caReady, premintHost } from "./ca";
 import { canonicalHost, evaluate, applyHeaders, headerRuleInjectsSecret, secretHeaderRuleNeedsHttps, type Verdict } from "./rules";
 import { ipv6Bytes } from "./host";
+import { normalizeRequestPath } from "./path";
 import { requestApproval } from "./approvals";
 import { inSetup } from "./setup";
 import { repeatableGuestExec } from "../core/guestops";
@@ -283,6 +284,7 @@ export function readBody(req: IncomingMessage, cap: number): Promise<{ chunks: B
       req.off("end", onEnd);
       req.off("aborted", onAbort);
       req.off("close", onClose);
+      req.off("error", onError);
       resolve({ chunks, over, aborted });
     };
     const onData = (c: Buffer) => {
@@ -420,15 +422,24 @@ async function handleRequest(scheme: "http" | "https", req: IncomingMessage, res
     const started = Date.now();
     const tool = toolFromHeaders(req.headers);
     const projectId = ctx.projectId ?? (await projectForIp(ctx.clientIp))?.id ?? null;
-    // The proxy needs the raw path for rules and the upstream; its own log and
-    // approval prompts keep the shape and drop query values and secret-like
-    // path segments, as WebSocket URLs already do.
-    const red = redactUrl(path);
+    const rawPath = path;
+    const normalized = normalizeRequestPath(rawPath);
+    // The proxy needs the canonical path for rules, bindings and the upstream;
+    // its own log and approval prompts keep the shape and drop query values and
+    // secret-like path segments, as WebSocket URLs already do.
+    const red = redactUrl(normalized ?? rawPath);
     const record = (entry: RequestEntry) => log(projectId, {
       ...entry, path: red.path,
       ...(red.fp ? { urlFp: red.fp } : {}),
       ...(red.params.length ? { urlSecretParams: red.params } : {}),
     });
+    if (normalized === null) {
+      req.resume();
+      try { res.writeHead(400, { "content-type": "text/plain" }); res.end("sadbox: bad request path\n"); } catch {}
+      record({ id: rid(), ts: started, method, scheme, host, path: rawPath, status: 400, decision: "blocked", reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, error: "bad request path" });
+      return;
+    }
+    path = normalized;
 
     // network cut off: nothing leaves, whatever the rules say — checked per request,
     // so a tunnel opened before the switch was flipped stops carrying anything too.
@@ -534,7 +545,7 @@ async function handleRequest(scheme: "http" | "https", req: IncomingMessage, res
         req.resume();
         const why = "a secret-backed header rule is only sent over https";
         try { res.writeHead(403, { "content-type": "text/plain" }); res.end(`sadbox: ${why}\n`); } catch {}
-        log(projectId, { id: rid(), ts: started, method, scheme, host, path, status: 403, decision: "blocked", reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, error: why });
+        record({ id: rid(), ts: started, method, scheme, host, path, status: 403, decision: "blocked", reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, error: why });
         return;
       }
       applyHeaders(projectId, host, "request", headers, scheme);
@@ -790,12 +801,16 @@ async function handleUpgrade(scheme: "http" | "https", req: IncomingMessage, soc
         path = req.url || "/";
       }
     }
-    const red = redactUrl(path);
+    const rawPath = path;
+    const normalized = normalizeRequestPath(rawPath);
+    const red = redactUrl(normalized ?? rawPath);
     const tool = toolFromHeaders(req.headers);
     const refuse = (status: number, reason: string, extra = ""): void => {
       if (projectId) logWs(projectId, started, scheme, host, red, status, "blocked", reason);
       rawReply(socket, status, reason, extra);
     };
+    if (normalized === null) return refuse(400, "bad request path");
+    path = normalized;
 
     if (!projectId) return refuse(403, "no project owns this connection");
     if (isCutOff(projectId)) return refuse(403, CUTOFF_MESSAGE);
@@ -1289,7 +1304,7 @@ function acceptClient(socket: net.Socket, knownProject?: string, onActive?: () =
     // network cut off: refuse the tunnel itself, before any TLS (the request is logged)
     if (isCutOff(owner)) {
       const rawPath = method === "CONNECT" ? "" : pathOfUrl(target);
-      const red = redactUrl(rawPath);
+      const red = redactUrl((rawPath && normalizeRequestPath(rawPath)) || rawPath);
       recordRequest(owner, {
         id: rid(), ts: Date.now(), method: method || "?", scheme: method === "CONNECT" ? "https" : "http",
         host: method === "CONNECT" ? canonicalHost(splitHostPort(target || "", 443).host) : hostOfUrl(target), path: red.path,
