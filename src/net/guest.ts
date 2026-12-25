@@ -25,6 +25,7 @@ const driver = getDriver();
 const RELAY_JS = `const net = require("node:net"), fs = require("node:fs"), path = require("node:path");
 const [port, sock] = [Number(process.argv[2]), process.argv[3]];
 const maxIdle = Math.max(1, Number(process.argv[4]) || 8);
+process.umask(0o077); // the carrier socket is created 0600, never briefly open
 const carriers = [], waiting = [];
 const drop = (list, x) => { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); };
 
@@ -111,6 +112,7 @@ export const guestBridgeProgram = `const net = require("node:net"), fs = require
 const sock = process.argv[2], max = Number(process.argv[3]) || 256;
 const hosts = ["127.0.0.1", "::1"];
 let open = 0;
+process.umask(0o077); // the carrier socket is created 0600, never briefly open
 
 // The app may be on either loopback family (as connect.js allows), so try IPv4
 // and then IPv6. allowHalfOpen: a host that sends its request and then a FIN

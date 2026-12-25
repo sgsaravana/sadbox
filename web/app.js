@@ -2590,6 +2590,7 @@ function showDetailSkeleton() {
        <div id="detail-tools"></div>
        <div id="detail-conn"></div>
      </div>
+     <div id="detail-checkpoints"></div>
      <div id="detail-net">${skeletonNet()}</div>`;
 }
 
@@ -3577,8 +3578,9 @@ function paintDetail(d) {
       </div>
       ${baseImageHtml(d)}
     </div>
-    ${checkpointsPanelHtml(d)}
     ${d.error ? `<div class="panel" style="color:var(--bad)">${escapeHtml(d.error)}</div>` : ""}`);
+  const checkpoints = $("#detail-checkpoints");
+  if (checkpoints) setHtml(checkpoints, checkpointsPanelHtml(d));
   paintTools(d);
   refreshTruncTips(stats);
   paintResourceGraph(lastResource);
