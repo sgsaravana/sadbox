@@ -10,7 +10,7 @@
 // A provider that is not listed here keeps the old copy-in behaviour: no
 // guessing at hostnames (a wrong host would only produce 401s), and no vault
 // item the user did not ask for.
-import { logEvent } from "../db";
+import { db, logEvent } from "../db";
 import { hostMatch } from "../net/rules";
 import { existingPlaceholder, placeholderFor } from "./placeholders";
 import {
@@ -52,12 +52,23 @@ export function isVaultBacked(provider: string): boolean {
   return !!spec && !!itemFor(spec);
 }
 
-/** The item sadbox keeps for a provider: same name, proxy mode, bound to one
- *  of its hosts. Prefers the one `projectId` already has. */
+const MANAGED_BY = "agent-login";
+
+function isLoginItem(item: ItemView, spec: ProviderSpec): boolean {
+  if (item.kind !== "secret" || item.type !== "string" || item.mode !== "proxy") return false;
+  if (!item.bindings.length) return false;
+  return item.bindings.every((b) => spec.hosts.some((h) => hostMatch(b.host, h)));
+}
+
+/** The item sadbox keeps for a provider: created by this module (`managed_by`),
+ *  proxy mode, bound only to one of that provider's hosts. A user-authored
+ *  item of the same name is never matched or modified. Prefers the one
+ *  `projectId` already has. */
 function itemFor(spec: ProviderSpec, projectId?: string): ItemView | null {
-  const items = listItems().filter((i) =>
-    i.name === spec.name && i.mode === "proxy" &&
-    i.bindings.some((b) => spec.hosts.some((h) => hostMatch(b.host, h))));
+  const rows = db.query<{ id: string }, [string, string]>(
+    "SELECT id FROM secrets WHERE managed_by = ? AND name = ? ORDER BY created_at",
+  ).all(MANAGED_BY, spec.name);
+  const items = rows.map((r) => getItem(r.id)).filter((item) => isLoginItem(item, spec));
   if (projectId) {
     const mine = items.find((i) => i.projectIds.includes(projectId));
     if (mine) return mine;
@@ -76,14 +87,15 @@ export async function keepApiKeyInVault(
   if (!spec) return null;
   const existing = itemFor(spec, p.id);
   if (existing) {
-    if (existing.kind !== "secret") return null; // a variable the user keeps, not ours
+    if (!isLoginItem(existing, spec)) return null;
     try {
-      if (!existing.projectIds.includes(p.id)) {
-        await setItemProjects(existing.id, [...existing.projectIds, p.id]);
-      }
+      // Update the value first and grant access only after that succeeds.
       if (itemValue(existing.id) !== key) {
         await updateItem(existing.id, { value: key });
         logEvent(p.id, "vault.capture", `${spec.name}: ${tool} login kept in the vault (placeholders in VMs)`);
+      }
+      if (!existing.projectIds.includes(p.id)) {
+        await setItemProjects(existing.id, [...existing.projectIds, p.id]);
       }
       return getItem(existing.id);
     } catch (e) {
@@ -101,6 +113,7 @@ export async function keepApiKeyInVault(
       bindings: spec.hosts.map((host) => ({ host })),
       projectIds: [p.id],
       note: `${tool} login captured in ${p.name}`,
+      managedBy: MANAGED_BY,
     });
     await applyItem(item.id); // this project's shells get the placeholder now
     logEvent(p.id, "vault.capture", `${spec.name}: ${tool} login kept in the vault (placeholders in VMs)`);
@@ -120,6 +133,14 @@ export async function apiKeyPlaceholder(p: ProjectLike, provider: string): Promi
   if (!spec) return null;
   const item = itemFor(spec, p.id);
   if (!item) return null;
+  let real: string;
+  try {
+    real = itemValue(item.id);
+  } catch (e) {
+    logEvent(p.id, "vault.capture.error", `${spec.name}: ${(e as Error).message}`);
+    return null;
+  }
+  if (!real) return null;
   if (!item.projectIds.includes(p.id)) {
     try {
       await setItemProjects(item.id, [...item.projectIds, p.id]);
@@ -128,5 +149,26 @@ export async function apiKeyPlaceholder(p: ProjectLike, provider: string): Promi
       return null;
     }
   }
-  return existingPlaceholder(p.id, item.id) ?? placeholderFor(p.id, item.id, itemValue(item.id));
+  return existingPlaceholder(p.id, item.id) ?? placeholderFor(p.id, item.id, real);
 }
+
+/** Adopt items created by older versions before `managed_by` existed. Only
+ *  the exact generated note shape and the provider's own bindings qualify; a
+ *  user's item of the same name is left alone. */
+export function migrateLegacyLoginItems(): number {
+  let adopted = 0;
+  for (const item of listItems()) {
+    if (item.kind !== "secret" || item.type !== "string" || item.mode !== "proxy") continue;
+    const row = db.query<{ managed_by: string | null; note: string | null }, [string]>(
+      "SELECT managed_by, note FROM secrets WHERE id = ?",
+    ).get(item.id);
+    if (!row || row.managed_by || !/^(?:omp|opencode) login captured in .+/.test(row.note ?? "")) continue;
+    const spec = Object.values(SPECS).find((s) => s.name === item.name);
+    if (!spec || !isLoginItem(item, spec)) continue;
+    db.query("UPDATE secrets SET managed_by = ? WHERE id = ? AND managed_by IS NULL").run(MANAGED_BY, item.id);
+    adopted++;
+  }
+  return adopted;
+}
+
+migrateLegacyLoginItems();

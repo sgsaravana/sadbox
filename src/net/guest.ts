@@ -246,7 +246,7 @@ const installed = new Set<string>(); // refs written to since this supervisor st
 export function guestToolsScript(): string {
   return (
     `mkdir -p ${config.guestToolsDir} && ` +
-    `if [ ! -x ${config.guestRelayBun} ]; then cp /home/agent/.bun/bin/bun ${config.guestRelayBun} && chmod 0755 ${config.guestRelayBun} || exit 1; fi; ` +
+    `if [ ! -x ${config.guestRelayBun} ]; then echo "sadbox: root-owned Bun is missing at ${config.guestRelayBun} — rebuild the base image" >&2; exit 1; fi; ` +
     `chown root:root ${config.guestToolsDir} ${config.guestRelayBun} ${relayPath} ${connectPath} ${bridgePath} /usr/local/bin/sadbox-vault /usr/local/bin/git-credential-sadbox 2>/dev/null || true; ` +
     `cat > ${relayPath} <<'SADBOX_EOF'\n${RELAY_JS}SADBOX_EOF\n` +
     `cat > ${connectPath} <<'SADBOX_EOF'\n${CONNECT_JS}SADBOX_EOF\n` +
@@ -288,7 +288,17 @@ function relayRunScript(restart: boolean): string {
     `  for i in $(seq 40); do kill -0 "$p" 2>/dev/null || break; sleep 0.05; done; ` +
     `  kill -9 "$p" 2>/dev/null; ` +
     `fi; ` +
-    `if command -v pkill >/dev/null 2>&1; then pkill -f "^${config.guestRelayBun} ${relayPath} " 2>/dev/null || true; fi; ` +
+    `if command -v pkill >/dev/null 2>&1; then ` +
+    `  pkill -f "^${config.guestRelayBun} ${relayPath} " 2>/dev/null || true; ` +
+    `  pkill -f "^${config.guestBun} ${relayPath} " 2>/dev/null || true; ` +
+    `  if command -v pgrep >/dev/null 2>&1; then ` +
+    `    for i in $(seq 20); do ` +
+    `      pgrep -f "^${config.guestRelayBun} ${relayPath} " >/dev/null 2>&1 || ` +
+    `      pgrep -f "^${config.guestBun} ${relayPath} " >/dev/null 2>&1 || break; ` +
+    `      sleep 0.05; ` +
+    `    done; ` +
+    `  fi; ` +
+    `fi; ` +
     `rm -f ${sock} ${pid}; `;
   const start =
     // the child records its own pid, so the pidfile is the Bun process the
@@ -341,6 +351,11 @@ export function bridgeStartScript(): string {
   const sock = config.guestBridgeSocket, pid = `${sock}.pid`;
   return (
     `mkdir -p $(dirname ${sock}) && ` +
+    // older bridges were started with the agent's Bun; stop them before the
+    // pidfile check so a legacy process cannot keep the stale socket alive
+    `if command -v pkill >/dev/null 2>&1; then pkill -f "^${config.guestBun} ${bridgePath} " 2>/dev/null || true; ` +
+    `  if command -v pgrep >/dev/null 2>&1; then for i in $(seq 20); do pgrep -f "^${config.guestBun} ${bridgePath} " >/dev/null 2>&1 || break; sleep 0.05; done; fi; ` +
+    `fi; ` +
     `p=$(cat ${pid} 2>/dev/null); ` +
     `if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then ` +
     // running and listening: nothing to do (do not steal its socket)

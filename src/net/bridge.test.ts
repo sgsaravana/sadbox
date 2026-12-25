@@ -3,14 +3,14 @@
 // host side is driven through a fake agent, so no VM is needed.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import net from "node:net";
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../config";
 import type { AgentClient } from "../driver/agent";
 import type { ByteStream, TerminalHandle } from "../driver/types";
 import { __resetAgentsForTest, __setAgentForTest } from "../driver/container";
-import { bridgeStartScript, ensureGuestTools, guestBridgeProgram, guestToolsScript, relayStartScript } from "./guest";
+import { bridgeStartScript, ensureGuestTools, guestBridgeProgram, guestToolsScript, relayRestartScript, relayStartScript } from "./guest";
 import { forgetGuestBridge, openGuestTunnel } from "./bridge";
 
 const REF = "sadbox-relay-test";
@@ -94,6 +94,22 @@ describe("the guest relay program", () => {
     expect(bridgeStartScript()).toContain(config.guestRelayBun);
     expect(guestToolsScript()).toContain(`chown root:root`);
     expect(guestToolsScript()).not.toContain(`exec ${config.guestBun} `);
+    expect(guestToolsScript()).not.toContain(`cp /home/agent/.bun/bin/bun`);
+    expect(guestToolsScript()).toContain(`[ ! -x ${config.guestRelayBun} ]`);
+    expect(relayRestartScript()).toContain(`pkill -f "^${config.guestBun} ${config.guestToolsDir}/relay.js "`);
+    expect(relayRestartScript()).toContain(`pkill -f "^${config.guestRelayBun} ${config.guestToolsDir}/relay.js "`);
+    expect(bridgeStartScript()).toContain(`pkill -f "^${config.guestBun} ${config.guestToolsDir}/bridge.js "`);
+  });
+
+  test("refuses to install tools when the trusted root Bun is missing", async () => {
+    const trusted = join(process.env.SADBOX_TEST_GUEST_TOOLS!, "bun");
+    const backup = `${trusted}.bak`;
+    renameSync(trusted, backup);
+    try {
+      await expect(ensureGuestTools(`${REF}-missing-bun`)).rejects.toThrow(/root-owned Bun is missing/);
+    } finally {
+      renameSync(backup, trusted);
+    }
   });
 
   test("splices both ways to a port on the guest's loopback", async () => {

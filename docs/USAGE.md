@@ -290,16 +290,18 @@ over vsock instead.
     within five minutes (or at its next start). If a refresh is refused, the Agents page says so — log in
     again in any VM. **Refresh now** and **Forget** are on the page.
   - **API keys** you enter in `omp` or `opencode` are captured from running VMs
-    (every five minutes, and when a VM starts) and put into the others. For a provider sadbox knows the
-    host of (Anthropic, OpenAI, DeepSeek, OpenRouter, Groq, xAI, Mistral,
-    Moonshot, Together) the key is kept in the **vault** as a proxy item for
-    that host, and VMs get a placeholder — the proxy swaps the real key in on
-    the provider's own requests, so the key is never readable in a VM. Any
-    other provider's key is copied in readable, like a key you typed there.
-    A provider's item is named after its usual variable (`DEEPSEEK_API_KEY`,
-    …), and also serves any project it is applied to. Their **OAuth** logins
-    are not shared (a copy stops working once another VM refreshes it): log in
-    per VM.
+    (every five minutes, and when a VM starts) and put into the others. Only
+    recognised coding-agent providers are captured; an unknown entry in an
+    agent auth file is ignored and never copied to other projects. For a
+    provider sadbox knows the host of (Anthropic, OpenAI, DeepSeek, OpenRouter,
+    Groq, xAI, Mistral, Moonshot, Together) the key is kept in the **vault**
+    as a proxy item for that host, and VMs get a placeholder — the proxy swaps
+    the real key in on the provider's own requests, so the key is never
+    readable in a VM. Another recognised provider's key is copied in readable,
+    like a key you typed there. A provider's item is named after its usual
+    variable (`DEEPSEEK_API_KEY`, …), and also serves any project it is applied
+    to. Their **OAuth** logins are not shared (a copy stops working once
+    another VM refreshes it): log in per VM.
   - **Apply to running VMs** copies the current logins in now.
 - **Updating the agents**: the base image carries the versions — `sadbox update`
   (or `sadbox setup`) refreshes it for the next create or rebuild. In a running

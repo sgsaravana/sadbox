@@ -62,6 +62,7 @@ export interface ItemInput {
   swapBody?: boolean;     // proxy: also swap in request bodies (default off)
   bindings?: BindingInput[]; // used in proxy mode, which needs at least one
   projectIds?: string[];
+  managedBy?: string;     // internal owner marker; never accepted from API input
 }
 
 export type ItemPatch = Partial<Omit<ItemInput, "bindings" | "projectIds">>;
@@ -77,6 +78,7 @@ interface ItemRow {
   swap_url: number;
   swap_body: number;
   note: string | null;
+  managed_by: string | null;
   value_enc: string;
   created_at: string;
   updated_at: string | null;
@@ -240,6 +242,8 @@ export function createItem(input: ItemInput): ItemView {
   checkedShape({ name, kind, type, mode, inEnv });
   const value = checkedValue(type, input.value);
   const note = cleanNote(input.note);
+  const managedBy = typeof input.managedBy === "string" && input.managedBy.trim()
+    ? input.managedBy.trim().slice(0, 64) : null;
   const bindings = (input.bindings ?? []).map(validBinding);
   if (mode === "proxy" && !bindings.length) throw new Error("a proxy item needs at least one host it may be sent to");
   const projectIds = [...new Set(input.projectIds ?? [])];
@@ -249,10 +253,10 @@ export function createItem(input: ItemInput): ItemView {
   const id = crypto.randomUUID().slice(0, 8);
   db.transaction(() => {
     db.query(
-      `INSERT INTO secrets (id, project_id, name, value_enc, delivery, kind, value_type, in_env, ask_on_fetch, swap_url, swap_body, note, updated_at)
-       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+      `INSERT INTO secrets (id, project_id, name, value_enc, delivery, kind, value_type, in_env, ask_on_fetch, swap_url, swap_body, note, managed_by, updated_at)
+       VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
     ).run(id, name, encrypt(value), mode, kind, type, inEnv ? 1 : 0, (input.askOnFetch ?? kind === "secret") ? 1 : 0,
-      input.swapUrl ? 1 : 0, input.swapBody ? 1 : 0, note);
+      input.swapUrl ? 1 : 0, input.swapBody ? 1 : 0, note, managedBy);
     for (const b of bindings) insertBinding(id, b);
     const grant = db.query("INSERT INTO project_secrets (project_id, secret_id, status) VALUES (?, ?, 'pending')");
     for (const pid of projectIds) grant.run(pid, id);

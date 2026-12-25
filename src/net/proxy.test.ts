@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
+import type { IncomingMessage } from "node:http";
 import { config } from "../config";
-import { classifyAddress, mayReachSelf, resolveTarget } from "./proxy";
+import { classifyAddress, mayReachSelf, narrowPrivateRule, readBody, resolveTarget } from "./proxy";
 
 // the machine's own interface addresses, as os.networkInterfaces() would list them
 const own = new Set(["127.0.0.1", "::1", "192.168.50.48", "192.168.64.1", "fe80::1", "2001:db8::10"]);
@@ -66,10 +68,52 @@ describe("this machine is opened only by a rule naming exactly that host", () =>
   test("resolveTarget flags loopback separately from another own address", async () => {
     expect(await resolveTarget("localhost")).toMatchObject({ reach: "self", loopback: true });
     expect(await resolveTarget("127.0.0.1")).toMatchObject({ reach: "self", loopback: true });
+    for (const h of ["::ffff:127.0.0.1", "::ffff:7f00:1", "::127.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::"]) {
+      expect(await resolveTarget(h)).toMatchObject({ reach: "self", loopback: true });
+    }
     const { networkInterfaces } = await import("node:os");
     const own4 = Object.values(networkInterfaces()).flat()
       .find((i) => i?.family === "IPv4" && !i.address.startsWith("127."))?.address;
     if (own4) expect(await resolveTarget(own4)).toMatchObject({ reach: "self", loopback: false });
+  });
+
+  test("LAN addresses need an exact rule: catch-all and wildcard rules fall through to ask", () => {
+    const allow = (host: string) => ({ decision: "allow" as const, rule: { host } });
+    const lan = { reach: "private" as const };
+    expect(narrowPrivateRule(allow("*"), lan)).toEqual({ decision: "ask" });
+    expect(narrowPrivateRule(allow("*.internal.example.com"), lan)).toEqual({ decision: "ask" });
+    expect(narrowPrivateRule(allow("db.internal.example.com"), lan)).toEqual(allow("db.internal.example.com"));
+    expect(narrowPrivateRule(allow("*.internal.example.com"), { reach: "public" })).toEqual(allow("*.internal.example.com"));
+    expect(narrowPrivateRule(allow("*"), null)).toEqual(allow("*"));
+  });
+});
+
+describe("reading a request body", () => {
+  class FakeRequest extends EventEmitter {
+    complete = false;
+    destroyed = false;
+    aborted = false;
+    pause() {}
+  }
+
+  test("resolves with what arrived when the request aborts or errors", async () => {
+    for (const event of ["aborted", "error"] as const) {
+      const req = new FakeRequest();
+      const result = readBody(req as unknown as IncomingMessage, 1024);
+      req.emit("data", Buffer.from("partial"));
+      req.emit(event, new Error("gone"));
+      await expect(result).resolves.toEqual({ chunks: [Buffer.from("partial")], over: false, aborted: true });
+    }
+  });
+
+  test("resolves over the cap and stops listening for data", async () => {
+    const req = new FakeRequest();
+    const result = readBody(req as unknown as IncomingMessage, 4);
+    req.emit("data", Buffer.from("12345"));
+    req.complete = true;
+    req.emit("end");
+    await expect(result).resolves.toEqual({ chunks: [Buffer.from("12345")], over: true, aborted: false });
+    expect(req.listenerCount("data")).toBe(0);
   });
 });
 

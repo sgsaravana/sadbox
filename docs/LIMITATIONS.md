@@ -68,7 +68,8 @@ Detailed current limitations and caveats. See the [README](../README.md#known-li
   `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`
   proxy item with the Anthropic preset still works instead. omp and opencode
   OAuth logins are per VM; a known provider's API key becomes a vault proxy
-  item (placeholders in VMs), an unknown one is copied in readable.
+  item (placeholders in VMs), another recognised provider's key is copied in
+  readable, and unrecognised provider entries are ignored.
 - Agent history is keyed by project id: a store is only ever mounted into its
   own project's VM, and a new project of the same name starts fresh (the old
   store stays under its project, until deleted on the Agents page). Two VMs
