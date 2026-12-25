@@ -53,6 +53,10 @@ describe("raw create logs", () => {
     expect(redactLog("https://user:ghp_abcdefghijklmnopqrstuvwxyz@github.com/o/r"))
       .toBe("https://***@github.com/o/r");
     expect(redactLog("fatal: token ghp_abcdefghijklmnopqrstuvwxyz rejected")).toBe("fatal: token *** rejected");
+    expect(redactLog("clone https://github.com/o/r?access_token=secret&x=1 failed"))
+      .toBe("clone https://github.com/o/r?access_token=…&x=… failed");
+    expect(redactLog("remote=https://github.com/o/r?token=abc"))
+      .toBe("remote=https://github.com/o/r?token=…");
   });
 
   test("log lines keep their source and are one event each", () => {

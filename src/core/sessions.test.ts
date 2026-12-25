@@ -80,6 +80,24 @@ describe("the session index", () => {
     }]);
   });
 
+  test("reads a WAL-mode opencode database through a safe copy", () => {
+    const p = project("sess-oc-wal");
+    const path = join(rootOf(p.id), "opencode/db/opencode.db");
+    mkdirSync(dirname(path), { recursive: true });
+    const oc = new Database(path);
+    oc.run("PRAGMA journal_mode=WAL");
+    oc.run("CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER)");
+    oc.run("INSERT INTO session VALUES (?, NULL, ?, ?, ?, NULL)", [OC_ID, config.guestWorkdir, "WAL session", 1_770_000_000_000]);
+    try {
+      expect(listAgentSessions(p).sessions).toEqual([{
+        tool: "opencode", id: OC_ID, title: "WAL session",
+        cwd: config.guestWorkdir, updatedAt: new Date(1_770_000_000_000).toISOString(),
+      }]);
+    } finally {
+      oc.close();
+    }
+  });
+
   test("never follows symlinks in a VM-written store", () => {
     const p = project("sess-symlink");
     const outside = mkdtempSync(join(tmpdir(), "sadbox-sess-outside-"));

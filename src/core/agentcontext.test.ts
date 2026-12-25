@@ -115,6 +115,23 @@ describe("reading agent context usage", () => {
     expect(ctx.percent).toBeCloseTo(72, 5);
   });
 
+  test("reads a WAL-mode opencode database through a safe copy", () => {
+    const p = project("ctx-oc-wal");
+    const path = join(storeOf(p.id), "opencode/db/opencode.db");
+    mkdirSync(dirname(path), { recursive: true });
+    const oc = new Database(path);
+    oc.run("PRAGMA journal_mode=WAL");
+    oc.run("CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_archived INTEGER, model TEXT)");
+    oc.run("INSERT INTO session VALUES (?, NULL, ?, ?, ?, NULL, ?)", [OC_ID, config.guestWorkdir, "WAL context", Date.now(), "claude-opus-5-5"]);
+    try {
+      expect(listAgentContext(p)[0]).toMatchObject({
+        tool: "opencode", id: OC_ID, title: "WAL context", model: "claude-opus-5-5",
+      });
+    } finally {
+      oc.close();
+    }
+  });
+
   test("symlinked files, directories and opencode databases are ignored", () => {
     const a = project("ctx-link-a");
     const b = project("ctx-link-b");

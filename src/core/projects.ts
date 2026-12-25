@@ -345,10 +345,24 @@ export function projectEvents(projectId: string, after = 0, limit = 100, tail = 
   ).all(projectId, after, limit);
 }
 
+function redactUrlText(raw: string): string {
+  try {
+    const u = new URL(raw);
+    const auth = u.username || u.password ? "***@" : "";
+    const red = redactUrl(u.pathname + u.search);
+    return `${u.protocol}//${auth}${u.host}${red.path}`;
+  } catch {
+    return raw
+      .replace(/(https?:\/\/)[^\s/@]+@/gi, "$1***@")
+      .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,})\b/g, "***");
+  }
+}
+
 /** Clean command output before it goes into a project's create log: a git
  *  remote may carry a token in its URL, and error text can echo it. */
 export function redactLog(text: string): string {
   return String(text)
+    .replace(/\bhttps?:\/\/[^\s"'<>]+/gi, (url) => redactUrlText(url))
     .replace(/(https?:\/\/)[^\s/@]+@/gi, "$1***@")
     .replace(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,})\b/g, "***");
 }
@@ -356,15 +370,7 @@ export function redactLog(text: string): string {
 /** A git remote as it may be logged or shown: credentials in the URL (userinfo
  *  or query) are replaced, the host and path shape stay readable. */
 export function redactRemoteUrl(remote: string): string {
-  const raw = String(remote ?? "");
-  try {
-    const u = new URL(raw);
-    const auth = u.username || u.password ? "***@" : "";
-    const red = redactUrl(u.pathname + u.search);
-    return `${u.protocol}//${auth}${u.host}${red.path}`;
-  } catch {
-    return redactLog(raw);
-  }
+  return redactUrlText(String(remote ?? ""));
 }
 
 function remoteFields(remote: string | null) {

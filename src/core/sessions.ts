@@ -8,6 +8,7 @@ import { lstatSync, readdirSync, rmSync, unlinkSync } from "fs";
 import { join } from "path";
 import { config } from "../config";
 import { historyKeyOf, historyRoot, HISTORY_TOOLS, type HistoryOwner, type HistoryTool } from "./history";
+import { openReadonlyHistoryDb, type ReadonlyHistoryDb } from "./historydb";
 import { dirWithin, head, plainFileWithin } from "./safepath";
 
 export interface AgentSession {
@@ -176,10 +177,11 @@ function ompSessions(root: string): AgentSession[] {
  *  simply yields no sessions. */
 function opencodeSessions(root: string): AgentSession[] {
   const path = join(root, "opencode", "db", "opencode.db");
-  if (!plainFileWithin(root, path)) return [];
-  let db: Database | null = null;
+  let opened: ReadonlyHistoryDb | null = null;
   try {
-    db = new Database(path, { readonly: true });
+    opened = openReadonlyHistoryDb(root, path);
+    if (!opened) return [];
+    const db = opened.db;
     db.run("PRAGMA busy_timeout = 1000");
     const cols = db.query<{ name: string }, []>("PRAGMA table_info(session)").all().map((c) => c.name);
     if (!cols.includes("id")) return [];
@@ -201,7 +203,7 @@ function opencodeSessions(root: string): AgentSession[] {
   } catch {
     return [];
   } finally {
-    try { db?.close(); } catch {}
+    opened?.close();
   }
 }
 
