@@ -1,6 +1,6 @@
 {
   "name": "sadbox",
-  "version": "0.9.5",
+  "version": "0.9.6",
   "private": true,
   "description": "Supervisor for microVM AI-agent sandboxes",
   "license": "MITNC-1.0",
