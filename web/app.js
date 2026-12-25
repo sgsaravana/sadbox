@@ -1194,8 +1194,16 @@ document.addEventListener("click", async (e) => {
         }
         if (location.hash === `#project/${id}`) await renderDetail(id);
       } finally { b.disabled = false; b.innerHTML = label; }
-    } else if (b.dataset.restore) {
-      await openRestoreBackup(b.dataset.restore);
+    } else if (b.dataset.checkpointNew) {
+      await createCheckpointUi(b.dataset.checkpointNew, b.dataset.name || "project");
+    } else if (b.dataset.checkpointLabel) {
+      await editCheckpointLabel(b.dataset.project, b.dataset.checkpointLabel, b.dataset.title || "");
+    } else if (b.dataset.checkpointPin) {
+      await setCheckpointPinned(b.dataset.project, b.dataset.checkpointPin, b.dataset.pinned !== "1");
+    } else if (b.dataset.checkpointRestore) {
+      await restoreCheckpointUi(b.dataset.project, b.dataset.checkpointRestore, b.dataset.title || "checkpoint");
+    } else if (b.dataset.checkpointDelete) {
+      await deleteCheckpointUi(b.dataset.project, b.dataset.checkpointDelete, b.dataset.title || "checkpoint");
     } else if (b.dataset.unlinkFolder) {
       if (await sadboxConfirm("Disconnect this folder? Nothing in it is changed; the project just stops syncing there.", {
         title: "Disconnect folder", confirmText: "Disconnect",
@@ -1285,43 +1293,76 @@ async function rebuildWithBackup(id, force) {
   }
 }
 
-// ---- put a workdir backup back into its VM ----
-const restoreDlg = $("#restore-backup");
-let restoreFor = null;
+// ---- checkpoint timeline actions ----
+const CHECKPOINT_TRIGGERS = {
+  manual: "Manual checkpoint",
+  "before-rebuild": "Before rebuild",
+  "before-destroy": "Before destroy",
+  "before-restore": "Before restore",
+  stop: "Before stop",
+  periodic: "Automatic snapshot",
+  legacy: "Earlier backup",
+};
+const checkpointTriggerLabel = (trigger) => CHECKPOINT_TRIGGERS[trigger] || "Checkpoint";
 
-async function openRestoreBackup(id) {
-  const data = await api(`/api/projects/${id}/backups`).catch((e) => ({ error: e.message }));
-  if (data.error) return await sadboxAlert(data.error, { title: "Could not open backups" });
-  const list = data.backups || [];
-  if (!list.length) return await sadboxAlert("there are no workdir backups for this project yet — a rebuild, a destroy or a stop makes one", { title: "No workdir backups" });
-  restoreFor = id;
-  $("#restore-list").innerHTML = list.map((b) => {
-    return `<option value="${escapeHtml(b.file)}">${escapeHtml(fmtWhen(b.at))} — ${fmtBytes(b.bytes)}</option>`;
-  }).join("");
-  $("#restore-hint").textContent = `From ${data.dir}`;
-  $("#restore-status").textContent = "";
-  $("#restore-go").disabled = false;
-  restoreDlg.showModal();
+async function createCheckpointUi(id, name) {
+  const answer = await sadboxPrompt(
+    `Save a checkpoint of "${name}"'s workdir?\n\nA checkpoint is a copy of the files in the VM right now. Label it so it is easy to find later; leave it empty for an automatic name.`,
+    { title: "Create checkpoint", inputLabel: "Label (optional)", placeholder: "Before theme changes" },
+  );
+  if (answer == null) return;
+  const r = await api(`/api/projects/${id}/checkpoints`, {
+    method: "POST", body: { label: answer.trim() || undefined },
+  });
+  if (!r.checkpoint) {
+    await sadboxAlert("The workdir is empty — there is nothing to checkpoint.", { title: "Nothing to save" });
+    return;
+  }
+  if (location.hash === `#project/${id}`) await renderDetail(id);
 }
 
-$("#restore-close").onclick = () => restoreDlg.close();
-$("#restore-go").onclick = async () => {
-  const id = restoreFor;
-  const file = $("#restore-list").value;
-  if (!id || !file) return;
-  const go = $("#restore-go");
-  go.disabled = true;
-  $("#restore-status").innerHTML = `<span class="spinner"></span> Restoring…`;
-  try {
-    const r = await api(`/api/projects/${id}/backups/${encodeURIComponent(file)}/restore`, { method: "POST", body: {} });
-    restoreDlg.close();
-    if (location.hash === `#project/${id}`) renderDetail(id);
-    await sadboxAlert(`Restored ${r.entries} entr${r.entries === 1 ? "y" : "ies"} from the backup.${r.kept ? " The work that was there is kept as a new backup." : ""}`, { title: "Backup restored" });
-  } catch (e) {
-    $("#restore-status").textContent = e.message;
-    go.disabled = false;
-  }
-};
+async function editCheckpointLabel(id, file, current) {
+  const answer = await sadboxPrompt(
+    "Give this checkpoint a name. Leave it empty to use the automatic trigger name.",
+    { title: "Checkpoint label", inputLabel: "Label", defaultValue: current || "", placeholder: "Before theme changes" },
+  );
+  if (answer == null) return;
+  await api(`/api/projects/${id}/checkpoints/${encodeURIComponent(file)}`, {
+    method: "PATCH", body: { label: answer.trim() || null },
+  });
+  if (location.hash === `#project/${id}`) await renderDetail(id);
+}
+
+async function setCheckpointPinned(id, file, pinned) {
+  await api(`/api/projects/${id}/checkpoints/${encodeURIComponent(file)}`, {
+    method: "PATCH", body: { pinned },
+  });
+  if (location.hash === `#project/${id}`) await renderDetail(id);
+}
+
+async function restoreCheckpointUi(id, file, title) {
+  if (!(await sadboxConfirm(
+    `Restore checkpoint "${title}"?\n\nIts files are written over the VM's workdir; files it does not hold are left alone. A copy of what is there now is kept as a new checkpoint first, so this can be undone.`,
+    { title: "Restore checkpoint", confirmText: "Restore", danger: true },
+  ))) return;
+  const r = await api(`/api/projects/${id}/checkpoints/${encodeURIComponent(file)}/restore`, {
+    method: "POST", body: {},
+  });
+  if (location.hash === `#project/${id}`) await renderDetail(id);
+  await sadboxAlert(
+    `Restored ${r.entries} entr${r.entries === 1 ? "y" : "ies"} from the checkpoint.${r.kept ? " The work that was there is kept as a new checkpoint." : ""}`,
+    { title: "Checkpoint restored" },
+  );
+}
+
+async function deleteCheckpointUi(id, file, title) {
+  if (!(await sadboxConfirm(
+    `Delete checkpoint "${title}"?\n\nThis removes the saved copy from this machine. It cannot be undone.`,
+    { title: "Delete checkpoint", confirmText: "Delete", danger: true },
+  ))) return;
+  await api(`/api/projects/${id}/checkpoints/${encodeURIComponent(file)}`, { method: "DELETE" });
+  if (location.hash === `#project/${id}`) await renderDetail(id);
+}
 
 // ---- a project's vault dialog: which items it may use ----
 const psec = $("#psec");
@@ -3392,28 +3433,44 @@ function gitRowsHtml(d, state) {
         ${state === "running" ? "" : `disabled title="Start the VM to change its git remote"`}>${d.git_remote ? "Change" : "Connect a remote…"}</button></dd>`;
 }
 
-/** Where the workdir came from, in words. */
-// Workdir copies this machine holds: a rebuild or a destroy takes one first, so
-// the work inside the VM outlives the VM.
-function backupsRowHtml(d) {
-  if (!d.backup_count) return "";
-  const last = d.backups?.[0];
-  const when = last ? fmtWhen(last.at) : "";
-  const size = last ? fmtBytes(last.bytes) : "";
-  const copies = `${d.backup_count} ${d.backup_count === 1 ? "copy" : "copies"}`;
-  const how = "A rebuild or a destroy copies the workdir here first; a stop refreshes it when something changed.";
-  // the row stays compact: hover the count for when, how big and where
-  const detail = [
-    last ? `Last backup: ${when} (${size})` : "No backup details yet",
-    d.backup_dir ? `Location: ${d.backup_dir}` : "",
-    how,
-  ].filter(Boolean).join("\n");
-  return `<dt title="${how}">Workdir backups</dt>
-    <dd class="backups">
-      <div class="bk-line"><span class="bk-count has-tip" tabindex="0" data-tip="${escapeHtml(detail)}" aria-label="${escapeHtml(detail)}">${copies}</span>
-        <button class="mini tone-restore" data-restore="${d.id}" title="Write one of these back into the VM's workdir">↺ Restore…</button>
+function checkpointRowHtml(c, projectId) {
+  const title = c.label || checkpointTriggerLabel(c.trigger);
+  const trigger = checkpointTriggerLabel(c.trigger);
+  const pinned = Boolean(c.pinned);
+  const file = escapeHtml(c.file);
+  const titleAttr = escapeHtml(title);
+  return `<div class="checkpoint-row${pinned ? " pinned" : ""}">
+    <div class="checkpoint-main">
+      <div class="checkpoint-title">${escapeHtml(title)}${pinned ? ` <span class="ck-pin">Pinned</span>` : ""}</div>
+      <div class="checkpoint-meta">${escapeHtml(fmtWhen(c.at))} · ${escapeHtml(trigger)} · ${fmtBytes(c.bytes)}</div>
+    </div>
+    <div class="checkpoint-actions">
+      <button type="button" class="mini tone-restore" data-checkpoint-restore="${file}" data-project="${projectId}" data-title="${titleAttr}" title="Write this checkpoint back into the VM's workdir">Restore</button>
+      <button type="button" class="mini" data-checkpoint-label="${file}" data-project="${projectId}" data-title="${titleAttr}">Label</button>
+      <button type="button" class="mini" data-checkpoint-pin="${file}" data-project="${projectId}" data-pinned="${pinned ? 1 : 0}">${pinned ? "Unpin" : "Pin"}</button>
+      <button type="button" class="mini tone-danger" data-checkpoint-delete="${file}" data-project="${projectId}" data-title="${titleAttr}">Delete</button>
+    </div>
+  </div>`;
+}
+
+/** A visible timeline over the workdir copies: manual and automatic
+ *  checkpoints with labels, triggers, pinning and restore actions. */
+function checkpointsPanelHtml(d) {
+  const list = Array.isArray(d.checkpoints) ? d.checkpoints : (d.backups || []);
+  const canCreate = d.state !== "creating";
+  const location = d.backup_dir ? `Saved under ${escapeHtml(d.backup_dir)}. ` : "";
+  return `<div class="panel checkpoint-panel">
+    <div class="checkpoint-head">
+      <div>
+        <h3>Checkpoint timeline</h3>
+        <span class="hint">${location}Pinned checkpoints are never cleaned up automatically.</span>
       </div>
-    </dd>`;
+      <button type="button" class="mini tone-create" data-checkpoint-new="${d.id}" data-name="${escapeHtml(d.name)}"${canCreate ? "" : ` disabled title="The VM is still being created"`}>+ Checkpoint</button>
+    </div>
+    ${list.length
+      ? `<div class="checkpoint-list">${list.map((c) => checkpointRowHtml(c, d.id)).join("")}</div>`
+      : `<div class="empty">No checkpoints yet. One is saved automatically before rebuilds, destroys, stops, restores and periodically while the VM runs.</div>`}
+  </div>`;
 }
 
 function sourceLabel(d) {
@@ -3515,12 +3572,12 @@ function paintDetail(d) {
           ${gitRowsHtml(d, state)}
           ${folderRowHtml(d, state)}
           <dt>Workdir (in VM)</dt><dd class="mono">${escapeHtml(d.workdir)}</dd>
-          ${backupsRowHtml(d)}
           ${workdirReposHtml(d)}
         </dl>
       </div>
       ${baseImageHtml(d)}
     </div>
+    ${checkpointsPanelHtml(d)}
     ${d.error ? `<div class="panel" style="color:var(--bad)">${escapeHtml(d.error)}</div>` : ""}`);
   paintTools(d);
   refreshTruncTips(stats);

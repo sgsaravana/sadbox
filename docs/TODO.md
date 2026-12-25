@@ -10,8 +10,9 @@ What is on `main` so far: macOS and Linux/KVM (v0.5.0), Intel Macs, Windows
 controls, named routes, self-update, the performance Phase 1–3 work (Q-01–Q-10,
 S-01–S-06, A-01, A-02, A-04, the cheap half of A-03), the Homebrew tap, the
 mobile terminal, attaching a remote or a folder to an empty workdir, forward
-links that follow their listener's scheme, workdir backups with **Restore…**
-and a copy on every stop, the guest knowing its project name, and workdir and
+links that follow their listener's scheme, workdir backups with a labeled
+**Checkpoint timeline**, pinning and restore, a copy on every stop, the guest
+knowing its project name, and workdir and
 database copies on a timer. The sections below are ordered most useful first.
 
 ## Verify before the next release
@@ -265,16 +266,21 @@ Built and on `main` (host-based routes):
       projects use the new image and that a rebuild replaces the VM's disk
       (copied out first) — the old line was what emptied an empty VM on
       2026-12-01.
-- [x] **Restore from the UI.** The **Workdir backups** row has **Restore…**:
+- [x] **Restore from the UI.** The **Checkpoint timeline** has **Restore**:
       it streams the chosen tar into the workdir (`tar -xf - -C` over
       `execWithStdin`, so it never touches a host temp folder), leaves files the
       backup does not hold, and copies the work it is about to replace out first
-      — so a restore can be undone too. API: `GET …/backups`,
-      `POST …/backups/:file/restore`.
+      — so a restore can be undone too. API: `GET/POST …/checkpoints`,
+      `PATCH/DELETE …/checkpoints/:file`, `POST …/checkpoints/:file/restore`.
 - [x] **A copy on the way in, too.** A stop copies the workdir when anything in
       it is newer than the last copy (a marker file in the guest, since
       `find -newermt @epoch` is not portable). That covers a `sed`, a `rm` or a
       bad script, which no agent journal sees.
+- [x] **Checkpoint timeline.** Backups carry a label, trigger (`manual`,
+      `before-rebuild`, `before-destroy`, `before-restore`, `stop`, `periodic`,
+      or `legacy` for old archives) and pin flag; the project page shows them
+      in order with create/label/pin/restore/delete actions. Pinned checkpoints
+      are outside `SADBOX_BACKUP_KEEP` retention.
 - [x] **A snapshot while running.** Every `SADBOX_BACKUP_EVERY_MIN` (60) each
       running project's workdir is copied if anything in it is newer than its
       last copy — same per-project marker as a stop, so an unchanged project

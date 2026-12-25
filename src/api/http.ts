@@ -9,7 +9,7 @@ import { perfOn, perfSnapshot, perfTime, routeKey } from "../perf";
 import { getDriver } from "../driver";
 import type { TerminalHandle } from "../driver/types";
 import { addBinding, applyItem, createItem, deleteBinding, deleteItem, getItem, injectVault, listItems, projectVaultView, revealItem, revokeFetchGrant, setItemProjects, setProjectItems, updateItem } from "../core/vault";
-import { backupsFor, listBackups, restoreBackup } from "../core/backups";
+import { backupWorkdir, backupsFor, deleteCheckpoint, listBackups, listCheckpoints, restoreBackup, updateCheckpoint } from "../core/backups";
 import { connectSyncFolder, initWorkdirRepo, listProjects, setGitRemote, createProject, destroyProject, getProject, projectDetails, projectEvents, projectResourceHistory, projectResources, refFor, projectsWithLiveState, rebuildProject, restartProject, setProjectApp, setProjectCpus, setProjectMemory, startProject, stopProject, updateProjectApp } from "../core/projects";
 import { optionalAppCatalog } from "../core/apps";
 import { syncStatus, syncProject } from "../core/sync";
@@ -433,8 +433,68 @@ export function startServer() {
             return json({ error: msg }, /not found in this project/.test(msg) ? 404 : 400);
           }
         }
-        // workdir copies this machine keeps (a rebuild or a destroy makes one,
-        // a stop refreshes it) and putting one back into the VM
+        // workdir checkpoints: a visible timeline over the same archives the
+        // rebuild/destroy/stop/timer copies make, with labels and pinning.
+        m = p.match(/^\/api\/projects\/([\w-]+)\/checkpoints$/);
+        if (m && req.method === "GET") {
+          const pj = getProject(m[1]);
+          if (!pj) return json({ error: "project not found" }, 404);
+          return json({ dir: backupsFor(pj.id), checkpoints: listCheckpoints(pj.id) });
+        }
+        if (m && req.method === "POST") {
+          const pj = getProject(m[1]);
+          if (!pj || pj.state === "destroyed") return json({ error: "project not found" }, 404);
+          const b = await req.json().catch(() => ({} as { label?: unknown }));
+          const checkpoint = await backupWorkdir({
+            projectId: pj.id, ref: refFor(pj.name), trigger: "manual",
+            label: typeof b?.label === "string" ? b.label : undefined,
+          });
+          if (checkpoint === undefined) {
+            return json({ error: "no VM to checkpoint (the project has no VM, or backups are disabled)" }, 409);
+          }
+          invalidateGuestProbe(refFor(pj.name));
+          if (checkpoint === null) {
+            return json({ ok: true, checkpoint: null, message: "the workdir is empty — nothing to keep" });
+          }
+          return json({ ok: true, checkpoint }, 201);
+        }
+        m = p.match(/^\/api\/projects\/([\w-]+)\/checkpoints\/([^/]+)$/);
+        if (m && req.method === "PATCH") {
+          const pj = getProject(m[1]);
+          if (!pj) return json({ error: "project not found" }, 404);
+          const b = await req.json().catch(() => ({} as { label?: unknown; pinned?: unknown }));
+          try {
+            return json({ ok: true, checkpoint: updateCheckpoint(pj.id, decodeURIComponent(m[2]), {
+              ...(typeof b?.label === "string" || b?.label === null ? { label: b.label } : {}),
+              ...(typeof b?.pinned === "boolean" ? { pinned: b.pinned } : {}),
+            }) });
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            return json({ error: msg }, /no such checkpoint/.test(msg) ? 404 : 400);
+          }
+        }
+        if (m && req.method === "DELETE") {
+          const pj = getProject(m[1]);
+          if (!pj) return json({ error: "project not found" }, 404);
+          try {
+            deleteCheckpoint(pj.id, decodeURIComponent(m[2]));
+            return json({ ok: true });
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            return json({ error: msg }, /no such checkpoint/.test(msg) ? 404 : 400);
+          }
+        }
+        m = p.match(/^\/api\/projects\/([\w-]+)\/checkpoints\/([^/]+)\/restore$/);
+        if (m && req.method === "POST") {
+          const pj = getProject(m[1]);
+          if (!pj) return json({ error: "project not found" }, 404);
+          const out = await restoreBackup({
+            projectId: pj.id, ref: refFor(pj.name), file: decodeURIComponent(m[2]),
+          });
+          invalidateGuestProbe(refFor(pj.name));
+          return json({ ok: true, ...out });
+        }
+        // legacy backups endpoints remain for clients that still use them
         m = p.match(/^\/api\/projects\/([\w-]+)\/backups$/);
         if (m && req.method === "GET") {
           const pj = getProject(m[1]);

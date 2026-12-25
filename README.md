@@ -188,8 +188,9 @@ uninstall, remove the binary and `~/.sadbox`.
   host, expose an HTTP app at `<name>.<SADBOX_ROUTE_DOMAIN>`, or let one VM
   call another on one port. [Details](docs/USAGE.md#port-forwards-named-routes-and-project-links)
 - **Project detail view** — live CPU/memory/disk/network graphs, tmux/terminal
-  state, git/folder/remote info, tools/apps, workdir backups, rebuild/restore
-  and connection health. [Details](docs/USAGE.md#project-detail-view)
+  state, git/folder/remote info, tools/apps, a labeled and pinnable **checkpoint
+  timeline** for workdir rollback, rebuild/restore and connection health.
+  [Details](docs/USAGE.md#project-detail-view)
 
 For the complete feature behavior, including git in the editor, git
 setup/sync-back, optional apps and every detail view control, see

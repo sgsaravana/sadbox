@@ -94,7 +94,7 @@ go through one relay process per VM rather than a fresh process per connection.
 | `SADBOX_WS_MAX_MB` | `512` | Total bytes each way per socket before it is closed |
 | `SADBOX_WS_URL_CREDENTIALS` | `warn` | `warn` (default) or `block` a WebSocket URL whose query/path carries a credential-like value. Values are masked in the log either way |
 | `SADBOX_WS_UPSTREAM_CA` | unset | Extra CA (PEM path) trusted for the upstream side of a WebSocket, on top of the system roots — for a private CA in front of a realtime service. Verification is never disabled |
-| `SADBOX_BACKUP_KEEP` | `3` | Workdir backups kept per project: a rebuild and a destroy copy the VM's workdir to `<data dir>/backups/projects/<project-id>/` first, and a stop copies it when something changed. `0` turns the copy off |
+| `SADBOX_BACKUP_KEEP` | `3` | Unpinned workdir checkpoints kept per project (pinned ones are always kept): a rebuild and a destroy copy the VM's workdir to `<data dir>/backups/projects/<project-id>/` first, and a stop copies it when something changed. `0` turns automatic copies off and disables manual checkpoints |
 | `SADBOX_BACKUP_EVERY_MIN` | `60` | Also copy the workdir of each **running** project this often, when it changed since the last copy (0–1440; `0` turns it off) |
 | `SADBOX_DB_BACKUP_HOURS` | `24` | Copy the supervisor's own SQLite database to `<data dir>/backups/db/` this often, and at boot (`0` turns it off) |
 | `SADBOX_DB_BACKUP_KEEP` | `7` | Database copies kept (0–100; `0` turns the copy off) |

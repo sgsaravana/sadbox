@@ -69,3 +69,57 @@ describe("/api/projects/:id/backups", () => {
     expect((await fetch(`${base}/api/projects/nope/backups`, { headers: { cookie } })).status).toBe(404);
   });
 });
+
+describe("/api/projects/:id/checkpoints", () => {
+  test("creates, labels, pins, restores and deletes a checkpoint", async () => {
+    for (const b of listBackups(A)) rmSync(b.path, { force: true });
+    db.query("DELETE FROM workdir_checkpoints WHERE project_id = ?").run(A);
+    writeFileSync(join(WD, "timeline.txt"), "v1\n");
+
+    const created = await fetch(`${base}/api/projects/${A}/checkpoints`, {
+      method: "POST", headers: { cookie, "content-type": "application/json", origin: base },
+      body: JSON.stringify({ label: "Before demo" }),
+    });
+    expect(created.status).toBe(201);
+    const { checkpoint } = await created.json() as { checkpoint: { file: string; label: string; trigger: string; pinned: boolean } };
+    expect(checkpoint).toMatchObject({ label: "Before demo", trigger: "manual", pinned: false });
+
+    const list = await (await fetch(`${base}/api/projects/${A}/checkpoints`, { headers: { cookie } })).json() as {
+      checkpoints: { file: string; label: string; trigger: string; pinned: boolean }[];
+    };
+    expect(list.checkpoints.find((c) => c.file === checkpoint.file)).toMatchObject({
+      label: "Before demo", trigger: "manual", pinned: false,
+    });
+
+    const patched = await fetch(`${base}/api/projects/${A}/checkpoints/${encodeURIComponent(checkpoint.file)}`, {
+      method: "PATCH", headers: { cookie, "content-type": "application/json", origin: base },
+      body: JSON.stringify({ label: "Release candidate", pinned: true }),
+    });
+    expect(patched.status).toBe(200);
+    expect((await patched.json() as { checkpoint: { label: string; pinned: boolean } }).checkpoint)
+      .toMatchObject({ label: "Release candidate", pinned: true });
+
+    writeFileSync(join(WD, "timeline.txt"), "v2\n");
+    const restored = await fetch(`${base}/api/projects/${A}/checkpoints/${encodeURIComponent(checkpoint.file)}/restore`, {
+      method: "POST", headers: { cookie, "content-type": "application/json", origin: base }, body: "{}",
+    });
+    expect(restored.status).toBe(200);
+    expect(readFileSync(join(WD, "timeline.txt"), "utf8")).toBe("v1\n");
+
+    const deleted = await fetch(`${base}/api/projects/${A}/checkpoints/${encodeURIComponent(checkpoint.file)}`, {
+      method: "DELETE", headers: { cookie, origin: base },
+    });
+    expect(deleted.status).toBe(200);
+    expect(listBackups(A).some((c) => c.file === checkpoint.file)).toBe(false);
+  });
+
+  test("refuses a missing checkpoint and a non-backup name", async () => {
+    expect((await fetch(`${base}/api/projects/${A}/checkpoints/nope.tar`, {
+      method: "PATCH", headers: { cookie, "content-type": "application/json", origin: base }, body: JSON.stringify({ pinned: true }),
+    })).status).toBe(404);
+    expect((await fetch(`${base}/api/projects/${A}/checkpoints/${encodeURIComponent("../x.tar")}`, {
+      method: "DELETE", headers: { cookie, origin: base },
+    })).status).toBe(400);
+  });
+});
+afterAll(() => { db.query("DELETE FROM workdir_checkpoints WHERE project_id = ?").run(A); });

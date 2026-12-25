@@ -107,6 +107,42 @@ describe("the dashboard", () => {
     } finally { w.close(); }
   });
 
+  test("renders the checkpoint timeline with labels, triggers and actions", async () => {
+    const w = page("index.html", "http://localhost/");
+    const loc = { hash: "#projects", pathname: "/", search: "", href: "http://localhost/" };
+    put(w, "location", loc);
+    put(w, "scrollTo", () => {});
+    put(w, "matchMedia", () => ({ matches: false }));
+    put(w, "fetch", async (input: string) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path === "/api/vault") return reply([]);
+      if (path === "/api/projects") return reply([]);
+      if (path === "/api/net/pending") return reply({});
+      if (path === "/api/net/rules") return reply([]);
+      if (path === "/api/toolchain") return reply({ tools: [] });
+      if (path === "/api/tools/latest") return reply([]);
+      if (path === "/api/auth/status") return reply({ enabled: false, signedIn: true });
+      return reply({});
+    });
+    try {
+      w.eval(readFileSync(join(WEB, "app.js"), "utf8"));
+      await until(() => w.document.querySelector("#view-projects")?.hidden === false);
+      const html = w.eval(`checkpointsPanelHtml({
+        id: "p1", name: "demo", state: "running", backup_dir: "/tmp/backups",
+        checkpoints: [
+          { file: "2026-01-02T00-00-00.000Z.tar", bytes: 2048, at: "2026-01-02T00:00:00.000Z", label: "Before demo", trigger: "manual", pinned: true },
+          { file: "2026-01-01T00-00-00.000Z.tar", bytes: 1024, at: "2026-01-01T00:00:00.000Z", label: null, trigger: "before-rebuild", pinned: false },
+        ],
+      })`);
+      expect(html).toContain("Checkpoint timeline");
+      expect(html).toContain("Before demo");
+      expect(html).toContain("Pinned");
+      expect(html).toContain("Before rebuild");
+      expect(html).toContain('data-checkpoint-restore="2026-01-02T00-00-00.000Z.tar"');
+      expect(html).toContain('data-checkpoint-new="p1"');
+    } finally { w.close(); }
+  });
+
   test("routing reaches Settings and its tabs work from the keyboard", async () => {
     const w = page("index.html", "http://localhost/");
     const loc = { hash: "#projects", pathname: "/", search: "", href: "http://localhost/" };

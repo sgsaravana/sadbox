@@ -10,7 +10,7 @@ import { getDriver } from "../driver";
 import { db } from "../db";
 import { makeProject } from "../../test/helpers";
 import { buildTar } from "../../test/tar";
-import { backupWorkdir, backupsFor, listBackups, migrateLegacyBackups, restoreBackup, snapshotPass } from "./backups";
+import { backupWorkdir, backupsFor, deleteCheckpoint, listBackups, listCheckpoints, migrateLegacyBackups, restoreBackup, snapshotPass, updateCheckpoint } from "./backups";
 import { destroyProject, rebuildProject, refFor, stopProject } from "./projects";
 
 const WD = process.env.SADBOX_TEST_WORKDIR!;
@@ -63,6 +63,37 @@ describe("backupWorkdir", () => {
     expect(listBackups(p.id)).toEqual([]);
   });
 
+  test("records labels and triggers, and keeps pinned checkpoints beyond retention", async () => {
+    const p = project("bk-meta");
+    const before = config.backupKeep;
+    config.backupKeep = 1;
+    try {
+      writeFileSync(join(WD, "one.txt"), "1\n");
+      const old = await backupWorkdir({ projectId: p.id, ref: p.ref, trigger: "manual", label: "  Before theme  " });
+      expect(old).toMatchObject({ trigger: "manual", label: "Before theme", pinned: false });
+      updateCheckpoint(p.id, old!.file, { pinned: true });
+
+      await Bun.sleep(5);
+      writeFileSync(join(WD, "two.txt"), "2\n");
+      const newer = await backupWorkdir({ projectId: p.id, ref: p.ref, trigger: "before-rebuild" });
+      expect(newer).toMatchObject({ trigger: "before-rebuild", label: null, pinned: false });
+      expect(listCheckpoints(p.id).map((c) => c.file)).toEqual([newer!.file, old!.file]);
+      expect(listCheckpoints(p.id).find((c) => c.file === old!.file)?.pinned).toBe(true);
+    } finally { config.backupKeep = before; }
+  });
+
+  test("renames, pins and deletes a checkpoint", async () => {
+    const p = project("bk-edit");
+    writeFileSync(join(WD, "doc.txt"), "v1\n");
+    const b = await backupOf(p);
+    expect(updateCheckpoint(p.id, b!.file, { label: "Good version", pinned: true })).toMatchObject({
+      label: "Good version", pinned: true, trigger: "manual",
+    });
+    deleteCheckpoint(p.id, b!.file);
+    expect(existsSync(b!.path)).toBe(false);
+    expect(listCheckpoints(p.id)).toEqual([]);
+  });
+
   test("keeps only the newest SADBOX_BACKUP_KEEP", async () => {
     const p = project("bk-prune");
     const before = config.backupKeep;
@@ -96,6 +127,7 @@ describe("what a rebuild or a destroy keeps", () => {
     await rebuildProject(p.id).catch(() => {});
     const kept = listBackups(p.id);
     expect(kept).toHaveLength(1);
+    expect(kept[0].trigger).toBe("before-rebuild");
     expect(unpack(kept[0].path).get("work.txt")).toBe("the only copy\n");
   });
 
@@ -107,6 +139,7 @@ describe("what a rebuild or a destroy keeps", () => {
     expect(db.query("SELECT state FROM projects WHERE id = ?").get(p.id)).toMatchObject({ state: "destroyed" });
     const kept = listBackups(p.id);
     expect(kept).toHaveLength(1);
+    expect(kept[0].trigger).toBe("before-destroy");
     expect(unpack(kept[0].path).get("work.txt")).toBe("before the destroy\n");
   });
 });
@@ -168,6 +201,7 @@ describe("restoring one", () => {
     // the work that was in the VM is a backup of its own, taken before the restore
     const kept = listBackups(p.id);
     expect(kept).toHaveLength(2);
+    expect(kept[0].trigger).toBe("before-restore");
     expect(unpack(kept[0].path).get("keep.txt")).toBe("v2\n");
   });
 
@@ -235,6 +269,7 @@ describe("a stop", () => {
     await stopProject(p.id);
     const kept = listBackups(p.id);
     expect(kept).toHaveLength(2);
+    expect(kept[0].trigger).toBe("stop");
     expect(unpack(kept[0].path).get("a.txt")).toBe("2\n");
   });
 });
@@ -246,6 +281,7 @@ describe("the periodic pass", () => {
 
     expect(await snapshotPass([a])).toBe(1);
     expect(listBackups(a.id)).toHaveLength(1);
+    expect(listBackups(a.id)[0].trigger).toBe("periodic");
 
     // nothing changed since: a second pass writes nothing
     expect(await snapshotPass([a])).toBe(0);

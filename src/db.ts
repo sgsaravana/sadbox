@@ -74,7 +74,7 @@ if (refsOldTable("secrets") || refsOldTable("project_secrets")) {
 // Bump when createSchema() gains a table, column or index. An existing
 // database then applies the DDL once and records it in PRAGMA user_version,
 // so every later start pays a single PRAGMA read instead of ~30 statements.
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 const schemaVersion = db.query<{ user_version: number }, []>("PRAGMA user_version")
   .get()?.user_version ?? 0;
 
@@ -465,6 +465,20 @@ function createSchema(): void {
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY,
       expires_at INTEGER NOT NULL                -- ms since epoch
+    )`);
+
+  // Checkpoint metadata for the workdir archives (core/backups.ts): a label,
+  // why the copy was made, and whether retention must keep it. Archives made
+  // before this table have no row and show as legacy checkpoints.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS workdir_checkpoints (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      file TEXT NOT NULL,
+      label TEXT,
+      trigger TEXT NOT NULL DEFAULT 'legacy',
+      pinned INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (project_id, file)
     )`);
 
   // Lookup indexes for the hot read paths (vault view, projects list, proxy
