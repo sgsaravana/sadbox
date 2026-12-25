@@ -15,6 +15,8 @@ import { decrypt } from "../crypto";
 import { cachedValue, invalidateProxyCaches } from "./cache";
 import { premintHost } from "./ca";
 import { closeSocketsForRule } from "./wsregistry";
+import { canonicalHost, hostMatch, normalizeHost } from "./host";
+export { canonicalHost, hostMatch, normalizeHost };
 
 /** What a rule authorises: ordinary HTTP, outbound WebSockets, or both. A
  *  missing column on an old row reads as "http"; a block matches every
@@ -192,6 +194,9 @@ export function createHeaderRule(o: {
 
   let valueSecretId: string | null = null;
   if (o.op === "set" && o.valueSecretId) {
+    if (o.direction === "response") {
+      throw new Error("a response header rule cannot use a vault secret — a response value would reach the VM unredacted");
+    }
     const s = db.query<{ id: string }, [string]>("SELECT id FROM secrets WHERE id=?").get(o.valueSecretId);
     if (!s) throw new Error("vault item not found");
     // a project's rule may only use what the project has access to; a global
@@ -271,31 +276,36 @@ export function evaluate(
 ): Verdict {
   const now = Date.now();
   const protocol = req.protocol ?? "http";
+  const host = canonicalHost(req.host);
+  const norm = { ...req, host, protocol };
   const rules = cachedRules(projectId);
   const matches = rules.filter(
-    (r) => (!r.expires_at || Date.parse(r.expires_at) > now) && matchRule(r, { ...req, protocol }),
+    (r) => (!r.expires_at || Date.parse(r.expires_at) > now) && matchRule(r, norm),
   );
   const block = matches.find((r) => r.action === "block");
   if (block) return { decision: "block", rule: block };
   const allow = matches.find((r) => r.action === "allow");
   if (allow) return { decision: "allow", rule: allow };
   // the agents' own hosts are an HTTP convenience; a socket still needs a rule
-  if (protocol === "http" && AGENT_HOSTS.has(req.host.toLowerCase())) return { decision: "allow" };
+  if (protocol === "http" && AGENT_HOSTS.has(host)) return { decision: "allow" };
   if (projectId) {
     // a binding's path is matched without the query string, as the swap matches it
-    const bare = { ...req, path: req.path.split("?")[0], protocol };
+    const bare = { ...norm, path: req.path.split("?")[0] };
     const vault = cachedVaultRules(projectId).find((r) => (!r.expires_at || Date.parse(r.expires_at) > now) && matchRule(r, bare));
     if (vault) return { decision: "allow", rule: vault };
   }
   return { decision: "ask" };
 }
 
-/** Apply header rewrites in place. `headers` uses lowercased keys (node style). */
+/** Apply header rewrites in place. `headers` uses lowercased keys (node style).
+ *  Secret-backed request rules only reach HTTPS upstreams; response rules never
+ *  resolve a secret (a response value would bypass redaction). */
 export function applyHeaders(
   projectId: string | null,
   host: string,
   direction: "request" | "response",
   headers: Record<string, unknown>,
+  scheme: "http" | "https" = "https",
 ): void {
   const rules = cachedHeaderRules(projectId);
   for (const r of rules) {
@@ -307,6 +317,7 @@ export function applyHeaders(
     }
     let value = r.value ?? "";
     if (r.value_secret_id) {
+      if (direction === "response" || scheme !== "https") continue;
       // resolve from the vault — only an item this project has access to
       const s = db.query<{ value_enc: string }, [string, string | null]>(
         `SELECT s.value_enc FROM secrets s JOIN project_secrets ps ON ps.secret_id = s.id
@@ -339,20 +350,15 @@ export function headerRuleInjectsSecret(projectId: string | null, host: string):
   );
 }
 
-export function hostMatch(pattern: string, host: string): boolean {
-  if (pattern === "*") return true;
-  if (pattern.startsWith("*.")) {
-    const bare = pattern.slice(2);
-    return host === bare || host.endsWith("." + bare);
-  }
-  return host === pattern;
+/** A secret-backed request header rule needs TLS: over plain HTTP it would
+ *  send the real value in clear text, so the proxy refuses the request. */
+export function secretHeaderRuleNeedsHttps(projectId: string | null, host: string): boolean {
+  return cachedHeaderRules(projectId).some(
+    (r) => r.direction === "request" && r.op === "set" && !!r.value_secret_id && hostMatch(r.host, host),
+  );
 }
 
 export function pathMatch(pattern: string, path: string): boolean {
   if (pattern.endsWith("*")) return path.startsWith(pattern.slice(0, -1));
   return path === pattern;
-}
-
-export function normalizeHost(h: string): string {
-  return h.trim().toLowerCase().replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
 }

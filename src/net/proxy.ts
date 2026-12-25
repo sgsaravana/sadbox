@@ -29,7 +29,8 @@ import { db } from "../db";
 import { logEvent } from "../db";
 import { getDriver } from "../driver";
 import { ensureCA, certificateForHost, leafKey, caCertPem, caReady, premintHost } from "./ca";
-import { evaluate, applyHeaders, headerRuleInjectsSecret, type Verdict } from "./rules";
+import { canonicalHost, evaluate, applyHeaders, headerRuleInjectsSecret, secretHeaderRuleNeedsHttps, type Verdict } from "./rules";
+import { ipv6Bytes } from "./host";
 import { requestApproval } from "./approvals";
 import { inSetup } from "./setup";
 import { repeatableGuestExec } from "../core/guestops";
@@ -124,37 +125,70 @@ function ownAddresses(): Set<string> {
   // enough to notice and long enough to skip the scan per request
   if (ownCache && Date.now() - ownCache.at < 30_000) return ownCache.value;
   const s = new Set<string>();
-  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) s.add(i.address.toLowerCase());
+  for (const list of Object.values(networkInterfaces())) for (const i of list ?? []) s.add(canonicalHost(i.address));
   ownCache = { at: Date.now(), value: s };
   return s;
 }
 let ownCache: { at: number; value: Set<string> } | null = null;
 
+const ipv4Text = (b: number[]) => `${b[0]}.${b[1]}.${b[2]}.${b[3]}`;
+const mappedV4 = (b: number[] | null): string | null =>
+  b && b.slice(0, 10).every((x) => x === 0) && b[10] === 0xff && b[11] === 0xff ? ipv4Text(b.slice(12)) : null;
+
 /** An address without brackets, a zone suffix or an IPv4-mapped IPv6 prefix. */
 function bareAddress(addr: string): string {
-  const a = addr.toLowerCase().replace(/^\[|\]$/g, "").replace(/%.*$/, "");
-  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a);
-  return mapped ? mapped[1] : a;
+  const c = canonicalHost(addr);
+  return mappedV4(ipv6Bytes(c)) ?? c;
 }
 
-/** Loopback/unspecified: the supervisor's own listeners live here. */
-function isLoopback(a: string): boolean {
-  if (a === "::1" || a === "::") return true;
+function isLoopbackV4(a: string): boolean {
   if (!net.isIPv4(a)) return false;
   const x = Number(a.split(".")[0]);
   return x === 127 || x === 0;
 }
 
+function isLoopbackV6(b: number[]): boolean {
+  return b.every((x, i) => (i === 15 ? x <= 1 : x === 0));
+}
+
+/** Loopback/unspecified: the supervisor's own listeners live here. */
+function isLoopback(a: string): boolean {
+  const c = canonicalHost(a);
+  if (net.isIPv4(c)) return isLoopbackV4(c);
+  const b = ipv6Bytes(c);
+  return !!b && isLoopbackV6(b);
+}
+
+function embeddedV4(b: number[]): string | null {
+  const zero = (from: number, to: number) => b.slice(from, to).every((x) => x === 0);
+  const mapped = mappedV4(b);
+  if (mapped) return mapped;
+  if (zero(0, 12)) return ipv4Text(b.slice(12)); // IPv4-compatible
+  if (zero(0, 8) && b[8] === 0xff && b[9] === 0xff && zero(10, 12)) return ipv4Text(b.slice(12)); // IPv4-translated
+  if (b[0] === 0x00 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zero(4, 12)) return ipv4Text(b.slice(12)); // NAT64
+  if (b[0] === 0x20 && b[1] === 0x02) return ipv4Text(b.slice(2, 6)); // 6to4
+  return null;
+}
+
+function classifyV4(a: string, own: Set<string>): Reach {
+  if (own.has(a) || isLoopbackV4(a)) return "self";
+  const [x, y] = a.split(".").map(Number);
+  if (x === 10 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168)) return "private";
+  if ((x === 169 && y === 254) || (x === 100 && y >= 64 && y <= 127)) return "private"; // link-local, CGNAT
+  return "public";
+}
+
 export function classifyAddress(addr: string, own: Set<string> = ownAddresses()): Reach {
-  const a = bareAddress(addr);
-  if (own.has(a) || isLoopback(a)) return "self";
-  if (net.isIPv4(a)) {
-    const [x, y] = a.split(".").map(Number);
-    if (x === 10 || (x === 172 && y >= 16 && y <= 31) || (x === 192 && y === 168)) return "private";
-    if ((x === 169 && y === 254) || (x === 100 && y >= 64 && y <= 127)) return "private"; // link-local, CGNAT
-    return "public";
-  }
-  if (/^f[cd]/.test(a) || /^fe[89ab]/.test(a)) return "private"; // unique-local, link-local
+  const a = canonicalHost(addr);
+  if (own.has(a)) return "self";
+  if (net.isIPv4(a)) return classifyV4(a, own);
+  const b = ipv6Bytes(a);
+  if (!b) return "public";
+  if (isLoopbackV6(b)) return "self";
+  const v4 = embeddedV4(b);
+  if (v4) return classifyV4(v4, own);
+  if ((b[0] & 0xfe) === 0xfc) return "private"; // unique-local
+  if (b[0] === 0xfe && (b[1] & 0xc0) === 0x80) return "private"; // link-local
   return "public";
 }
 
@@ -170,7 +204,7 @@ const DNS_MISS_TTL_MS = 15_000; // negative answers too, or a dead name is re-as
 const dnsCache = new Map<string, { at: number; result: { address: string; reach: Reach; loopback: boolean } | null }>();
 
 export async function resolveTarget(host: string): Promise<{ address: string; reach: Reach; loopback: boolean } | null> {
-  const bare = host.replace(/^\[|\]$/g, "").toLowerCase();
+  const bare = canonicalHost(host);
   const cached = config.proxyCache && process.env.NODE_ENV !== "test" ? dnsCache.get(bare) : undefined;
   if (cached && Date.now() - cached.at < (cached.result ? DNS_TTL_MS : DNS_MISS_TTL_MS)) {
     perfCount("proxy.dns.hit");
@@ -198,7 +232,7 @@ async function resolveUncached(bare: string): Promise<{ address: string; reach: 
   const own = ownAddresses();
   let reach: Reach = "public", loopback = false;
   for (const a of addrs) {
-    if (isLoopback(bareAddress(a))) loopback = true;
+    if (isLoopback(a)) loopback = true;
     const r = classifyAddress(a, own);
     if (REACH_RANK[r] > REACH_RANK[reach]) reach = r;
   }
@@ -324,15 +358,16 @@ function makeHandler(scheme: "http" | "https") {
     const ctx = ctxByPort.get(serverCtxKey(req.socket)) ?? { scheme, clientIp: "" };
     let host: string, path: string, port: number;
     if (scheme === "https") {
-      host = splitHostPort(req.headers.host || ctx.connectHost || "", 443).host;
+      host = canonicalHost(splitHostPort(req.headers.host || ctx.connectHost || "", 443).host);
       port = ctx.connectPort ?? 443; // the CONNECT target is authoritative for the port
       path = req.url || "/";
     } else {
       try {
         const u = new URL(req.url!);
-        host = u.hostname; port = u.port ? Number(u.port) : 80; path = u.pathname + u.search;
+        host = canonicalHost(u.hostname); port = u.port ? Number(u.port) : 80; path = u.pathname + u.search;
       } catch {
         ({ host, port } = splitHostPort(req.headers.host || "", 80));
+        host = canonicalHost(host);
         path = req.url || "/";
       }
     }
@@ -342,19 +377,20 @@ function makeHandler(scheme: "http" | "https") {
 
     const projectId = ctx.projectId ?? (await projectForIp(ctx.clientIp))?.id ?? null;
 
-    // the vault, as a VM sees it: answered here, never forwarded anywhere
-    if (host.toLowerCase() === VAULT_HOST) {
-      req.resume();
-      return serveVault(projectId, scheme, method, path, res, tool);
-    }
-
     // network cut off: nothing leaves, whatever the rules say — checked per request,
-    // so a tunnel opened before the switch was flipped stops carrying anything too
+    // so a tunnel opened before the switch was flipped stops carrying anything too.
+    // This comes before the vault and Claude endpoints too: cut off means nothing.
     if (isCutOff(projectId)) {
       req.resume();
       try { res.writeHead(403, { "content-type": "text/plain" }); res.end(`sadbox: ${CUTOFF_MESSAGE}\n`); } catch {}
       log(projectId, { id: rid(), ts: started, method, scheme, host, path, status: 403, decision: "blocked", reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, error: CUTOFF_MESSAGE });
       return;
+    }
+
+    // the vault, as a VM sees it: answered here, never forwarded anywhere
+    if (host === VAULT_HOST) {
+      req.resume();
+      return serveVault(projectId, scheme, method, path, res, tool);
     }
 
     // Claude's token endpoint: answered by sadbox, which owns the login (A7) —
@@ -439,7 +475,14 @@ function makeHandler(scheme: "http" | "https") {
           swapBodyIn && { text: creds.body!, contentType });
         creds = { ...creds, injected: [...creds.injected, ...more.injected], path: more.path, body: more.body };
       }
-      applyHeaders(projectId, host, "request", headers);
+      if (scheme !== "https" && secretHeaderRuleNeedsHttps(projectId, host)) {
+        req.resume();
+        const why = "a secret-backed header rule is only sent over https";
+        try { res.writeHead(403, { "content-type": "text/plain" }); res.end(`sadbox: ${why}\n`); } catch {}
+        log(projectId, { id: rid(), ts: started, method, scheme, host, path, status: 403, decision: "blocked", reqBytes: 0, respBytes: 0, durationMs: Date.now() - started, error: why });
+        return;
+      }
+      applyHeaders(projectId, host, "request", headers, scheme);
     }
     const credLog = (redacted: string[] = []) => ({
       ...(creds?.injected.length ? { credentials: creds.injected } : {}),
@@ -467,9 +510,10 @@ function makeHandler(scheme: "http" | "https") {
           ...(net.isIP(host) ? {} : { servername: host }) },
         (upRes) => {
           const out: Record<string, unknown> = { ...upRes.headers };
-          // a real secret value never reaches the VM, even echoed back in a header…
+          // response header rules first, then scrub: a rule cannot smuggle a
+          // real secret back to the VM after redaction
+          if (projectId) applyHeaders(projectId, host, "response", out, scheme);
           const redacted = projectId ? redactResponse(projectId, out) : [];
-          if (projectId) applyHeaders(projectId, host, "response", out);
           // …or in a textual body (decoded first if compressed; sent on uncompressed)
           const status = upRes.statusCode || 502;
           const hasBody = method !== "HEAD" && status !== 204 && status !== 304;
@@ -672,14 +716,15 @@ function makeUpgradeHandler(scheme: "http" | "https") {
 
     let host = "", path = "";
     if (scheme === "https") {
-      host = splitHostPort(req.headers.host || ctx.connectHost || "", 443).host;
+      host = canonicalHost(splitHostPort(req.headers.host || ctx.connectHost || "", 443).host);
       path = req.url || "/";
     } else {
       try {
         const u = new URL(req.url!);
-        host = u.hostname; path = u.pathname + u.search;
+        host = canonicalHost(u.hostname); path = u.pathname + u.search;
       } catch {
         ({ host } = splitHostPort(req.headers.host || "", 80));
+        host = canonicalHost(host);
         path = req.url || "/";
       }
     }
@@ -691,6 +736,7 @@ function makeUpgradeHandler(scheme: "http" | "https") {
     };
 
     if (!projectId) return refuse(403, "no project owns this connection");
+    if (isCutOff(projectId)) return refuse(403, CUTOFF_MESSAGE);
     if (scheme !== "https") return refuse(403, "outbound WebSockets need wss (TLS)");
     if (!wsEgressEnabled()) return refuse(403, "outbound WebSockets are not enabled on this host (Settings → Features)");
     if (inSetup(projectId)) return refuse(403, "this project is still being provisioned");
@@ -714,7 +760,7 @@ function makeUpgradeHandler(scheme: "http" | "https") {
     if (headerRuleInjectsSecret(projectId, host)) {
       return refuse(403, "secrets-need-fetch: a WebSocket handshake cannot carry a proxy secret; fetch it into the VM instead");
     }
-    applyHeaders(projectId, host, "request", check.headers);
+    applyHeaders(projectId, host, "request", check.headers, scheme);
 
     let { verdict, target, selfBlocked } = await authorizeDestination(projectId, {
       host, path, method: "GET", port: ctx.connectPort ?? 443, scheme,
@@ -792,11 +838,11 @@ function makeUpgradeHandler(scheme: "http" | "https") {
         return;
       }
 
-      // response header rules and redaction apply to the 101 too
+      // response header rules and redaction apply to the 101 too; scrub last
       const out: Record<string, unknown> = { ...upRes.headers };
       if (projectId) {
+        applyHeaders(projectId, host, "response", out, scheme);
         redactResponse(projectId, out);
-        applyHeaders(projectId, host, "response", out);
       }
       let head101 = "HTTP/1.1 101 Switching Protocols\r\n";
       for (const [k, v] of Object.entries(out)) {
@@ -868,7 +914,7 @@ function makeUpgradeHandler(scheme: "http" | "https") {
   };
 }
 
-const hostOfUrl = (u?: string) => { try { return new URL(u || "").hostname; } catch { return ""; } };
+const hostOfUrl = (u?: string) => { try { return canonicalHost(new URL(u || "").hostname); } catch { return ""; } };
 const pathOfUrl = (u?: string) => { try { const x = new URL(u || ""); return x.pathname + x.search; } catch { return ""; } };
 
 function log(projectId: string | null, entry: RequestEntry): void {
@@ -886,7 +932,8 @@ const MAX_HOST_SERVERS = 256;
 /** The loopback TLS server for one hostname, created on demand. The certificate
  *  may be fresh but not yet valid on a lagging guest clock; wait for it, capped,
  *  instead of delaying every other request (Q-10). */
-function serverForHost(host: string): Promise<number> {
+function serverForHost(rawHost: string): Promise<number> {
+  const host = canonicalHost(rawHost);
   let pr = hostServers.get(host);
   if (pr) return pr;
   pr = (async () => {
@@ -1182,7 +1229,7 @@ function acceptClient(socket: net.Socket, knownProject?: string, onActive?: () =
     if (isCutOff(owner)) {
       recordRequest(owner, {
         id: rid(), ts: Date.now(), method: method || "?", scheme: method === "CONNECT" ? "https" : "http",
-        host: method === "CONNECT" ? splitHostPort(target || "", 443).host : hostOfUrl(target), path: method === "CONNECT" ? "" : pathOfUrl(target),
+        host: method === "CONNECT" ? canonicalHost(splitHostPort(target || "", 443).host) : hostOfUrl(target), path: method === "CONNECT" ? "" : pathOfUrl(target),
         status: 403, decision: "blocked", reqBytes: 0, respBytes: 0, durationMs: 0, error: CUTOFF_MESSAGE,
       });
       try { socket.write(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\nsadbox: ${CUTOFF_MESSAGE}\n`); socket.end(); } catch {}
@@ -1191,14 +1238,15 @@ function acceptClient(socket: net.Socket, knownProject?: string, onActive?: () =
     const who = { clientIp: ip, projectId: knownProject };
     // <project>.sadbox.internal: another VM, reachable only through a link
     let asked = "";
-    if (method === "CONNECT") asked = splitHostPort(target || "", 443).host;
-    else try { asked = new URL(target || "").hostname; } catch {}
+    if (method === "CONNECT") asked = canonicalHost(splitHostPort(target || "", 443).host);
+    else try { asked = canonicalHost(new URL(target || "").hostname); } catch {}
     if (linkTarget(asked) !== undefined) {
       carryLink(socket, buf, method, target || "", knownProject ?? (await projectForIp(ip))?.id ?? null);
       return;
     }
     if (method === "CONNECT") {
-      const { host, port: connectPort } = splitHostPort(target || "", 443);
+      const { host: rawHost, port: connectPort } = splitHostPort(target || "", 443);
+      const host = canonicalHost(rawHost);
       try {
         const port = await serverForHost(host);
         socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
@@ -1224,7 +1272,7 @@ function premintKnownHosts(): void {
   try {
     for (const r of db.query<{ host: string }, []>("SELECT DISTINCT host FROM secret_bindings").all()) hosts.add(r.host);
     for (const r of db.query<{ git_remote: string }, []>("SELECT git_remote FROM projects WHERE git_remote IS NOT NULL").all()) {
-      try { hosts.add(new URL(r.git_remote).hostname); } catch {}
+      try { hosts.add(canonicalHost(new URL(r.git_remote).hostname)); } catch {}
     }
   } catch { /* a fresh database: nothing to pre-mint */ }
   for (const h of hosts) premintHost(h);

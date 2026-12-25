@@ -6,6 +6,7 @@ import { encrypt } from "../crypto";
 import { makeProject } from "../../test/helpers";
 import {
   applyHeaders, createHeaderRule, createRule, deleteRule, evaluate, listHeaderRules, listRules, moveRule, purgeProjectNet,
+  secretHeaderRuleNeedsHttps,
 } from "./rules";
 
 const A = makeProject("rules-a");
@@ -27,11 +28,13 @@ function secret(id: string, value: string, projectIds: string[] = [A, B]) {
 }
 
 describe("createRule", () => {
-  test("normalizes the host: case, scheme, path and port are stripped", () => {
+  test("normalizes the host: case, scheme, path, port and trailing dot are stripped", () => {
     const r = createRule({ scope: "global", action: "allow", host: "  HTTPS://API.GitHub.com:443/repos " });
     expect(r.host).toBe("api.github.com");
     expect(r.scope).toBe("global");
     expect(r.project_id).toBeNull();
+    expect(createRule({ scope: "global", action: "allow", host: "API.GitHub.com." }).host).toBe("api.github.com");
+    expect(createRule({ scope: "global", action: "allow", host: "[0:0:0:0:0:0:0:1]" }).host).toBe("::1");
   });
 
   test("uppercases the method and blanks an empty path", () => {
@@ -66,6 +69,8 @@ describe("evaluate", () => {
     expect(evaluate(A, req("registry.npmjs.org", "/opencode-ai")).decision).toBe("allow");
     createRule({ scope: "global", action: "block", host: "api.anthropic.com" });
     expect(evaluate(A, req("api.anthropic.com", "/v1/messages", "POST")).decision).toBe("block");
+    expect(evaluate(A, req("API.ANTHROPIC.COM", "/v1/messages", "POST")).decision).toBe("block");
+    expect(evaluate(A, req("api.anthropic.com.", "/v1/messages", "POST")).decision).toBe("block");
   });
 
   test("an allow rule allows and reports which rule matched", () => {
@@ -221,6 +226,12 @@ describe("createHeaderRule", () => {
     expect(r.value).toBeNull();
     expect(r.value_secret_id).toBeNull();
   });
+
+  test("a response header rule cannot use a vault secret", () => {
+    const sid = secret("g3", "tok");
+    expect(() => createHeaderRule({ ...base, direction: "response", op: "set", valueSecretId: sid }))
+      .toThrow(/response header rule cannot use a vault secret/);
+  });
 });
 
 describe("applyHeaders", () => {
@@ -236,6 +247,27 @@ describe("applyHeaders", () => {
     const h: Record<string, unknown> = { Cookie: "a=1", accept: "*/*" };
     applyHeaders(A, "x.com", "request", h);
     expect(h).toEqual({ accept: "*/*" });
+  });
+
+  test("a secret-backed request header only applies over https, and never on a response", () => {
+    const sid = secret("g4", "super-secret-value");
+    createHeaderRule({ scope: "global", host: "x.com", direction: "request", op: "set", header: "X-Token", valueSecretId: sid });
+    expect(secretHeaderRuleNeedsHttps(A, "x.com")).toBe(true);
+    expect(secretHeaderRuleNeedsHttps(A, "X.COM.")).toBe(true);
+    const plain: Record<string, unknown> = {};
+    applyHeaders(A, "x.com", "request", plain, "http");
+    expect(plain).toEqual({});
+    const tls: Record<string, unknown> = {};
+    applyHeaders(A, "x.com", "request", tls, "https");
+    expect(tls).toEqual({ "x-token": "super-secret-value" });
+
+    // a legacy response secret row is ignored even if it predates validation
+    const legacy = createHeaderRule({ scope: "global", host: "y.com", direction: "request", op: "set", header: "X-Leak", valueSecretId: sid });
+    db.query("UPDATE net_header_rules SET direction = 'response' WHERE id = ?").run(legacy.id);
+    invalidateProxyCaches();
+    const response: Record<string, unknown> = {};
+    applyHeaders(A, "y.com", "response", response, "https");
+    expect(response).toEqual({});
   });
 
   test("only rules for the matching direction and host apply", () => {

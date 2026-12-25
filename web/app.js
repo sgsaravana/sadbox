@@ -2439,7 +2439,6 @@ $("#create-form").onsubmit = async (e) => {
     form.reset();
     $("#git-fields").hidden = true;
     syncSrcMode();
-    showCreateHistory();
     refreshProjects().catch(() => {});
     closeCreateForm();
     // select it: route() opens the detail view and marks it in the nav
@@ -3922,6 +3921,10 @@ function syncHeaderForm() {
   const form = $("#net-header-add");
   if (!form) return;
   const isSet = form.op.value === "set";
+  const response = form.direction.value === "response";
+  const secretOpt = form.valueSource.querySelector('option[value="secret"]');
+  if (secretOpt) secretOpt.disabled = response;
+  if (response && form.valueSource.value === "secret") form.valueSource.value = "literal";
   const useSecret = form.valueSource.value === "secret";
   form.valueSource.hidden = !isSet;
   form.value.hidden = !isSet || useSecret;
@@ -4608,7 +4611,7 @@ function bindNetHandlers(el) {
     } catch (err) { await sadboxAlert(err.message); }
   });
   const hf = el.querySelector("#net-header-add");
-  ["op", "valueSource", "scope"].forEach((n) => hf[n].addEventListener("change", syncHeaderForm));
+  ["direction", "op", "valueSource", "scope"].forEach((n) => hf[n].addEventListener("change", syncHeaderForm));
   hf.addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);

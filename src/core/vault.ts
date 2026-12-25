@@ -342,6 +342,8 @@ export async function setItemProjects(id: string, projectIds: string[]): Promise
 /** Which items a project may use: exactly these (the env file is not
  *  rewritten here — callers that need it call injectVault). */
 export function setProjectItems(projectId: string, itemIds: string[]) {
+  const project = getProject(projectId);
+  if (!project || project.state === "destroyed") throw new Error(`project not found: ${projectId}`);
   const next = [...new Set(itemIds)];
   const names = new Map<string, string>();
   for (const sid of next) {
@@ -401,7 +403,15 @@ export function projectVaultView(projectId: string) {
 async function reinject(projectIds: string[]) {
   for (const pid of projectIds) {
     const p = getProject(pid);
-    if (p && p.state === "running") await injectVault(pid).catch((e) => logEvent(pid, "vault.inject.error", String(e)));
+    if (!p || p.state === "destroyed") continue;
+    if (p.state !== "running") {
+      // The env file lives on the VM's disk; it is rewritten on the next start,
+      // before tmux or any shell exists. Mark it pending so the UI does not
+      // claim the stopped VM holds the current value.
+      db.query("UPDATE project_secrets SET status = 'pending' WHERE project_id = ?").run(pid);
+      continue;
+    }
+    await injectVault(pid).catch((e) => logEvent(pid, "vault.inject.error", String(e)));
   }
 }
 

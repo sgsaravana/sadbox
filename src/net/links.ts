@@ -12,6 +12,7 @@ import { recordRequest } from "./events";
 import { ensureGuestTools } from "./guest";
 import { openGuestTunnel } from "./bridge";
 import { VAULT_HOST } from "./vaultfetch";
+import { CUTOFF_MESSAGE, isCutOff, onCutoff } from "./cutoff";
 
 // local copy of core/projects' refFor to avoid an import cycle
 const refFor = (name: string) => `sadbox-${name}`;
@@ -110,6 +111,30 @@ function allowed(fromId: string | null, toName: string | null, port: number): Ro
     ? to : null;
 }
 
+type LinkTunnel = { close: () => void };
+const linkTunnels = new Map<string, Set<LinkTunnel>>();
+
+function trackLinkTunnel(projects: string[], tunnel: LinkTunnel): () => void {
+  const ids = [...new Set(projects)];
+  for (const id of ids) {
+    let set = linkTunnels.get(id);
+    if (!set) { set = new Set(); linkTunnels.set(id, set); }
+    set.add(tunnel);
+  }
+  return () => {
+    for (const id of ids) {
+      const set = linkTunnels.get(id);
+      if (!set) continue;
+      set.delete(tunnel);
+      if (!set.size) linkTunnels.delete(id);
+    }
+  };
+}
+
+onCutoff((projectId) => {
+  for (const t of [...(linkTunnels.get(projectId) ?? [])]) t.close();
+});
+
 function refuse(socket: net.Socket, status: number, text: string): void {
   try {
     socket.end(`HTTP/1.1 ${status} ${status === 403 ? "Forbidden" : "Bad Gateway"}\r\ncontent-type: text/plain\r\n` +
@@ -146,10 +171,18 @@ export function carryLink(
       status, decision, durationMs: Date.now() - started, ...(error ? { error } : {}),
     });
   };
+  if (fromId && isCutOff(fromId)) {
+    log(403, "blocked", CUTOFF_MESSAGE);
+    return refuse(socket, 403, `sadbox: ${CUTOFF_MESSAGE}`);
+  }
   if (!to) {
     log(403, "blocked", "no link");
     const from = fromId ? projectRow(fromId)?.name : null;
     return refuse(socket, 403, `sadbox: ${from ?? "this VM"} has no link to ${host}:${port} — add one on the project page (Links)`);
+  }
+  if (isCutOff(to.id)) {
+    log(403, "blocked", CUTOFF_MESSAGE);
+    return refuse(socket, 403, `sadbox: ${CUTOFF_MESSAGE}`);
   }
   if (to.state !== "running") {
     log(502, "allowed", `${to.name} is ${to.state}`);
@@ -162,17 +195,27 @@ export function carryLink(
     const ref = refFor(to.name);
     let tunnel: ByteStream | null = null;
     let queue: Buffer[] | null = [rest];
-    let ended = false, gotStatus = false;
+    let ended = false, gotStatus = false, failed = false, closed = false;
+    let unregister = () => {};
+    const closeTunnel = () => {
+      if (closed) return;
+      closed = true;
+      failed = true;
+      try { tunnel?.kill(); } catch {}
+      try { socket.destroy(); } catch {}
+      unregister();
+    };
+    unregister = trackLinkTunnel([fromId!, to.id], { close: closeTunnel });
+    if (isCutOff(fromId!) || isCutOff(to.id)) { closeTunnel(); return; }
     socket.on("data", (d: Buffer) => { entry.reqBytes += d.length; if (queue) queue.push(d); else tunnel!.write(d); });
     socket.on("end", () => { ended = true; if (!queue) tunnel!.end(); });
-    let failed = false;
-    socket.on("close", () => { tunnel?.kill(); if (!failed) log(gotStatus ? status : null, "allowed"); });
+    socket.on("close", () => { unregister(); tunnel?.kill(); if (!failed) log(gotStatus ? status : null, "allowed"); });
     socket.on("error", () => {});
     let status: number | null = null;
     ensureGuestTools(ref).then(async () => {
-      if (socket.destroyed) return;
+      if (socket.destroyed || closed) return;
       tunnel = await openGuestTunnel(ref, port);
-      if (socket.destroyed) { tunnel.kill(); return; }
+      if (socket.destroyed || closed) { tunnel.kill(); return; }
       tunnel.onData((chunk) => {
         if (!gotStatus && !connect) {
           gotStatus = true;
@@ -188,6 +231,7 @@ export function carryLink(
       queue = null;
       if (ended) tunnel.end();
     }).catch((e) => {
+      if (closed) return;
       failed = true;
       log(502, "allowed", (e as Error).message);
       refuse(socket, 502, `sadbox: cannot reach ${to.name}: ${(e as Error).message}`);

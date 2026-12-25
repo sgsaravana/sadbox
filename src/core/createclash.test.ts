@@ -4,7 +4,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { db, logEvent } from "../db";
 import { makeProject } from "../../test/helpers";
-import { createProject, getProject } from "./projects";
+import { createProject, getProject, recoverInterruptedProjects } from "./projects";
 
 const ids: string[] = [];
 const row = (name: string, state: string) => {
@@ -19,6 +19,19 @@ afterAll(() => {
     db.query("DELETE FROM events WHERE project_id = ?").run(id);
     db.query("DELETE FROM projects WHERE id = ?").run(id);
   }
+});
+
+describe("interrupted creates", () => {
+  test("a row left in creating by a crash becomes a retryable error on startup", () => {
+    const id = row("clash-crash", "creating");
+    logEvent(id, "create.start", "the supervisor crashed");
+    recoverInterruptedProjects(id);
+    expect(getProject(id)).toMatchObject({ state: "error" });
+    expect(getProject(id)!.error).toMatch(/interrupted/);
+    const last = db.query<{ type: string }, [string]>(
+      "SELECT type FROM events WHERE project_id = ? ORDER BY id DESC LIMIT 1").get(id);
+    expect(last?.type).toBe("create.error");
+  });
 });
 
 describe("creating a project whose name is taken", () => {

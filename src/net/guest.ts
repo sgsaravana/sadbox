@@ -60,7 +60,7 @@ function trimIdle() {
 net.createServer((u) => {                       // a carrier, dialed in by the host
   u.on("error", () => {}); u.on("close", () => drop(carriers, u));
   carriers.push(u); pair(); trimIdle();
-}).listen(sock);
+}).listen(sock, () => { try { fs.chmodSync(sock, 0o600); } catch (e) {} });
 
 net.createServer((c) => {                       // a program in this VM
   const w = { c, u: null, buf: [], ended: false, timer: null };
@@ -246,13 +246,15 @@ const installed = new Set<string>(); // refs written to since this supervisor st
 export function guestToolsScript(): string {
   return (
     `mkdir -p ${config.guestToolsDir} && ` +
+    `if [ ! -x ${config.guestRelayBun} ]; then cp /home/agent/.bun/bin/bun ${config.guestRelayBun} && chmod 0755 ${config.guestRelayBun} || exit 1; fi; ` +
+    `chown root:root ${config.guestToolsDir} ${config.guestRelayBun} ${relayPath} ${connectPath} ${bridgePath} /usr/local/bin/sadbox-vault /usr/local/bin/git-credential-sadbox 2>/dev/null || true; ` +
     `cat > ${relayPath} <<'SADBOX_EOF'\n${RELAY_JS}SADBOX_EOF\n` +
     `cat > ${connectPath} <<'SADBOX_EOF'\n${CONNECT_JS}SADBOX_EOF\n` +
     `cat > ${bridgePath} <<'SADBOX_EOF'\n${guestBridgeProgram}SADBOX_EOF\n` +
     `cat > /usr/local/bin/sadbox-vault <<'SADBOX_EOF'\n${VAULT_SH}SADBOX_EOF\n` +
     `cat > /usr/local/bin/git-credential-sadbox <<'SADBOX_EOF'\n${GIT_CREDENTIAL_SH}SADBOX_EOF\n` +
-    `chmod 755 ${config.guestToolsDir} /usr/local/bin/sadbox-vault /usr/local/bin/git-credential-sadbox && chmod 644 ${relayPath} ${connectPath} ${bridgePath} && ` +
-    `git config --system credential.helper sadbox`
+    `chmod 755 ${config.guestToolsDir} ${config.guestRelayBun} /usr/local/bin/sadbox-vault /usr/local/bin/git-credential-sadbox && ` +
+    `chmod 644 ${relayPath} ${connectPath} ${bridgePath} && git config --system credential.helper sadbox`
   );
 }
 
@@ -286,12 +288,12 @@ function relayRunScript(restart: boolean): string {
     `  for i in $(seq 40); do kill -0 "$p" 2>/dev/null || break; sleep 0.05; done; ` +
     `  kill -9 "$p" 2>/dev/null; ` +
     `fi; ` +
-    `if command -v pkill >/dev/null 2>&1; then pkill -f "^${config.guestBun} ${relayPath} " 2>/dev/null || true; fi; ` +
+    `if command -v pkill >/dev/null 2>&1; then pkill -f "^${config.guestRelayBun} ${relayPath} " 2>/dev/null || true; fi; ` +
     `rm -f ${sock} ${pid}; `;
   const start =
     // the child records its own pid, so the pidfile is the Bun process the
     // host will be talking to (setsid's pid is not necessarily that one)
-    `setsid sh -c 'echo $$ > ${pid}; exec ${config.guestBun} ${relayPath} ${config.guestProxyPort} ${sock} ${config.guestRelayIdle}' </dev/null >/dev/null 2>&1 & ` +
+    `setsid sh -c 'echo $$ > ${pid}; exec ${config.guestRelayBun} ${relayPath} ${config.guestProxyPort} ${sock} ${config.guestRelayIdle}' </dev/null >/dev/null 2>&1 & ` +
     `for i in $(seq 50); do [ -S ${sock} ] && exit 0; sleep 0.1; done; ` +
     `echo "relay did not start listening" >&2; exit 1`;
   // "Is it running" = "is the port answering" (matching on the process list
@@ -349,7 +351,7 @@ export function bridgeStartScript(): string {
     `rm -f ${sock} ${pid}; ` +
     // the child records its own pid, so the pidfile is the Bun process the
     // host will be talking to (setsid's pid is not necessarily that one)
-    `setsid sh -c 'echo $$ > ${pid}; exec ${config.guestBun} ${bridgePath} ${sock} ${config.guestBridgeMax}' </dev/null >/dev/null 2>&1 & ` +
+    `setsid sh -c 'echo $$ > ${pid}; exec ${config.guestRelayBun} ${bridgePath} ${sock} ${config.guestBridgeMax}' </dev/null >/dev/null 2>&1 & ` +
     `for i in $(seq 50); do [ -S ${sock} ] && exit 0; sleep 0.1; done; ` +
     `echo "the guest relay did not start listening" >&2; exit 1`
   );

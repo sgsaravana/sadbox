@@ -89,7 +89,11 @@ func listenOn(addr string) (net.Listener, error) {
 		return listenVsock(uint32(port))
 	case "unix":
 		_ = os.Remove(rest)
-		return net.Listen("unix", rest)
+		ln, err := net.Listen("unix", rest)
+		if err == nil {
+			_ = os.Chmod(rest, 0o600)
+		}
+		return ln, err
 	case "tcp":
 		return net.Listen("tcp", rest)
 	}

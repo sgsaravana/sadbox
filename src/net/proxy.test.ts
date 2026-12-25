@@ -9,7 +9,9 @@ const reach = (a: string) => classifyAddress(a, own);
 describe("where a VM's request is allowed to go", () => {
   test("this machine is never a destination, by any of its addresses", () => {
     for (const a of ["127.0.0.1", "127.8.9.10", "0.0.0.0", "::1", "::", "[::1]",
-                     "192.168.50.48", "192.168.64.1", "2001:db8::10", "2001:DB8::10", "fe80::1%en0"]) {
+                     "192.168.50.48", "192.168.64.1", "2001:db8::10", "2001:DB8::10", "fe80::1%en0",
+                     "0:0:0:0:0:0:0:1", "[0:0:0:0:0:0:0:1]", "::ffff:7f00:1", "::ffff:192.168.50.48",
+                     "0:0:0:0:0:ffff:7f00:1", "64:ff9b::7f00:1", "2002:7f00:1::"]) {
       expect(reach(a)).toBe("self");
     }
   });
@@ -19,6 +21,7 @@ describe("where a VM's request is allowed to go", () => {
     expect(reach("::ffff:192.168.50.48")).toBe("self");
     expect(reach("::ffff:10.0.0.5")).toBe("private");
     expect(reach("::ffff:93.184.216.34")).toBe("public");
+    expect(reach("::ffff:a00:5")).toBe("private");
   });
 
   test("LAN, link-local and carrier-NAT ranges are private", () => {
@@ -72,7 +75,8 @@ describe("this machine is opened only by a rule naming exactly that host", () =>
 
 describe("the supervisor itself (its API, the reveal endpoint) is out of a VM's reach", () => {
   test("localhost names and loopback addresses are this machine — refused before any rule is looked at", async () => {
-    for (const h of ["localhost", "LOCALHOST", "api.localhost", "127.0.0.1", "[::1]", "0.0.0.0"]) {
+    for (const h of ["localhost", "LOCALHOST", "api.localhost", "127.0.0.1", "[::1]", "0.0.0.0",
+                     "0:0:0:0:0:0:0:1", "[::ffff:7f00:1]", "64:ff9b::7f00:1"]) {
       expect((await resolveTarget(h))?.reach).toBe("self");
     }
   });
