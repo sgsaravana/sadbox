@@ -150,6 +150,22 @@ func (c client) collect(t *testing.T) outcome {
 	}
 }
 
+func TestUnixListenerIsPrivate(t *testing.T) {
+	path := filepath.Join(shortDir(t), "agent.sock")
+	ln, err := listenOn("unix:" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Fatalf("unix socket mode = %o, want 0600", st.Mode().Perm())
+	}
+}
+
 func TestPing(t *testing.T) {
 	c := dialTest(t, listenTest(t), request{Op: "ping"})
 	ft, p, err := c.read()

@@ -4,7 +4,7 @@ import { join } from "path";
 import { getDriver } from "../driver";
 import { listBackups } from "./backups";
 import { makeProject } from "../../test/helpers";
-import { getProject, projectDetails, recoverProjectConnection, refFor, restartProject, startProject, stopAllProjects, stopProject } from "./projects";
+import { destroyProject, getProject, projectDetails, rebuildProject, recoverProjectConnection, refFor, restartProject, startProject, stopAllProjects, stopProject } from "./projects";
 
 const driver = getDriver();
 const until = async (ok: () => boolean) => { for (let i = 0; i < 100 && !ok(); i++) await Bun.sleep(50); };
@@ -70,9 +70,9 @@ describe("stop / start", () => {
 
   test("restart skips the pre-stop workdir copy (the disk is kept)", async () => {
     const id = makeProject("pw8");
-    const before = listBackups("proj-pw8").length;
+    const before = listBackups(id).length;
     expect((await restartProject(id)).state).toBe("running");
-    expect(listBackups("proj-pw8").length).toBe(before);
+    expect(listBackups(id).length).toBe(before);
   });
 
   test("restart on a stopped VM just starts it", async () => {
@@ -98,6 +98,30 @@ describe("stop / start", () => {
 
   test("starting a project that is gone is refused", async () => {
     await expect(startProject("nope")).rejects.toThrow(/not found/);
+  });
+
+  test("lifecycle operations on one project do not overlap", async () => {
+    const id = makeProject("pwlock");
+    const ref = refFor("proj-pwlock");
+    const orig = driver.inspect.bind(driver);
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const spy = spyOn(driver, "inspect").mockImplementation(async (r) => {
+      if (r === ref) { entered.resolve(); await gate.promise; }
+      return orig(r);
+    });
+    try {
+      const first = startProject(id);
+      await entered.promise;
+      await expect(stopProject(id)).rejects.toThrow(/busy/);
+      await expect(rebuildProject(id)).rejects.toThrow(/busy/);
+      await expect(destroyProject(id)).rejects.toThrow(/busy/);
+      gate.resolve();
+      expect((await first).state).toBe("running");
+    } finally {
+      gate.resolve();
+      spy.mockRestore();
+    }
   });
 
   test("stopAllProjects stops what runs and reports what it cannot", async () => {

@@ -3,6 +3,7 @@ import net from "node:net";
 import { db } from "../db";
 import { makeProject } from "../../test/helpers";
 import { carryLink, createLink, deleteLink, linkTarget, listLinks, purgeProjectLinks } from "./links";
+import { setCutoff } from "./cutoff";
 
 // The preload stubs the `container` CLI so a bridge into any "VM" lands on this
 // machine's loopback — the linked app is just a local server here.
@@ -132,6 +133,32 @@ describe("carrying a request over a link", () => {
   test("a stopped target answers 502", async () => {
     createLink(A, { to: OFF, port: 3000 });
     expect((await via(proxyFor(A), "http://proj-lnk-off.sadbox.internal:3000/")).status).toBe(502);
+  });
+
+  test("a cut-off source or target is refused, and an open tunnel closes on cutoff", async () => {
+    const port = app();
+    createLink(A, { to: B, port });
+    try {
+      setCutoff(A, true);
+      expect((await via(proxyFor(A), `http://proj-lnk-b.sadbox.internal:${port}/`)).status).toBe(403);
+      setCutoff(A, false);
+      setCutoff(B, true);
+      expect((await via(proxyFor(A), `http://proj-lnk-b.sadbox.internal:${port}/`)).status).toBe(403);
+      setCutoff(B, false);
+
+      const proxy = new URL(proxyFor(A));
+      const closed = new Promise<void>((resolve) => {
+        const s = net.connect(Number(proxy.port), "127.0.0.1", () => {
+          s.write(`CONNECT proj-lnk-b.sadbox.internal:${port} HTTP/1.1\r\nHost: proj-lnk-b.sadbox.internal:${port}\r\n\r\n`);
+        });
+        let opened = false;
+        s.on("data", (d) => { if (!opened && d.toString().includes("200 Connection Established")) { opened = true; setCutoff(A, true); } });
+        s.on("close", () => resolve());
+        s.on("error", () => resolve());
+        setTimeout(() => { s.destroy(); resolve(); }, 3000);
+      });
+      await closed;
+    } finally { setCutoff(A, false); setCutoff(B, false); }
   });
 
   test("CONNECT becomes a raw tunnel to the linked port only", async () => {

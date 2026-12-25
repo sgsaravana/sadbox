@@ -3,14 +3,14 @@
 // host side is driven through a fake agent, so no VM is needed.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import net from "node:net";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../config";
 import type { AgentClient } from "../driver/agent";
 import type { ByteStream, TerminalHandle } from "../driver/types";
 import { __resetAgentsForTest, __setAgentForTest } from "../driver/container";
-import { ensureGuestTools, guestBridgeProgram } from "./guest";
+import { bridgeStartScript, ensureGuestTools, guestBridgeProgram, guestToolsScript, relayStartScript } from "./guest";
 import { forgetGuestBridge, openGuestTunnel } from "./bridge";
 
 const REF = "sadbox-relay-test";
@@ -87,6 +87,15 @@ beforeEach(() => { config.fastExec = true; __resetAgentsForTest(); forgetGuestBr
 afterEach(() => { config.fastExec = before; });
 
 describe("the guest relay program", () => {
+  test("its socket is private to root and the host's root processes use the root-owned Bun", async () => {
+    const { sock } = await startRelay();
+    expect(statSync(sock).mode & 0o777).toBe(0o600);
+    expect(relayStartScript()).toContain(config.guestRelayBun);
+    expect(bridgeStartScript()).toContain(config.guestRelayBun);
+    expect(guestToolsScript()).toContain(`chown root:root`);
+    expect(guestToolsScript()).not.toContain(`exec ${config.guestBun} `);
+  });
+
   test("splices both ways to a port on the guest's loopback", async () => {
     const { sock } = await startRelay();
     const app = await echoServer();

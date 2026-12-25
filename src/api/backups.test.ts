@@ -38,16 +38,16 @@ describe("/api/projects/:id/backups", () => {
 
   test("lists the copies this machine holds, and restores one", async () => {
     for (const e of readdirSync(WD)) rmSync(join(WD, e), { recursive: true, force: true });
-    for (const b of listBackups("proj-" + A)) rmSync(b.path, { force: true });
+    for (const b of listBackups(A)) rmSync(b.path, { force: true });
 
     writeFileSync(join(WD, "doc.md"), "before\n");
-    const b = await backupWorkdir({ projectId: A, name: `proj-${A}`, ref: refFor(`proj-${A}`) });
+    const b = await backupWorkdir({ projectId: A, ref: refFor(`proj-${A}`) });
     writeFileSync(join(WD, "doc.md"), "after\n");
 
     const list = await (await fetch(`${base}/api/projects/${A}/backups`, { headers: { cookie } })).json() as
       { dir: string; backups: { file: string; bytes: number }[] };
     expect(list.backups.map((x) => x.file)).toEqual([b!.file]);
-    expect(list.dir).toEndWith(join("backups", `proj-${A}`));
+    expect(list.dir).toEndWith(join("backups", "projects", A));
 
     const r = await fetch(`${base}/api/projects/${A}/backups/${encodeURIComponent(b!.file)}/restore`, {
       method: "POST", headers: { cookie, "content-type": "application/json", origin: base }, body: JSON.stringify({}),

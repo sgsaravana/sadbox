@@ -59,6 +59,10 @@ export const config = {
   // falls back to the CLI. SADBOX_FAST_EXEC=0 forces the CLI (the kill switch).
   fastExec: process.env.SADBOX_FAST_EXEC !== "0",
   guestBun: "/home/agent/.bun/bin/bun",
+  // Root-owned copy of Bun for processes the host starts as root (the proxy
+  // relay and inbound bridge). The agent's own ~/.bun/bin/bun is writable by
+  // agent code, so a root process must never execute it.
+  guestRelayBun: "/usr/local/lib/sadbox/bun",
   // where inbound port forwards (host port → VM port) listen. All interfaces by
   // default, so a forwarded app is reachable at <web UI's domain>:<port> from
   // wherever the UI is — including when the UI itself sits on localhost behind
@@ -75,8 +79,8 @@ export const config = {
   // the public address for it, so pair either with
   // SADBOX_FORWARD_HOST=127.0.0.1 (packaging/caddy/Caddyfile.example).
   // Workdir backups kept per project: every rebuild and destroy copies the VM's
-  // workdir to <data dir>/backups/<project>/ first (core/backups.ts), and only
-  // the newest few are kept. 0 turns the copy off.
+  // workdir to <data dir>/backups/projects/<project id>/ first (core/backups.ts),
+  // and only the newest few are kept. 0 turns the copy off.
   backupKeep: envInt("SADBOX_BACKUP_KEEP", 3, 0, 50),
   // A workdir copy nobody asked for, every this many minutes, for the running
   // projects whose workdir changed since the last one (core/backups.ts). This
