@@ -2,7 +2,6 @@
 // read from the host-side history store the VM writes through its mount, and
 // the one action the UI offers when it fills up — asking the agent to compact
 // the conversation. Nothing here writes a transcript.
-import { Database } from "bun:sqlite";
 import { lstatSync, readdirSync } from "fs";
 import { basename, join } from "path";
 import { config } from "../config";
@@ -10,6 +9,7 @@ import { getDriver } from "../driver";
 import { HISTORY_TOOLS, historyKeyOf, historyRoot, type HistoryOwner, type HistoryTool } from "./history";
 import { getProject, refFor } from "./projects";
 import { captureWorkspace, findSessionPane } from "./workspace";
+import { openReadonlyHistoryDb, type ReadonlyHistoryDb } from "./historydb";
 import { dirWithin, plainFileWithin, readSlice } from "./safepath";
 
 export interface AgentContext {
@@ -206,10 +206,11 @@ function readOmp(root: string, now: number): AgentContext | null {
 
 function readOpencode(root: string, now: number): AgentContext | null {
   const path = join(root, "opencode", "db", "opencode.db");
-  if (!plainFileWithin(root, path)) return null;
-  let db: Database | null = null;
+  let opened: ReadonlyHistoryDb | null = null;
   try {
-    db = new Database(path, { readonly: true });
+    opened = openReadonlyHistoryDb(root, path);
+    if (!opened) return null;
+    const db = opened.db;
     db.run("PRAGMA busy_timeout = 1000");
     const cols = new Set(db.query<{ name: string }, []>("PRAGMA table_info(session)").all().map((c) => c.name));
     if (!cols.has("id")) return null;
@@ -266,7 +267,7 @@ function readOpencode(root: string, now: number): AgentContext | null {
   } catch {
     return null;
   } finally {
-    try { db?.close(); } catch {}
+    opened?.close();
   }
 }
 

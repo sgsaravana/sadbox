@@ -27,6 +27,35 @@ export function dirWithin(root: string, dir: string): boolean {
   try { return lstatSync(dir).isDirectory() && inside(rootReal, dir); } catch { return false; }
 }
 
+/** Read a plain file without following a final symlink or leaving `root`.
+ *  The opened descriptor is re-checked against the path after opening so a
+ *  VM-side swap cannot hand us a different file. */
+export function readPlainFile(root: string, path: string): Buffer | null {
+  const rootReal = rootRealOf(root);
+  if (!rootReal) return null;
+  let fd: number | null = null;
+  try {
+    fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+    const st = fstatSync(fd);
+    if (!st.isFile()) return null;
+    const lstat = lstatSync(path);
+    if (!lstat.isFile() || lstat.ino !== st.ino || lstat.dev !== st.dev) return null;
+    if (!inside(rootReal, path)) return null;
+    const buf = Buffer.alloc(st.size);
+    let got = 0;
+    while (got < st.size) {
+      const n = readSync(fd, buf, got, st.size - got, got);
+      if (n <= 0) return null;
+      got += n;
+    }
+    return buf;
+  } catch {
+    return null;
+  } finally {
+    if (fd != null) try { closeSync(fd); } catch {}
+  }
+}
+
 /** First bytes of an ordinary transcript file, never following a final symlink. */
 export function head(path: string, maxBytes: number): string {
   let fd: number | null = null;
