@@ -67,7 +67,9 @@ export async function serveVault(
   if (!projectId) return fail(403, "this request does not come from a project's VM");
   if (isCutOff(projectId)) return fail(403, CUTOFF_MESSAGE);
   if (method !== "GET") return fail(405, "only GET");
-  const url = new URL(path, `http://${VAULT_HOST}`);
+  let url: URL;
+  try { url = new URL(path, `http://${VAULT_HOST}`); }
+  catch { return fail(400, "bad request path"); }
   if (url.pathname === "/git/credential") {
     const host = (url.searchParams.get("host") ?? "").toLowerCase().replace(/:443$/, "");
     if (!/^[a-z0-9.-]+$/.test(host)) return fail(400, "give ?host=");
@@ -87,7 +89,9 @@ export async function serveVault(
     })), null, 2) + "\n", "application/json");
   }
 
-  const name = decodeURIComponent(m[1]);
+  let name: string;
+  try { name = decodeURIComponent(m[1]); }
+  catch { return fail(400, "bad item name"); }
   const r = items.find((x) => x.name === name);
   if (!r) return fail(404, `this project has no vault item named ${name}`);
   if (r.delivery === "proxy") {

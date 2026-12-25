@@ -25,11 +25,24 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, macos-latest]
+        include:
+          - name: linux
+            runner: ubuntu-24.04
+          # GitHub-hosted macos-latest was not acquirable for this repository;
+          # the local Mac runner carries the default self-hosted labels.
+          - name: macos
+            runner: [self-hosted, macOS, ARM64]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
+
+      # A self-hosted runner inherits the login shell's GOROOT. setup-go puts
+      # the requested Go on PATH but leaves GOROOT alone, so an older local Go
+      # makes the new go binary invoke the old compile tool.
+      - name: Clear inherited GOROOT
+        run: echo "GOROOT=" >> "$GITHUB_ENV"
+
       - uses: actions/setup-go@v6
         with:
           go-version-file: guest/agent/go.mod

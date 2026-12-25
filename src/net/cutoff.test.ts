@@ -94,6 +94,14 @@ describe("proxy with the network cut off", () => {
     expect(await ask("CONNECT api.github.com:443 HTTP/1.1\r\nHost: api.github.com:443\r\n\r\n")).toBe("HTTP/1.1 200 Connection Established");
   });
 
+  test("a malformed vault path is a 400 and the proxy keeps serving", async () => {
+    setCutoff(P, false);
+    expect(await ask("GET http://vault.sadbox.internal/v1/%ZZ HTTP/1.1\r\nHost: vault.sadbox.internal\r\nConnection: close\r\n\r\n"))
+      .toBe("HTTP/1.1 400 Bad Request");
+    expect(await ask("GET http://vault.sadbox.internal/v1/ HTTP/1.1\r\nHost: vault.sadbox.internal\r\nConnection: close\r\n\r\n"))
+      .toBe("HTTP/1.1 200 OK");
+  });
+
   test("query strings are redacted from approval prompts and request logs", async () => {
     setCutoff(P, false);
     const pending = Promise.withResolvers<PendingView>();

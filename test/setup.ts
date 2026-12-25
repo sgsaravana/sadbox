@@ -16,6 +16,11 @@ const workdir = join(dir, "workdir");
 mkdirSync(workdir);
 const guestTools = join(dir, "guest-tools"); // stands in for /usr/local/lib/sadbox in the VM
 const guestSadbox = join(dir, "sadbox-home"); // stands in for /home/agent/.sadbox in the VM
+mkdirSync(guestTools);
+// the base image's root-owned Bun copy; the host must never fall back to the
+// agent-writable home copy when this is missing
+writeFileSync(join(guestTools, "bun"), "#!/bin/sh\nexit 1\n");
+chmodSync(join(guestTools, "bun"), 0o755);
 mkdirSync(guestSadbox);
 const guestBin = join(dir, "guest-bin"); // stands in for /usr/local/bin in the VM
 mkdirSync(guestBin);
@@ -93,6 +98,7 @@ chmodSync(bin, 0o755);
 
 process.env.SADBOX_TEST_WORKDIR = workdir; // for the tests themselves, to seed and inspect it
 process.env.SADBOX_TEST_GUEST_SADBOX = guestSadbox; // the stub's stand-in for /home/agent/.sadbox
+process.env.SADBOX_TEST_GUEST_TOOLS = guestTools; // the stub's stand-in for /usr/local/lib/sadbox
 process.env.SADBOX_TEST_STATS_LOG = statsLog;
 process.env.SADBOX_TEST_IMAGE_RECIPE = join(dir, "image-recipe"); // the label on the stub's base image
 process.env.SADBOX_TEST_BUILDS_LOG = join(dir, "builds.log");

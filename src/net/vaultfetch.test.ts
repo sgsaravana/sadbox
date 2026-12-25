@@ -136,4 +136,10 @@ describe("fetching", () => {
     expect((await get(B, "/v1/B_ONLY", "POST")).status).toBe(405);
     expect((await get(B, "/v2/B_ONLY")).status).toBe(404);
   });
+
+  test("a malformed item name is a 400, not a crash", async () => {
+    for (const path of ["/v1/%ZZ", "/v1/%E0%A4%A"]) {
+      expect(await get(A, path)).toMatchObject({ status: 400 });
+    }
+  });
 });

@@ -156,7 +156,10 @@ function isLoopback(a: string): boolean {
   const c = canonicalHost(a);
   if (net.isIPv4(c)) return isLoopbackV4(c);
   const b = ipv6Bytes(c);
-  return !!b && isLoopbackV6(b);
+  if (!b) return false;
+  if (isLoopbackV6(b)) return true;
+  const v4 = embeddedV4(b);
+  return v4 !== null && isLoopbackV4(v4);
 }
 
 function embeddedV4(b: number[]): string | null {
@@ -268,18 +271,34 @@ const BODY_CAP = 1 << 20;
 
 /** Read a request body, unless it grows past `cap`: then the chunks read so
  *  far come back with `over` set, and the rest is still unread on `req`. */
-function readBody(req: IncomingMessage, cap: number): Promise<{ chunks: Buffer[]; over: boolean }> {
-  return new Promise((resolve, reject) => {
+export function readBody(req: IncomingMessage, cap: number): Promise<{ chunks: Buffer[]; over: boolean; aborted: boolean }> {
+  return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     let n = 0;
+    let done = false;
+    const settle = (over: boolean, aborted: boolean) => {
+      if (done) return;
+      done = true;
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("aborted", onAbort);
+      req.off("close", onClose);
+      resolve({ chunks, over, aborted });
+    };
     const onData = (c: Buffer) => {
       chunks.push(c); n += c.length;
-      if (n > cap) { req.off("data", onData); req.off("end", onEnd); req.pause(); resolve({ chunks, over: true }); }
+      if (n > cap) { req.pause(); settle(true, false); }
     };
-    const onEnd = () => resolve({ chunks, over: false });
+    const onEnd = () => settle(false, false);
+    const onAbort = () => settle(false, true);
+    const onClose = () => { if (!req.complete) settle(false, true); };
+    const onError = () => settle(false, true);
     req.on("data", onData);
     req.once("end", onEnd);
-    req.once("error", reject);
+    req.once("aborted", onAbort);
+    req.once("close", onClose);
+    req.once("error", onError);
+    if (req.destroyed || req.aborted) settle(false, true);
   });
 }
 
@@ -310,6 +329,17 @@ function toolFromHeaders(headers: Record<string, string | string[] | undefined>)
 type Target = { address: string; reach: Reach; loopback: boolean };
 type DestCheck = { verdict: Verdict; target: Target | null; selfBlocked: boolean };
 
+/** A private/LAN destination needs a rule naming that exact host: `*` and
+ *  `*.suffix` were not written with it in mind, so they fall through to ask. */
+export function narrowPrivateRule<T extends { decision: "allow" | "block" | "ask"; rule?: { host: string } }>(
+  verdict: T,
+  target: { reach: Reach } | null,
+): T | { decision: "ask" } {
+  if (!target || target.reach !== "private" || verdict.decision !== "allow" || !verdict.rule) return verdict;
+  const host = verdict.rule.host;
+  return host === "*" || host.startsWith("*.") ? { decision: "ask" } : verdict;
+}
+
 async function authorizeDestination(
   projectId: string | null,
   r: {
@@ -331,9 +361,9 @@ async function authorizeDestination(
         selfBlocked = true;
       }
     } else {
-      // a LAN address needs a rule that names it — "*" was not written with it in mind
+      // a LAN address needs a rule that names it — "*" and wildcards were not written with it in mind
       const lan = target?.reach === "private";
-      if (lan && verdict.decision === "allow" && verdict.rule?.host === "*") verdict = { decision: "ask" };
+      verdict = narrowPrivateRule(verdict, target);
       if (verdict.decision === "ask") {
         if (!projectId) verdict = { decision: "block" }; // unknown source: deny
         // the supervisor's own provisioning (clone, apt) — nobody is there to approve,
@@ -354,7 +384,22 @@ async function authorizeDestination(
 
 // ---- the request handler (shared by the http + per-host https servers) ----
 function makeHandler(scheme: "http" | "https") {
-  return async (req: IncomingMessage, res: ServerResponse) => {
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    handleRequest(scheme, req, res).catch((e: unknown) => {
+      console.error(`sadbox proxy: request failed: ${e instanceof Error ? e.message : e}`);
+      try { req.resume(); } catch {}
+      try {
+        if (res.headersSent) res.destroy();
+        else {
+          res.writeHead(502, { "content-type": "text/plain" });
+          res.end("sadbox: proxy request failed\n");
+        }
+      } catch {}
+    });
+  };
+}
+
+async function handleRequest(scheme: "http" | "https", req: IncomingMessage, res: ServerResponse): Promise<void> {
     const ctx = ctxByPort.get(serverCtxKey(req.socket)) ?? { scheme, clientIp: "" };
     let host: string, path: string, port: number;
     if (scheme === "https") {
@@ -404,7 +449,8 @@ function makeHandler(scheme: "http" | "https") {
     // Claude's token endpoint: answered by sadbox, which owns the login (A7) —
     // a VM never gets, or spends, a real token
     if (projectId && isClaudeTokenRequest(scheme, host, method, path)) {
-      const { chunks } = await readBody(req, BODY_CAP);
+      const { chunks, aborted } = await readBody(req, BODY_CAP);
+      if (aborted) return;
       const name = db.query<{ name: string }, [string]>("SELECT name FROM projects WHERE id = ?").get(projectId)?.name ?? projectId;
       const r = await answerTokenRequest(projectId, name, host, Buffer.concat(chunks).toString("utf8"), String(req.headers["content-type"] || ""), res);
       record({
@@ -444,10 +490,11 @@ function makeHandler(scheme: "http" | "https") {
     // A textual body is held back to swap placeholders in it — only for a
     // project with items swapped in bodies, and only up to BODY_CAP.
     const contentType = String(req.headers["content-type"] || "");
-    let held: { chunks: Buffer[]; over: boolean } | null = null;
+    let held: { chunks: Buffer[]; over: boolean; aborted: boolean } | null = null;
     if (projectId && scheme === "https" && textualType(contentType) && swapsBodies(projectId)
         && Number(req.headers["content-length"] || 0) <= BODY_CAP) {
       held = await readBody(req, BODY_CAP);
+      if (held.aborted) return;
     }
     const swapBodyIn: SwapBody | null = held && !held.over
       ? { text: Buffer.concat(held.chunks).toString("utf8"), contentType } : null;
@@ -577,7 +624,6 @@ function makeHandler(scheme: "http" | "https") {
       } else req.pipe(up);
     };
     send(true);
-  };
 }
 
 
@@ -716,7 +762,15 @@ function startWsSweeper(): void {
 }
 
 function makeUpgradeHandler(scheme: "http" | "https") {
-  return async (req: IncomingMessage, socket: net.Socket, clientHead: Buffer): Promise<void> => {
+  return (req: IncomingMessage, socket: net.Socket, clientHead: Buffer): void => {
+    handleUpgrade(scheme, req, socket, clientHead).catch((e: unknown) => {
+      console.error(`sadbox proxy: upgrade failed: ${e instanceof Error ? e.message : e}`);
+      rawReply(socket, 502, "proxy request failed");
+    });
+  };
+}
+
+async function handleUpgrade(scheme: "http" | "https", req: IncomingMessage, socket: net.Socket, clientHead: Buffer): Promise<void> {
     socket.on("error", () => {});
     const started = Date.now();
     const ctx = ctxByPort.get(serverCtxKey(req.socket)) ?? { scheme, clientIp: "" };
@@ -919,7 +973,6 @@ function makeUpgradeHandler(scheme: "http" | "https") {
       perfCount("ws.open");
     });
     up.end();
-  };
 }
 
 const hostOfUrl = (u?: string) => { try { return canonicalHost(new URL(u || "").hostname); } catch { return ""; } };

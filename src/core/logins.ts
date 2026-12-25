@@ -34,6 +34,34 @@ const enc = (s: string) => new TextEncoder().encode(s);
 const hash = (tool: string, provider: string, data: unknown) =>
   createHash("sha256").update(`${tool}\0${provider}\0${JSON.stringify(data)}`).digest("hex");
 
+// Only recognised coding-agent providers are captured from a VM and shared.
+// An unrecognised key name in an agent auth file is ignored instead of being
+// copied into every project.
+const KNOWN_PROVIDERS: Record<string, true> = {
+  anthropic: true, openai: true, deepseek: true, openrouter: true, groq: true, xai: true, mistral: true,
+  moonshot: true, together: true, cerebras: true, minimax: true, google: true, googlegemini: true,
+  gemini: true, fireworks: true, perplexity: true, cohere: true, nvidia: true, azure: true,
+};
+
+function knownProvider(provider: string): boolean {
+  if (typeof provider !== "string" || provider.length > 64) return false;
+  return KNOWN_PROVIDERS[provider.toLowerCase().replace(/[^a-z0-9]/g, "")] === true;
+}
+
+/** Keep only the fields sadbox needs for an API-key login; other fields in a
+ *  VM-written auth file are never copied into another project. */
+function cleanApiLogin(tool: "omp" | "opencode", provider: string, data: unknown): Record<string, unknown> | null {
+  if (!knownProvider(provider)) return null;
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  if (!("key" in data) || typeof data.key !== "string" || !data.key || data.key.length > 8_192) return null;
+  const key = data.key;
+  if (tool === "opencode") return { type: "api", key };
+  if ("source" in data && typeof data.source === "string" && data.source) {
+    return { key, source: data.source.slice(0, 200) };
+  }
+  return { key };
+}
+
 // ---- the guest side ----------------------------------------------------------
 
 /** Prints the VM's logins as JSON. Read-only. */
@@ -110,8 +138,16 @@ interface ApiLogin { tool: "omp" | "opencode"; provider: string; data: Record<st
 interface LoginRow { tool: string; provider: string; kind: string; data_enc: string; from_project: string | null; captured_at: string; expires_at: number | null; refreshed_at: number | null; status: string | null }
 
 function apiLogins(): ApiLogin[] {
-  return db.query<LoginRow, []>("SELECT * FROM agent_logins WHERE kind = 'api' ORDER BY tool, provider").all()
-    .map((r) => ({ tool: r.tool as ApiLogin["tool"], provider: r.provider, data: JSON.parse(decrypt(r.data_enc)) }));
+  const out: ApiLogin[] = [];
+  for (const r of db.query<LoginRow, []>("SELECT * FROM agent_logins WHERE kind = 'api' ORDER BY tool, provider").all()) {
+    const tool = r.tool === "omp" || r.tool === "opencode" ? r.tool : null;
+    if (!tool) continue;
+    let parsed: unknown;
+    try { parsed = JSON.parse(decrypt(r.data_enc)); } catch { continue; }
+    const data = cleanApiLogin(tool, r.provider, parsed);
+    if (data) out.push({ tool, provider: r.provider, data });
+  }
+  return out;
 }
 
 function seen(projectId: string, tool: string, provider: string): string | null {
@@ -136,14 +172,16 @@ function vmApiLogins(out: any): ApiLogin[] {
     try {
       const d = JSON.parse(r.data);
       if (typeof d?.key === "string" && d.key && !placeholderShaped(d.key)) {
-        list.push({ tool: "omp", provider: r.provider, data: { key: d.key, ...(d.source ? { source: d.source } : {}) } });
+        const data = cleanApiLogin("omp", r.provider, d);
+        if (data) list.push({ tool: "omp", provider: r.provider, data });
       }
     } catch {}
   }
   if (out.opencode && typeof out.opencode === "object") {
     for (const [k, v] of Object.entries(out.opencode as Record<string, any>)) {
       if (v?.type === "api" && typeof v.key === "string" && v.key && !placeholderShaped(v.key)) {
-        list.push({ tool: "opencode", provider: k, data: v });
+        const data = cleanApiLogin("opencode", k, v);
+        if (data) list.push({ tool: "opencode", provider: k, data });
       }
     }
   }

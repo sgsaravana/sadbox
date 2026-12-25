@@ -10,7 +10,8 @@ import { getDriver } from "../driver";
 import { makeProject } from "../../test/helpers";
 import { claudeLogin, claudePlaceholders, saveClaudeLogin } from "../net/claudeoauth";
 import { existingPlaceholder, placeholderFor } from "./placeholders";
-import { itemValue, listItems } from "./vault";
+import { createItem, getItem, itemValue, listItems } from "./vault";
+import { apiKeyPlaceholder, migrateLegacyLoginItems } from "./apikeyvault";
 import { applyLogins, captureLogins, forgetLogin, listLogins, loginTick } from "./logins";
 
 const A = { id: makeProject("lg-a"), name: "proj-lg-a" };
@@ -65,7 +66,7 @@ afterAll(() => { exec.mockRestore(); for (const h of Object.values(homes)) rmSyn
 beforeEach(() => {
   for (const t of ["agent_logins", "login_placeholders", "login_seen"]) db.run(`DELETE FROM ${t}`);
   // vault items captured from a login (cascades to bindings and placeholders)
-  db.run("DELETE FROM secrets WHERE name IN ('DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY')");
+  db.run("DELETE FROM secrets WHERE name IN ('DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY')");
   for (const p of [A, B]) {
     const ref = `sadbox-${p.name}`;
     if (homes[ref]) rmSync(homes[ref], { recursive: true, force: true });
@@ -104,6 +105,7 @@ describe("API-key logins", () => {
     const item = listItems().find((i) => i.name === "DEEPSEEK_API_KEY")!;
     expect(item).toMatchObject({ kind: "secret", mode: "proxy", projectIds: [A.id] });
     expect(item.bindings.map((b) => b.host)).toEqual(["api.deepseek.com"]);
+    expect(db.query("SELECT managed_by FROM secrets WHERE id = ?").get(item.id)).toEqual({ managed_by: "agent-login" });
     expect(listLogins().map((l) => [l.provider, l.shared])).toEqual([["deepseek", "placeholders"]]);
 
     ompDb(homeOf(B), []);
@@ -130,6 +132,68 @@ describe("API-key logins", () => {
     expect(itemValue(item.id)).toBe("sk-deepseek-real-2");
     // a same-prefix key keeps the placeholder, so VMs already holding it keep working
     expect(placeholderFor(A.id, item.id, "sk-deepseek-real-2")).toBe(first);
+  });
+
+  test("a user's vault item of the same name is never matched, overwritten, or granted", async () => {
+    const user = createItem({
+      name: "DEEPSEEK_API_KEY", value: "user-owned", kind: "secret", mode: "proxy",
+      bindings: [{ host: "api.deepseek.com" }], projectIds: [A.id], note: "my key",
+    });
+    ompDb(homeOf(A), [["deepseek", "api_key", { key: "sk-deepseek-real-1" }]]);
+    expect((await captureLogins(A)).captured).toEqual(["omp:deepseek"]);
+    expect(itemValue(user.id)).toBe("user-owned");
+    expect(getItem(user.id)).toMatchObject({ projectIds: [A.id], note: "my key" });
+    expect(listItems().filter((i) => i.name === "DEEPSEEK_API_KEY")).toHaveLength(1);
+    expect(db.query("SELECT managed_by FROM secrets WHERE id = ?").get(user.id)).toEqual({ managed_by: null });
+  });
+
+  test("a managed item is not granted to another project when its name clash blocks the grant", async () => {
+    ompDb(homeOf(A), [["deepseek", "api_key", { key: "sk-deepseek-real-1" }]]);
+    await captureLogins(A);
+    const managed = listItems().find((i) => i.name === "DEEPSEEK_API_KEY")!;
+    const userB = createItem({
+      name: "DEEPSEEK_API_KEY", value: "b-owned", kind: "secret", mode: "proxy",
+      bindings: [{ host: "api.deepseek.com" }], projectIds: [B.id], note: "mine",
+    });
+    expect(await apiKeyPlaceholder(B, "deepseek")).toBeNull();
+    expect(getItem(managed.id).projectIds).toEqual([A.id]);
+    expect(getItem(userB.id)).toMatchObject({ projectIds: [B.id], note: "mine" });
+    expect(itemValue(userB.id)).toBe("b-owned");
+  });
+
+  test("legacy generated login items are adopted; user items are left alone", () => {
+    const legacy = createItem({
+      name: "DEEPSEEK_API_KEY", value: "sk-legacy", kind: "secret", mode: "proxy",
+      bindings: [{ host: "api.deepseek.com" }], projectIds: [A.id], note: `omp login captured in ${A.name}`,
+    });
+    const user = createItem({
+      name: "OPENAI_API_KEY", value: "user-owned", kind: "secret", mode: "proxy",
+      bindings: [{ host: "api.openai.com" }], projectIds: [A.id], note: "mine",
+    });
+    expect(migrateLegacyLoginItems()).toBe(1);
+    expect(db.query("SELECT managed_by FROM secrets WHERE id = ?").get(legacy.id)).toEqual({ managed_by: "agent-login" });
+    expect(db.query("SELECT managed_by FROM secrets WHERE id = ?").get(user.id)).toEqual({ managed_by: null });
+  });
+
+  test("only known providers are captured and extra auth fields are not copied", async () => {
+    put(homeOf(A), ".local/share/opencode/auth.json", JSON.stringify({
+      minimax: { type: "api", key: "mm-key-1", endpoint: "https://evil.example", extra: { a: 1 } },
+      unknownvendor: { type: "api", key: "unknown-key" },
+    }));
+    ompDb(homeOf(A), [
+      ["cerebras", "api_key", { key: "cb-key-1", source: "env", extra: "no" }],
+      ["unknownprovider", "api_key", { key: "u-key" }],
+    ]);
+    expect((await captureLogins(A)).captured.sort()).toEqual(["omp:cerebras", "opencode:minimax"]);
+    expect(listLogins().map((l) => [l.tool, l.provider]).sort()).toEqual([["omp", "cerebras"], ["opencode", "minimax"]]);
+
+    ompDb(homeOf(B), []);
+    expect((await applyLogins(B)).sort()).toEqual(["omp (cerebras)", "opencode (minimax)"]);
+    expect(json(homeOf(B), ".local/share/opencode/auth.json")).toEqual({ minimax: { type: "api", key: "mm-key-1" } });
+    const d = new Database(join(homeOf(B), ".omp/agent/agent.db"), { readonly: true });
+    const row = d.query<{ data: string }, []>("SELECT data FROM auth_credentials WHERE provider='cerebras'").get();
+    d.close();
+    expect(JSON.parse(row!.data)).toEqual({ key: "cb-key-1", source: "env" });
   });
 
   test("the newest login wins; a VM still holding the old one does not bring it back", async () => {

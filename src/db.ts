@@ -74,7 +74,7 @@ if (refsOldTable("secrets") || refsOldTable("project_secrets")) {
 // Bump when createSchema() gains a table, column or index. An existing
 // database then applies the DDL once and records it in PRAGMA user_version,
 // so every later start pays a single PRAGMA read instead of ~30 statements.
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 const schemaVersion = db.query<{ user_version: number }, []>("PRAGMA user_version")
   .get()?.user_version ?? 0;
 
@@ -152,6 +152,7 @@ function createSchema(): void {
       name TEXT NOT NULL,
       value_enc TEXT NOT NULL,
       note TEXT,
+      managed_by TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     )`);
   db.run(`
@@ -182,6 +183,7 @@ function createSchema(): void {
     ["swap_url", "swap_url INTEGER NOT NULL DEFAULT 0"],
     ["swap_body", "swap_body INTEGER NOT NULL DEFAULT 0"],
     ["note", "note TEXT"],
+    ["managed_by", "managed_by TEXT"],
   ]) {
     const has = db.query<{ name: string }, []>("PRAGMA table_info(secrets)").all().some((c) => c.name === col);
     if (!has) {
