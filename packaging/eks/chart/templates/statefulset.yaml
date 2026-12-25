@@ -67,6 +67,20 @@ spec:
                 secretKeyRef:
                   name: {{ include "sadbox.secretName" . }}
                   key: password
+            {{- if .Values.metrics.enabled }}
+            - name: SADBOX_METRICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sadbox.metricsSecretName" . }}
+                  key: token
+            {{- end }}
+            {{- if or .Values.crypto.existingSecret .Values.crypto.value }}
+            - name: SADBOX_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "sadbox.cryptoSecretName" . }}
+                  key: {{ .Values.crypto.secretKey | quote }}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

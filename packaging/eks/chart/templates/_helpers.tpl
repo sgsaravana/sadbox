@@ -44,6 +44,22 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 
+{{- define "sadbox.metricsSecretName" -}}
+{{- if .Values.metrics.existingSecret -}}
+{{- .Values.metrics.existingSecret -}}
+{{- else -}}
+{{- printf "%s-metrics" (include "sadbox.fullname" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "sadbox.cryptoSecretName" -}}
+{{- if .Values.crypto.existingSecret -}}
+{{- .Values.crypto.existingSecret -}}
+{{- else -}}
+{{- printf "%s-master-key" (include "sadbox.fullname" .) -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "sadbox.routeDomain" -}}
 {{- .Values.routes.domain | default .Values.host -}}
 {{- end -}}
@@ -72,5 +88,14 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- if not (has .Values.kvm.mode (list "device-plugin" "privileged")) -}}
 {{- fail "kvm.mode must be device-plugin or privileged" -}}
+{{- end -}}
+{{- if and .Values.metrics.enabled (not .Values.metrics.existingSecret) (not .Values.metrics.token) -}}
+{{- fail "metrics.enabled needs metrics.existingSecret or metrics.token" -}}
+{{- end -}}
+{{- if and .Values.metrics.serviceMonitor.enabled (not .Values.metrics.enabled) -}}
+{{- fail "metrics.serviceMonitor.enabled needs metrics.enabled" -}}
+{{- end -}}
+{{- if and .Values.crypto.existingSecret .Values.crypto.value -}}
+{{- fail "set crypto.existingSecret or crypto.value, not both" -}}
 {{- end -}}
 {{- end -}}

@@ -81,6 +81,18 @@ jobs:
             --set persistence.create=false \
             --set persistence.existingClaim=prod-data >/dev/null
 
+          # metrics + master key: secrets, env and ServiceMonitor bearer auth
+          helm template sadbox "$c" -n sadbox \
+            -f "$c/values.example.yaml" \
+            --set metrics.enabled=true \
+            --set metrics.token=test-scrape-token \
+            --set metrics.serviceMonitor.enabled=true \
+            --set crypto.value=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA= > "$t/metrics.yaml"
+          grep -q 'kind: ServiceMonitor' "$t/metrics.yaml"
+          grep -q 'name: SADBOX_METRICS_TOKEN' "$t/metrics.yaml"
+          grep -q 'name: SADBOX_MASTER_KEY' "$t/metrics.yaml"
+          grep -q 'authorization:' "$t/metrics.yaml"
+
       - name: Guards
         run: |
           set -euo pipefail
@@ -99,6 +111,23 @@ jobs:
           if helm template sadbox "$c" -n sadbox \
               -f "$c/values.example.yaml" --set image.tag= >/dev/null 2>&1; then
             echo "an empty image tag must fail" >&2
+            exit 1
+          fi
+          if helm template sadbox "$c" -n sadbox \
+              -f "$c/values.example.yaml" --set metrics.enabled=true >/dev/null 2>&1; then
+            echo "metrics without a token must fail" >&2
+            exit 1
+          fi
+          if helm template sadbox "$c" -n sadbox \
+              -f "$c/values.example.yaml" --set metrics.serviceMonitor.enabled=true >/dev/null 2>&1; then
+            echo "a ServiceMonitor without metrics must fail" >&2
+            exit 1
+          fi
+          if helm template sadbox "$c" -n sadbox \
+              -f "$c/values.example.yaml" \
+              --set crypto.existingSecret=sadbox-master-key \
+              --set crypto.value=abc >/dev/null 2>&1; then
+            echo "both crypto Secret and value must fail" >&2
             exit 1
           fi
 

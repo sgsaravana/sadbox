@@ -26,6 +26,8 @@ MEMORY_REQUEST=${MEMORY_REQUEST:-8Gi}
 BASE_DISK_ARTIFACT=${BASE_DISK_ARTIFACT:-}
 ORAS_IMAGE=${ORAS_IMAGE:-ghcr.io/oras-project/oras:v1.2.0}
 SADBOX_PASSWORD=${SADBOX_PASSWORD:-}
+METRICS_TOKEN=${METRICS_TOKEN:-}
+MASTER_KEY=${MASTER_KEY:-}        # base64 32-byte value; optional
 NODE_LABEL=${NODE_LABEL:-sadbox.io/vm-host=true}
 
 say() { printf '\n== %s\n' "$*"; }
@@ -113,6 +115,14 @@ install() {
   kubectl apply -f "$TMP/namespace.yaml"
   kubectl -n "$NAMESPACE" create secret generic sadbox \
     --from-literal=password="$SADBOX_PASSWORD" --dry-run=client -o yaml | kubectl apply -f -
+  if [ -n "$METRICS_TOKEN" ]; then
+    kubectl -n "$NAMESPACE" create secret generic sadbox-metrics \
+      --from-literal=token="$METRICS_TOKEN" --dry-run=client -o yaml | kubectl apply -f -
+  fi
+  if [ -n "$MASTER_KEY" ]; then
+    kubectl -n "$NAMESPACE" create secret generic sadbox-master-key \
+      --from-literal=master-key="$MASTER_KEY" --dry-run=client -o yaml | kubectl apply -f -
+  fi
   kubectl apply -f "$TMP/pvc.yaml"
 
   if [ -n "$BASE_DISK_ARTIFACT" ]; then

@@ -43,6 +43,12 @@ spec:
             - name: SADBOX_PASSWORD
               valueFrom:
                 secretKeyRef: { name: sadbox, key: password }
+            - name: SADBOX_METRICS_TOKEN
+              valueFrom:
+                secretKeyRef: { name: sadbox-metrics, key: token, optional: true }
+            - name: SADBOX_MASTER_KEY
+              valueFrom:
+                secretKeyRef: { name: sadbox-master-key, key: master-key, optional: true }
           ports:
             - { name: ui, containerPort: 7070, protocol: TCP }
             - { name: routes, containerPort: 7072, protocol: TCP }

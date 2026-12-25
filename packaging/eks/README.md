@@ -309,6 +309,8 @@ egress NetworkPolicy. `./install.sh render` writes the rendered manifests to
 | `MODE` | `device-plugin` | or `privileged` |
 | `CPU_REQUEST`, `MEMORY_REQUEST` | `4`, `8Gi` | sum of the VMs + supervisor |
 | `ORAS_IMAGE` | `ghcr.io/oras-project/oras:v1.2.0` | Job image |
+| `METRICS_TOKEN` | — | creates `sadbox-metrics` and enables bearer-token `/metrics` |
+| `MASTER_KEY` | — | creates `sadbox-master-key` from a base64 32-byte key |
 
 `install.sh uninstall` deletes the namespace and therefore the data volume.
 
@@ -368,6 +370,9 @@ the claim by hand when it really is time.
 | `nodeSelector`, `tolerations` | vm-host label/taint | change if your pool differs |
 | `networkPolicy.enabled` | `true` | egress: DNS + internet, not cluster services |
 | `extraEnv` | `[]` | additional `SADBOX_*` |
+| `metrics.enabled`, `.token` / `.existingSecret` | `false`, — | Prometheus `/metrics` on port `ui` |
+| `metrics.serviceMonitor.enabled` | `false` | Prometheus Operator ServiceMonitor |
+| `crypto.existingSecret`, `.value` | — | master key (KEK) in a Secret instead of `/data/master.key` |
 
 The full list with comments is [`chart/values.yaml`](chart/values.yaml).
 
@@ -442,6 +447,52 @@ kubectl -n sadbox exec statefulset/sadbox -- sadbox doctor
 kubectl -n sadbox rollout restart statefulset/sadbox   # stops VMs, keeps disks
 ```
 
+### Prometheus metrics
+
+`/metrics` is on the supervisor port (the Service's `ui` port, `7070`). It is
+off until a bearer token is configured, then requires
+`Authorization: Bearer <token>` and returns 401 otherwise. It exposes
+`sadbox_build_info`, uptime, memory and SQLite size, live project counts by
+state, per-project `sadbox_project_info`, the latest sampled CPU/memory/disk
+gauges and pending-approval count. Nothing in it touches a VM on scrape.
+
+Helm:
+
+```sh
+helm upgrade sadbox packaging/eks/chart -n sadbox --reuse-values \
+  --set metrics.enabled=true \
+  --set metrics.token="$(openssl rand -hex 24)" \
+  --set metrics.serviceMonitor.enabled=true
+```
+
+`metrics.serviceMonitor.enabled` needs the Prometheus Operator CRDs; the
+chart creates the bearer-token Secret and ServiceMonitor. Without the
+Operator, point Prometheus at `sadbox.<namespace>.svc:7070/metrics` with a
+`bearer_token`/`authorization` config.
+
+Raw manifests: set `METRICS_TOKEN` for `install.sh`, or create the Secret from
+[`k8s/metrics-secret.example.yaml`](k8s/metrics-secret.example.yaml) and apply
+[`k8s/servicemonitor.example.yaml`](k8s/servicemonitor.example.yaml) if needed.
+
+### Vault master key (KEK)
+
+By default the master key is `/data/master.key` on the volume. To keep it in a
+Kubernetes Secret instead (and use an External Secrets/KMS/CSI integration to
+feed that Secret), generate a base64 32-byte key and set `crypto.existingSecret`
+or `crypto.value`:
+
+```sh
+kubectl -n sadbox create secret generic sadbox-master-key \
+  --from-literal=master-key="$(openssl rand -base64 32)"
+helm upgrade sadbox packaging/eks/chart -n sadbox --reuse-values \
+  --set crypto.existingSecret=sadbox-master-key
+```
+
+The supervisor reads `SADBOX_MASTER_KEY` (or `SADBOX_MASTER_KEY_FILE`) instead
+of the keyfile. **Keep the key for the life of the volume**: changing it makes
+existing encrypted vault items and logins unreadable. Raw manifests can use
+[`k8s/master-key-secret.example.yaml`](k8s/master-key-secret.example.yaml).
+
 **Upgrade** both artifacts together. The recipe check makes a mismatch an
 error, not a surprise:
 
@@ -477,6 +528,16 @@ CSI's snapshot feature; the supervisor also copies workdirs and the database on
 its own schedule. The chart's PVC survives `helm uninstall`; deleting the
 namespace removes it in the script path.
 
+For EBS snapshots, install the EBS CSI snapshotter CRDs and apply
+[`k8s/volume-snapshot.example.yaml`](k8s/volume-snapshot.example.yaml) (edit the
+namespace and timestamped name; the chart's claim is `<release>-data`, otherwise
+`sadbox-data`). Snapshots are point-in-time copies of the whole data volume and
+can be restored by creating a new PVC from the `VolumeSnapshot`, then pointing
+`persistence.existingClaim` at it. If you prefer S3, sync the periodic
+`/data/backups/` copies from the pod's volume with your organization's backup
+agent; the supervisor's copies stay consistent while SQLite and VM disks are
+live.
+
 **Sizing:** requests should cover the sum of the VMs (default 2 vCPU / 2 GiB
 each) plus the supervisor. The scheduler cannot see inside Cloud Hypervisor, so
 overcommitting is invisible until the node runs out.
@@ -504,8 +565,9 @@ overcommitting is invisible until the node runs out.
   Running as uid 1000 works when the device plugin grants `/dev/kvm` and the
   volume is owned accordingly; it also lets virtiofsd map ids itself — a
   hardening step, not done here.
-- The sign-in password is a Secret. Vault key material still lives on the PVC
-  (a k8s Secret/KMS-backed KEK is a backlog item).
+- The sign-in password is a Secret. Vault key material lives on the PVC by
+  default; set `crypto.existingSecret` (or `SADBOX_MASTER_KEY`) to keep the KEK
+  in a Secret/KMS-backed Secret instead.
 
 ## Design and evidence
 
@@ -514,4 +576,4 @@ overcommitting is invisible until the node runs out.
 - [`spikes/i-eks/`](../../spikes/i-eks/README.md) — Phase 0: prove KVM, boot
   Cloud Hypervisor and measure the volume.
 - [`docs/TODO.md`](../../docs/TODO.md#kubernetes-eks) — what remains
-  (real-cluster verification, arm64 disk, non-root, metrics).
+  (real-cluster verification, arm64 disk, non-root).

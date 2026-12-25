@@ -19,6 +19,12 @@ export const config = {
   auth: process.env.SADBOX_AUTH === "off" ? "off" : "on",
   // when set, this is the password (instead of the one stored in the data dir)
   password: process.env.SADBOX_PASSWORD || undefined,
+  // Bearer token for the Prometheus /metrics endpoint. Unset disables it.
+  metricsToken: process.env.SADBOX_METRICS_TOKEN || undefined,
+  // Optional key source instead of the data-dir master.key file: a Secret or
+  // mounted key, so Kubernetes can keep the KEK out of the data volume.
+  masterKey: process.env.SADBOX_MASTER_KEY || undefined,
+  masterKeyFile: process.env.SADBOX_MASTER_KEY_FILE || undefined,
   // the egress proxy that every project VM routes its traffic through.
   proxyPort: Number(process.env.SADBOX_PROXY_PORT ?? 7071),
   // where the proxy binds on the host. All interfaces by default — a VM

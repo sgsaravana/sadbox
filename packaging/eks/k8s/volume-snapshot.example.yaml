@@ -1,0 +1,20 @@
+# EBS snapshot of the sadbox data volume (SQLite, disks, backups).
+# Prerequisites: the EBS CSI driver with its external snapshotter and the
+# snapshot.storage.k8s.io CRDs. The pod can keep running; edit the timestamped
+# names before reusing this as a schedule, or use AWS DLM/Backup policies.
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshotClass
+metadata:
+  name: ebs-sadbox
+driver: ebs.csi.aws.com
+deletionPolicy: Retain
+---
+apiVersion: snapshot.storage.k8s.io/v1
+kind: VolumeSnapshot
+metadata:
+  name: sadbox-data-2026-12-25
+  namespace: __NAMESPACE__
+spec:
+  volumeSnapshotClassName: ebs-sadbox
+  source:
+    persistentVolumeClaimName: sadbox-data
