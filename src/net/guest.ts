@@ -19,13 +19,14 @@
 // root-owned, outside the agent's home.
 import { config } from "../config";
 import { getDriver } from "../driver";
+import { dockerBin } from "../driver/docker";
 
 const driver = getDriver();
 
 const RELAY_JS = `const net = require("node:net"), fs = require("node:fs"), path = require("node:path");
 const [port, sock] = [Number(process.argv[2]), process.argv[3]];
 const maxIdle = Math.max(1, Number(process.argv[4]) || 8);
-process.umask(0o077); // the carrier socket is created 0600, never briefly open
+process.umask(0o177); // the carrier socket is created 0600, never briefly open
 const carriers = [], waiting = [];
 const drop = (list, x) => { const i = list.indexOf(x); if (i >= 0) list.splice(i, 1); };
 
@@ -112,7 +113,7 @@ export const guestBridgeProgram = `const net = require("node:net"), fs = require
 const sock = process.argv[2], max = Number(process.argv[3]) || 256;
 const hosts = ["127.0.0.1", "::1"];
 let open = 0;
-process.umask(0o077); // the carrier socket is created 0600, never briefly open
+process.umask(0o177); // the carrier socket is created 0600, never briefly open
 
 // The app may be on either loopback family (as connect.js allows), so try IPv4
 // and then IPv6. allowHalfOpen: a host that sends its request and then a FIN
@@ -260,9 +261,44 @@ export function guestToolsScript(): string {
   );
 }
 
+/** A VM created before the base image shipped the root-owned Bun still has
+ *  the agent's copy in /home/agent. Read the trusted copy out of the current
+ *  base image with Docker and stream it in as root — never promote the
+ *  agent-writable copy. */
+async function repairLegacyRootBun(ref: string, timeoutMs?: number): Promise<void> {
+  const proc = Bun.spawn(
+    [dockerBin(), "run", "--rm", "--pull=never", "--network", "none", "--entrypoint", "cat", config.baseImage, config.guestRelayBun],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const [bytes, stderr, exitCode] = await Promise.all([
+    new Response(proc.stdout).arrayBuffer().then((b) => new Uint8Array(b)),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  if (exitCode !== 0 || bytes.byteLength < 4 || bytes[0] !== 0x7f || bytes[1] !== 0x45 || bytes[2] !== 0x4c || bytes[3] !== 0x46) {
+    const why = stderr.trim() || (bytes.byteLength ? "not a Linux ELF binary" : "empty output");
+    throw new Error(`no trusted root Bun in Docker image ${config.baseImage} (${why}) — rebuild the base image with \`sadbox update\` or rebuild the project`);
+  }
+  const script =
+    `set -eu; d=${config.guestToolsDir}; mkdir -p "$d"; umask 022; ` +
+    `tmp=$(mktemp "$d/.bun.XXXXXX"); trap 'rm -f "$tmp"' EXIT; ` +
+    `cat > "$tmp"; if [ "$(id -u)" = 0 ]; then chown root:root "$tmp"; fi; chmod 755 "$tmp"; mv -f "$tmp" ${config.guestRelayBun}; trap - EXIT`;
+  const r = await driver.execWithStdin(ref, script, bytes, { user: "root", timeoutMs: Math.max(timeoutMs ?? 0, 120_000) });
+  if (r.exitCode !== 0) throw new Error(`could not copy the trusted Bun into the VM: ${r.stderr.trim() || `exit ${r.exitCode}`}`);
+}
+
 export async function ensureGuestTools(ref: string, timeoutMs?: number): Promise<void> {
   if (installed.has(ref)) return;
-  const r = await driver.exec(ref, ["sh", "-c", guestToolsScript()], { user: "root", timeoutMs });
+  let r = await driver.exec(ref, ["sh", "-c", guestToolsScript()], { user: "root", timeoutMs });
+  if (r.exitCode !== 0 && /root-owned Bun is missing/.test(r.stderr)) {
+    try {
+      await repairLegacyRootBun(ref, timeoutMs);
+      r = await driver.exec(ref, ["sh", "-c", guestToolsScript()], { user: "root", timeoutMs });
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e);
+      throw new Error(`could not install guest tools: ${r.stderr.trim()}; ${why}`);
+    }
+  }
   if (r.exitCode !== 0) throw new Error(`could not install guest tools: ${r.stderr.trim()}`);
   noteGuestTools(ref);
 }
