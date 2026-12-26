@@ -1006,12 +1006,13 @@ function powerControl(d) {
 /** Rebuild and Destroy both replace or remove the VM, so they sit behind one
  *  button and each asks for confirmation. */
 function manageControl(d) {
+  const creating = d.state === "creating";
   return `<div class="menu-wrap">
     <button type="button" class="tone-change" data-menu-toggle aria-haspopup="menu" aria-expanded="false"
       title="Recreate or delete this VM">${ICON.rebuild}Manage ${caret}</button>
     <div class="menu" role="menu">
       <button type="button" role="menuitem" class="tone-restore" data-rebuild="${d.id}" data-name="${d.name}" data-empty="${d.empty ? 1 : 0}"
-        title="${d.empty ? "Destroy the VM and start an empty one" : "Destroy the VM and recreate it from the original source"}">${ICON.rebuild}Rebuild… <span class="menu-sub">recreate the VM</span></button>
+        ${creating ? `disabled title="A create or rebuild is already running — wait for it to finish"` : `title="${d.empty ? "Destroy the VM and start an empty one" : "Destroy the VM and recreate it from the original source"}"`}>${ICON.rebuild}Rebuild… <span class="menu-sub">${creating ? "already running" : "recreate the VM"}</span></button>
       <button type="button" role="menuitem" class="danger tone-danger" data-destroy="${d.id}" data-name="${d.name}">${ICON.destroy}Destroy… <span class="menu-sub">delete this project</span></button>
     </div>
   </div>`;
@@ -3523,10 +3524,13 @@ function paintDetail(d) {
   $("#detail-name").textContent = d.name;
   $("#detail-name").title = d.name;
   const state = d.state;
+  const creating = state === "creating";
   const r = d.resources;
   const conn = d.connection?.state ?? (d.unresponsive ? "disconnected" : state === "stopped" ? "stopped" : "unknown");
-  const connDown = conn === "reconnecting" || conn === "disconnected";
-  const connHtml = conn === "connected" ? `<span class="ok">● connected</span>`
+  const connDown = !creating && (conn === "reconnecting" || conn === "disconnected");
+  const unresponsive = !creating && (d.unresponsive || conn === "disconnected");
+  const connHtml = creating ? `<span style="color:var(--warn)">● working…</span> <span class="hint">a create or rebuild is running</span>`
+    : conn === "connected" ? `<span class="ok">● connected</span>`
     : conn === "reconnecting" ? `<span style="color:var(--warn)">● reconnecting…</span>`
     : conn === "disconnected" ? `<span style="color:var(--bad)">● disconnected</span> <span class="hint">retrying automatically</span>`
     : conn === "stopped" ? `<span class="dim">—</span>`
@@ -3550,8 +3554,10 @@ function paintDetail(d) {
       <div class="panel stat">
         <h3>Status</h3>
         <dl>
-          <dt>State</dt><dd><span class="dot ${d.unresponsive || conn === "disconnected" ? "error" : state}"></span>${state}${d.unresponsive || conn === "disconnected"
-            ? ` <span style="color:var(--bad)">· not responding</span> <span class="hint">reconnecting automatically — files are kept if a restart is needed</span>` : ""}</dd>
+          <dt>State</dt><dd><span class="dot ${unresponsive ? "error" : state}"></span>${state}${creating
+            ? ` <span class="hint">— a create or rebuild is running; wait for it to finish</span>`
+            : unresponsive
+              ? ` <span style="color:var(--bad)">· not responding</span> <span class="hint">reconnecting automatically — files are kept if a restart is needed</span>` : ""}</dd>
           <dt>Connection</dt><dd>${connHtml}</dd>
           <dt>Network</dt><dd>${d.net_cutoff
             ? `<span style="color:var(--bad)">internet off</span> <span class="hint">every request refused</span>`
