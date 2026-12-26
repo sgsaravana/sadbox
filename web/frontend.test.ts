@@ -143,6 +143,34 @@ describe("the dashboard", () => {
     } finally { w.close(); }
   });
 
+  test("a project still creating disables Rebuild and says it is running", async () => {
+    const w = page("index.html", "http://localhost/");
+    put(w, "location", { hash: "#projects", pathname: "/", search: "", href: "http://localhost/" });
+    put(w, "scrollTo", () => {});
+    put(w, "matchMedia", () => ({ matches: false }));
+    put(w, "fetch", async (input: string) => {
+      const path = new URL(input, "http://localhost").pathname;
+      if (path === "/api/vault") return reply([]);
+      if (path === "/api/projects") return reply([]);
+      if (path === "/api/net/pending") return reply({});
+      if (path === "/api/net/rules") return reply([]);
+      if (path === "/api/toolchain") return reply({ tools: [] });
+      if (path === "/api/tools/latest") return reply([]);
+      if (path === "/api/auth/status") return reply({ enabled: false, signedIn: true });
+      return reply({});
+    });
+    try {
+      w.eval(readFileSync(join(WEB, "app.js"), "utf8"));
+      await until(() => w.document.querySelector("#view-projects")?.hidden === false);
+      const creating = w.eval(`manageControl({ id: "p1", name: "demo", state: "creating", empty: false })`);
+      expect(creating).toContain('disabled title="A create or rebuild is already running');
+      expect(creating).toContain("already running");
+      const running = w.eval(`manageControl({ id: "p1", name: "demo", state: "running", empty: false })`);
+      expect(running).not.toContain('disabled title="A create or rebuild');
+      expect(running).toContain("recreate the VM");
+    } finally { w.close(); }
+  });
+
   test("routing reaches Settings and its tabs work from the keyboard", async () => {
     const w = page("index.html", "http://localhost/");
     const loc = { hash: "#projects", pathname: "/", search: "", href: "http://localhost/" };
