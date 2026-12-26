@@ -16,12 +16,12 @@ class Sadbox < Formula
   on_macos do
     if Hardware::CPU.arm?
       depends_on "container"
-      url "https://github.com/sgsaravana/sadbox/releases/download/v0.9.7/sadbox-darwin-arm64"
-      sha256 "77e4b69e2470c77287f85d1e05c39a8332bc11bc5b41b5e29352cf45468d1f4e"
+      url "https://github.com/sgsaravana/sadbox/releases/download/v0.9.8/sadbox-darwin-arm64"
+      sha256 "f68759b67fb297a53fd64716c6fa371d33f9690f7b1ce001bf01371e067a2009"
     else
       depends_on "vfkit"
-      url "https://github.com/sgsaravana/sadbox/releases/download/v0.9.7/sadbox-darwin-x64"
-      sha256 "b7a0b00153fa9f11d479585f201d0e7deb8924da92ba46cebc03884b9f778aad"
+      url "https://github.com/sgsaravana/sadbox/releases/download/v0.9.8/sadbox-darwin-x64"
+      sha256 "21824b2ab7e355e17632acc97603a868960f49b2d1af7d18236b8c0385926e3f"
     end
   end
 

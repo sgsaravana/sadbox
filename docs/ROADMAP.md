@@ -1,6 +1,6 @@
 # sadbox — Roadmap
 
-> **Status: v0.9.7 (2026-12-25).** Everything described here as shipped is on
+> **Status: v0.9.8 (2026-12-26).** Everything described here as shipped is on
 > `main`. What is still open — verification runs, the rest of the performance
 > pass and the feature backlog — is tracked with task-level detail in
 > [`TODO.md`](TODO.md).
