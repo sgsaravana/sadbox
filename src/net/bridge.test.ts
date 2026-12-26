@@ -3,7 +3,7 @@
 // host side is driven through a fake agent, so no VM is needed.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import net from "node:net";
-import { existsSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { config } from "../config";
@@ -101,13 +101,39 @@ describe("the guest relay program", () => {
     expect(bridgeStartScript()).toContain(`pkill -f "^${config.guestBun} ${config.guestToolsDir}/bridge.js "`);
   });
 
-  test("refuses to install tools when the trusted root Bun is missing", async () => {
+  test("refuses to install tools when the trusted root Bun is missing and no base image can supply it", async () => {
     const trusted = join(process.env.SADBOX_TEST_GUEST_TOOLS!, "bun");
     const backup = `${trusted}.bak`;
+    const savedDocker = process.env.SADBOX_DOCKER_BIN;
     renameSync(trusted, backup);
+    process.env.SADBOX_DOCKER_BIN = join(tmpdir(), "sadbox-no-docker-bin");
     try {
       await expect(ensureGuestTools(`${REF}-missing-bun`)).rejects.toThrow(/root-owned Bun is missing/);
     } finally {
+      if (savedDocker === undefined) delete process.env.SADBOX_DOCKER_BIN;
+      else process.env.SADBOX_DOCKER_BIN = savedDocker;
+      renameSync(backup, trusted);
+    }
+  });
+
+  test("repairs a legacy VM's missing root Bun from the current base image", async () => {
+    const trusted = join(process.env.SADBOX_TEST_GUEST_TOOLS!, "bun");
+    const backup = `${trusted}.bak`;
+    const dir = mkdtempSync(join(tmpdir(), "sadbox-fake-docker-"));
+    dirs.push(dir);
+    const docker = join(dir, "docker");
+    writeFileSync(docker, "#!/bin/sh\nprintf '\\177ELFlegacy-bun'\n");
+    chmodSync(docker, 0o755);
+    const savedDocker = process.env.SADBOX_DOCKER_BIN;
+    renameSync(trusted, backup);
+    process.env.SADBOX_DOCKER_BIN = docker;
+    try {
+      await ensureGuestTools(`${REF}-legacy-bun`);
+      expect(readFileSync(trusted, "utf8")).toBe("\x7fELFlegacy-bun");
+    } finally {
+      if (savedDocker === undefined) delete process.env.SADBOX_DOCKER_BIN;
+      else process.env.SADBOX_DOCKER_BIN = savedDocker;
+      rmSync(trusted, { force: true });
       renameSync(backup, trusted);
     }
   });

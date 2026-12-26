@@ -399,6 +399,12 @@ What does not:
   the proxy relay) are rewritten when the VM starts, not while it keeps
   running across the update: **Stop** then **Start** a project to give it
   the new ones without a Rebuild.
+- A stopped VM created before the base image shipped the root-owned Bun is
+  repaired on start: sadbox streams `/usr/local/lib/sadbox/bun` out of the
+  current base image with Docker and installs it in the VM as root, so the
+  project starts without a rebuild. Docker must be running and the current
+  base image must have been built (`sadbox update` / `sadbox setup`); when
+  Docker is unavailable, rebuild the base image and then the project.
 
 #### Keeping the agents current
 
