@@ -324,7 +324,9 @@ over vsock instead.
     terminal UI settings).
   - A change made in any running VM is captured within a minute, and before
     that VM is stopped, rebuilt or destroyed. The newest change wins; a VM
-    still holding an older setting does not bring it back. New, rebuilt and
+    still holding an older setting does not bring it back. Deleting a
+    preference file in a VM clears the shared value it held (unless another
+    VM has already stored a newer one). New, rebuilt and
     restarted VMs get the stored settings before their agents start; **Apply
     settings to running VMs** copies them into running VMs now, and **Forget**
     removes the stored settings for one agent. Existing VMs keep their current

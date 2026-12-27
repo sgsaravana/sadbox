@@ -179,13 +179,19 @@ for (const s of S) {
     if (!st.isFile() || st.size > ${MAX_FILE_BYTES}) continue;
     out[s.tool] = out[s.tool] || {};
     out[s.tool][s.file] = fs.readFileSync(p, "utf8");
-  } catch {}
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      out[s.tool] = out[s.tool] || {};
+      out[s.tool][s.file] = null;
+    }
+  }
 }
 console.log(JSON.stringify(out));
 `;
 
 const WRITE_SCRIPT = `const fs = require("fs"), path = require("path"), H = process.env.HOME, out = [];
 const P = JSON.parse(Buffer.from("__PAYLOAD__", "base64").toString("utf8"));
+const MAX = ${MAX_FILE_BYTES};
 const write = (p, text) => {
   fs.mkdirSync(path.dirname(p), { recursive: true, mode: 0o700 });
   const t = p + ".sadbox-tmp";
@@ -194,6 +200,7 @@ const write = (p, text) => {
 };
 for (const e of P.items) {
   const p = path.join(H, e.guest);
+  let current = null;
   try {
     if (e.kind === "json-keys") {
       let cur = {};
@@ -201,10 +208,11 @@ for (const e of P.items) {
       try {
         const st = fs.lstatSync(p);
         if (!st.isFile()) throw new Error("not a plain file");
-        cur = JSON.parse(fs.readFileSync(p, "utf8"));
+        current = fs.readFileSync(p, "utf8");
+        cur = JSON.parse(current);
         if (!cur || typeof cur !== "object" || Array.isArray(cur)) throw new Error("not a JSON object");
       } catch (err) {
-        if (err && err.code === "ENOENT") exists = false;
+        if (err && err.code === "ENOENT") { exists = false; current = null; }
         else throw err;
       }
       const before = JSON.stringify(cur);
@@ -213,14 +221,16 @@ for (const e of P.items) {
       write(p, JSON.stringify(cur, null, 2) + "\\n");
       out.push({ tool: e.tool, file: e.file, status: "written" });
     } else {
-      let cur = null;
-      try { cur = fs.readFileSync(p, "utf8"); } catch {}
-      if (cur === e.data) { out.push({ tool: e.tool, file: e.file, status: "current" }); continue; }
+      try { current = fs.readFileSync(p, "utf8"); } catch {}
+      if (current === e.data) { out.push({ tool: e.tool, file: e.file, status: "current" }); continue; }
       write(p, e.data);
       out.push({ tool: e.tool, file: e.file, status: "written" });
     }
   } catch (err) {
-    out.push({ tool: e.tool, file: e.file, error: String(err).slice(0, 200) });
+    out.push({
+      tool: e.tool, file: e.file, error: String(err).slice(0, 200),
+      current: typeof current === "string" && current.length <= MAX ? current : null,
+    });
   }
 }
 console.log(JSON.stringify({ files: out }));
@@ -260,6 +270,19 @@ export async function captureAgentSettings(p: Project): Promise<{ captured: stri
   const captured: string[] = [];
   for (const spot of SPOTS) {
     const text = raw?.[spot.tool]?.[spot.file];
+    if (text === null) {
+      const previous = seen(p.id, spot.tool, spot.file);
+      if (previous == null) continue; // no file this VM was known to have
+      const row = db.query<SettingRow, [string, string]>(
+        "SELECT * FROM agent_settings WHERE tool = ? AND file = ?").get(spot.tool, spot.file);
+      if (row && row.hash === previous) {
+        db.query("DELETE FROM agent_settings WHERE tool = ? AND file = ?").run(spot.tool, spot.file);
+        logEvent(p.id, "settings.remove", `${spot.tool} (${spot.file}) cleared by sadbox`);
+      }
+      db.query("DELETE FROM settings_seen WHERE project_id = ? AND tool = ? AND file = ?")
+        .run(p.id, spot.tool, spot.file);
+      continue;
+    }
     if (typeof text !== "string") continue;
     const data = normalizeCaptured(spot, text);
     if (data == null) continue;
@@ -307,8 +330,13 @@ export async function applyAgentSettings(p: Project): Promise<string[]> {
     const key = `${res.tool}/${res.file}`;
     if (res.error) {
       errors.push(`${key}: ${res.error}`);
-      // Keep the previous seen hash: the VM still holds that value, and
-      // forgetting it would let the old value be captured as the newest.
+      // Seed or keep the baseline from what the VM actually holds, so an old
+      // value cannot be captured as the newest after a failed write.
+      const spot = SPOT_BY_TOOL_FILE.get(key);
+      if (spot && typeof res.current === "string") {
+        const current = normalizeCaptured(spot, res.current);
+        if (current != null) setSeen(p.id, spot.tool, spot.file, hashOf(spot.tool, spot.file, current));
+      }
       continue;
     }
     const row = hashes.get(key);
