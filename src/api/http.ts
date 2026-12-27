@@ -224,7 +224,7 @@ function notificationsStream(token: string | null): Response {
   });
 }
 
-type TermConn = { projectId: string; cols: number; rows: number; token: string | null; term?: TerminalHandle; stopAuth?: () => void };
+type TermConn = { projectId: string; cols: number; rows: number; token: string | null; term?: TerminalHandle; stopAuth?: () => void; lastUsedMark?: number };
 
 export function startServer() {
   const driver = getDriver();
@@ -373,13 +373,7 @@ export function startServer() {
         if (p === "/api/apps" && req.method === "GET") {
           return json({ apps: optionalAppCatalog() });
         }
-        let m = p.match(/^\/api\/projects\/([\w-]+)\/used$/);
-        if (m && req.method === "POST") {
-          const lastUsedAt = markProjectUsed(m[1]);
-          if (!lastUsedAt) return json({ error: "project not found" }, 404);
-          return json({ ok: true, last_used_at: lastUsedAt });
-        }
-        m = p.match(/^\/api\/projects\/([\w-]+)$/);
+        let m = p.match(/^\/api\/projects\/([\w-]+)$/);
         if (m && req.method === "DELETE") {
           // force=1 destroys without first copying the workdir out (the UI asks
           // a second time when that copy failed)
@@ -734,7 +728,9 @@ export function startServer() {
         if (m && req.method === "GET") return json(await listDir(m[1], url.searchParams.get("path") ?? ""));
         if (m && req.method === "POST") {           // new folder
           const b = await req.json();
-          return json(await makeDir(m[1], b.path), 201);
+          const out = await makeDir(m[1], b.path);
+          markProjectUsed(m[1]);
+          return json(out, 201);
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/files\/index$/);
         if (m && req.method === "GET") return json(await fileIndex(m[1]));
@@ -748,55 +744,77 @@ export function startServer() {
         m = p.match(/^\/api\/projects\/([\w-]+)\/files\/stage$/);
         if (m && req.method === "POST") {           // stage / unstage whole files
           const b = await req.json();
-          return json(await stagePaths(m[1], b.paths, b.on));
+          const out = await stagePaths(m[1], b.paths, b.on);
+          markProjectUsed(m[1]);
+          return json(out);
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/files\/commit$/);
         if (m && req.method === "POST") {           // commit what is staged
           const b = await req.json();
-          return json(await commitStaged(m[1], b.message, { amend: b.amend === true }));
+          const out = await commitStaged(m[1], b.message, { amend: b.amend === true });
+          markProjectUsed(m[1]);
+          return json(out);
         }
         if (m && req.method === "GET") return json(await lastCommit(m[1])); // what "amend" would rewrite
         m = p.match(/^\/api\/projects\/([\w-]+)\/files\/push$/);
         if (m && req.method === "POST") {           // push the VM's branch to its origin
           const b = await req.json().catch(() => ({}));
-          return json(await pushBranch(m[1], { force: b.force === true }));
+          const out = await pushBranch(m[1], { force: b.force === true });
+          markProjectUsed(m[1]);
+          return json(out);
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/files\/discard$/);
         if (m && req.method === "POST") {           // throw away uncommitted changes
           const b = await req.json();
-          return json(await discardPaths(m[1], b.paths));
+          const out = await discardPaths(m[1], b.paths);
+          markProjectUsed(m[1]);
+          return json(out);
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/files\/stash$/);
         if (m && req.method === "GET") return json(await listStashes(m[1]));
         if (m && req.method === "POST") {           // push / pop / drop
           const b = await req.json();
-          return json(await stash(m[1], b.action, { index: b.index, message: b.message }));
+          const out = await stash(m[1], b.action, { index: b.index, message: b.message });
+          markProjectUsed(m[1]);
+          return json(out);
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/files\/branch$/);
         if (m && req.method === "GET") return json(await listBranches(m[1]));
         if (m && req.method === "POST") {           // switch branch in the VM (or create one)
           const b = await req.json();
-          return json(await switchBranch(m[1], b.name, { create: b.create === true }));
+          const out = await switchBranch(m[1], b.name, { create: b.create === true });
+          markProjectUsed(m[1]);
+          return json(out);
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/files\/rename$/);
         if (m && req.method === "POST") {
           const b = await req.json();
-          return json(await renamePath(m[1], b.from, b.to));
+          const out = await renamePath(m[1], b.from, b.to);
+          markProjectUsed(m[1]);
+          return json(out);
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/file\/head$/);
         if (m && req.method === "GET") return json(await headFile(m[1], url.searchParams.get("path"))); // as last committed
         m = p.match(/^\/api\/projects\/([\w-]+)\/file\/index$/);
         if (m && req.method === "PUT") {            // stage: set what the index holds for this file
           const b = await req.json();
-          return json(await stageFile(m[1], b.path, b.content, b.expect));
+          const out = await stageFile(m[1], b.path, b.content, b.expect);
+          markProjectUsed(m[1]);
+          return json(out);
         }
         m = p.match(/^\/api\/projects\/([\w-]+)\/file$/);
         if (m && req.method === "GET") return json(await readFile(m[1], url.searchParams.get("path")));
         if (m && req.method === "PUT") {            // save (baseHash guards against clobbering the agent's edits)
           const b = await req.json();
-          return json(await writeFile(m[1], b.path, b.content, { baseHash: b.baseHash, force: b.force === true }));
+          const out = await writeFile(m[1], b.path, b.content, { baseHash: b.baseHash, force: b.force === true });
+          markProjectUsed(m[1]);
+          return json(out);
         }
-        if (m && req.method === "DELETE") return json(await deletePath(m[1], url.searchParams.get("path")));
+        if (m && req.method === "DELETE") {
+          const out = await deletePath(m[1], url.searchParams.get("path"));
+          markProjectUsed(m[1]);
+          return json(out);
+        }
 
         // --- project links (this VM may reach one port of another) ---
         m = p.match(/^\/api\/projects\/([\w-]+)\/links$/);
@@ -1114,6 +1132,15 @@ export function startServer() {
             if (ctl.type === "resize") term.resize(ctl.cols, ctl.rows);
           } catch {}
           return;
+        }
+        // Keystrokes and pastes are terminal use: mark the project as last
+        // used at most once a second so typing does not write per character.
+        if (msg.byteLength > 0) {
+          const now = Date.now();
+          if (now - (ws.data.lastUsedMark ?? 0) >= 1_000) {
+            ws.data.lastUsedMark = now;
+            markProjectUsed(ws.data.projectId);
+          }
         }
         term.write(msg);
       },

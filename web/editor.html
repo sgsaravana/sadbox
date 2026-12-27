@@ -294,7 +294,6 @@
     const params = new URLSearchParams(location.search);
     const projectId = params.get("id");
     const projName = params.get("name") || projectId;
-    if (projectId) fetch(`/api/projects/${encodeURIComponent(projectId)}/used`, { method: "POST" }).catch(() => {});
     document.title = `${projName} — editor`;
     $("#proj-name").textContent = projName;
     const API = `/api/projects/${encodeURIComponent(projectId)}`;

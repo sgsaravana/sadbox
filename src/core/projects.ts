@@ -95,7 +95,7 @@ export interface ProjectRow {
   empty: number;              // 1 = no folder, no remote: an empty workdir to clone into
   error: string | null;
   created_at: string;
-  last_used_at: string | null; // last opened in the dashboard, terminal or editor
+  last_used_at: string | null; // last terminal input or editor workdir/code change
 }
 
 export interface GitSetup {
@@ -312,7 +312,7 @@ export function listProjects(): ProjectRow[] {
   ).all();
 }
 
-/** Record that a project was opened in the dashboard, terminal or editor. */
+/** Record terminal input or an editor change to the project's workdir/code. */
 export function markProjectUsed(id: string): string | null {
   const p = getProject(id);
   if (!p || p.state === "destroyed") return null;

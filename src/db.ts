@@ -134,8 +134,8 @@ function createSchema(): void {
     // default; core/notifications.ts): 1 = on, 0 = off/muted
     ["notify_enabled", "notify_enabled INTEGER"],
     ["notify_sound", "notify_sound INTEGER"],
-    // last_used_at: when the project was last opened in the dashboard, terminal
-    // or editor; drives the optional last-used project list order
+    // last_used_at: when the project last had terminal input or an editor
+    // workdir/code change; drives the optional last-used project list order
     ["last_used_at", "last_used_at TEXT"]]) {
     const has = db.query<{ name: string }, []>("PRAGMA table_info(projects)").all().some((c) => c.name === col);
     if (!has) db.run(`ALTER TABLE projects ADD COLUMN ${ddl}`);
