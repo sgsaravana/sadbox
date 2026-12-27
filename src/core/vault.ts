@@ -23,6 +23,7 @@ import { normalizeHost } from "../net/rules";
 import { listFetchGrants, revokeFetchGrants } from "../net/fetchgrants";
 import { invalidateProxyCaches } from "../net/cache";
 import { premintHost } from "../net/ca";
+import { workdirEnvCommand } from "./workdirenv";
 
 const ITEM_NAME = /^[A-Z][A-Z0-9_]*$/;
 
@@ -423,9 +424,33 @@ async function reinject(projectIds: string[]) {
   }
 }
 
-/** Write (or rewrite) the project's env file. A proxy item is its placeholder
- *  (the real value never leaves the supervisor), a fetch item marked inEnv is
- *  its real value, any other fetch item is not in the file at all. */
+async function writeWorkdirEnvFile(ref: string, lines: string[]): Promise<void> {
+  const r = await repeatableGuestExec(ref, workdirEnvCommand(config.guestWorkdirEnvFile, lines), {
+    stdin: new Uint8Array(),
+  });
+  if (r.exitCode !== 0) throw new Error(`workdir .env update failed: ${r.stderr.trim() || `exit ${r.exitCode}`}`);
+}
+
+/** Rewrite only the managed placeholder block in `~/workdir/.env`. Used after
+ *  a clone/copy replaces the workdir, and internally by injectVault. */
+export async function syncWorkdirEnv(projectId: string): Promise<void> {
+  const p = getProject(projectId);
+  if (!p) throw new Error("project not found");
+  const rows = db.query<ItemRow, [string]>(
+    `SELECT s.* FROM project_secrets ps JOIN secrets s ON s.id = ps.secret_id
+     WHERE ps.project_id = ? ORDER BY s.name`,
+  ).all(projectId);
+  const lines = rows.flatMap((r) =>
+    r.delivery === "proxy"
+      ? [`${r.name}=${shellQuote(placeholderFor(projectId, r.id, decrypt(r.value_enc)))}`]
+      : []);
+  await writeWorkdirEnvFile(refFor(p.name), lines);
+}
+
+/** Write (or rewrite) the project's env file and the managed placeholder block
+ *  in its workdir `.env`. A proxy item is its placeholder (the real value never
+ *  leaves the supervisor), a fetch item marked inEnv is its real value in
+ *  `~/.sadbox/env` only, and any other fetch item is not in either file. */
 export async function injectVault(projectId: string) {
   const p = getProject(projectId);
   if (!p) throw new Error("project not found");
@@ -433,16 +458,29 @@ export async function injectVault(projectId: string) {
     `SELECT s.* FROM project_secrets ps JOIN secrets s ON s.id = ps.secret_id
      WHERE ps.project_id = ? ORDER BY s.name`,
   ).all(projectId);
-  const lines = rows.flatMap((r) => {
-    if (r.delivery === "proxy") return [`${r.name}=${shellQuote(placeholderFor(projectId, r.id, decrypt(r.value_enc)))}`];
-    if (r.in_env) return [`${r.name}=${shellQuote(decrypt(r.value_enc))}`];
-    return [];
-  });
-  const r = await repeatableGuestExec(
-    refFor(p.name),
-    `mkdir -p $(dirname ${config.guestSecretsFile}) && umask 077 && cat > ${config.guestSecretsFile}`,
-    { stdin: new TextEncoder().encode(lines.join("\n") + "\n") },
-  ).catch((e) => {
+  const lines: string[] = [];
+  const proxyLines: string[] = [];
+  for (const r of rows) {
+    if (r.delivery === "proxy") {
+      const line = `${r.name}=${shellQuote(placeholderFor(projectId, r.id, decrypt(r.value_enc)))}`;
+      lines.push(line);
+      proxyLines.push(line);
+    } else if (r.in_env) {
+      lines.push(`${r.name}=${shellQuote(decrypt(r.value_enc))}`);
+    }
+  }
+  const envFile = shellQuote(config.guestSecretsFile);
+  const namesFile = shellQuote(config.guestSecretsNamesFile);
+  const writeEnv =
+    `set -e; f=${envFile}; n=${namesFile}; mkdir -p $(dirname "$f"); ` +
+    `prev=""; [ -f "$f" ] && prev=$(sed -n 's/^\\([A-Z][A-Z0-9_]*\\)=.*/\\1/p' "$f"); ` +
+    `umask 077; cat > "$f"; ` +
+    `new=$(sed -n 's/^\\([A-Z][A-Z0-9_]*\\)=.*/\\1/p' "$f"); ` +
+    `names=""; if [ -f "$n" ]; then names=$(cat "$n"); fi; ` +
+    `{ printf '%s\\n' $names $prev $new; } | sed '/^$/d' | sort -u > "$n"`;
+  const r = await repeatableGuestExec(refFor(p.name), writeEnv, {
+    stdin: new TextEncoder().encode(lines.join("\n") + "\n"),
+  }).catch((e) => {
     db.query("UPDATE project_secrets SET status = 'pending' WHERE project_id = ?").run(projectId);
     throw e;
   });
@@ -450,8 +488,15 @@ export async function injectVault(projectId: string) {
     db.query("UPDATE project_secrets SET status = 'pending' WHERE project_id = ?").run(projectId);
     throw new Error(`vault injection failed: ${r.stderr.trim() || `exit ${r.exitCode}`}`);
   }
+  try {
+    await writeWorkdirEnvFile(refFor(p.name), proxyLines);
+  } catch (e) {
+    db.query("UPDATE project_secrets SET status = 'pending' WHERE project_id = ?").run(projectId);
+    throw e;
+  }
   db.query("UPDATE project_secrets SET status = 'injected' WHERE project_id = ?").run(projectId);
-  logEvent(projectId, "vault.inject", `${lines.length} of ${rows.length} item(s) in the env file`);
+  logEvent(projectId, "vault.inject",
+    `${lines.length} of ${rows.length} item(s) in the env file; ${proxyLines.length} placeholder(s) in workdir .env`);
 }
 
 function shellQuote(v: string): string {

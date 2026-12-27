@@ -214,6 +214,8 @@ request-log chip is still C4.
 - Updating a proxy secret's value needs **no** re-injection (next request uses it).
 - Optional action: write the project's placeholder lines into `~/workdir/.env`
   (append/replace only sadbox-managed keys, never clobber the user's file).
+  Implemented: managed block in `src/core/workdirenv.ts`, updated by
+  `injectVault` / `syncWorkdirEnv`; fetch values never enter workdir `.env`.
 
 ### C4 — UI (`web/index.html`, `web/app.js`, `web/net-asks.js`, `web/style.css`) ✓ done 2026-10-14
 Checked in headless Chrome against a throwaway VM (create via form + preset,

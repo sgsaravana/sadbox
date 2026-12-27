@@ -35,10 +35,14 @@ Detailed current limitations and caveats. See the [README](../README.md#known-li
   assets, but there is no one-click installer or dedicated distro image yet:
   install inside WSL with `install.sh`. Full guide:
   [`docs/windows-wsl2.md`](windows-wsl2.md).
-- A change to an item still written to the env file reaches new shells/panes
-  only — proxy items take effect on the next request, fetch items on the next
-  read. A failed live rewrite marks the affected project access **pending** and
-  logs the error; the next VM start rewrites the env file.
+- Vault env changes rewrite `~/.sadbox/env` and the managed placeholder block in
+  `~/workdir/.env` live; the proxy env file is rewritten on start and route
+  changes. New shells read them at start and interactive shells reload them at
+  the next prompt; processes already running keep the environment they started
+  with until restarted. Proxy items take effect on the next request, fetch
+  items on the next read. A failed live rewrite marks the affected project
+  access **pending** and logs the error; the next VM start rewrites the env
+  file.
 - Proxy items protect the **value**, not its use: the agent can still call the
   bound hosts with it, so prefer narrow bindings and least-privilege tokens.
   Response redaction covers string values of 8+ characters in textual bodies;
@@ -60,8 +64,10 @@ Detailed current limitations and caveats. See the [README](../README.md#known-li
   proxy-injected secret is refused — put it in the VM with a fetch grant if the
   app must hold it — and frames are not inspected or redacted. Query values in a
   WebSocket URL are masked in the log (a fingerprint is kept). On a Mac, projects
-  created before isolation stay on the NAT network until rebuilt. Proxy env + CA
-  reach new shells only (same env-file semantics as env-file items).
+  created before isolation stay on the NAT network until rebuilt. Proxy env is
+  rewritten on start/route change and reloaded at the next shell prompt;
+  already-running processes keep their old proxy settings until restarted. The
+  CA is installed at create/start.
 - VMs must be started by sadbox. On a Mac, one started by hand with
   `container start` comes up without its proxy relay; sadbox restarts the relay
   within about half a minute while the supervisor is running.

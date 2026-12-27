@@ -5,7 +5,8 @@ import { config } from "../config";
 import { db, logEvent, logEvents } from "../db";
 import { getDriver } from "../driver";
 import { LONG_TASK_MS, type ProjectInfo, type ProjectStats } from "../driver/types";
-import { injectVault, setProjectItems, purgeProjectVault } from "./vault";
+import { injectVault, setProjectItems, purgeProjectVault, syncWorkdirEnv } from "./vault";
+import { shellHookScript } from "./shellhooks";
 import { wsEgressEnabled } from "./flags";
 import { repeatableGuestExec } from "./guestops";
 import { recordResourceSample, resourceSamples, RESOURCE_RANGE_MS } from "./resources";
@@ -487,17 +488,6 @@ async function cloneIntoWorkdir(ref: string, url: string, name: string, projectI
   return { base: info.base || "", branch: info.defbr || "HEAD" };
 }
 
-/** Source-hooks for the secrets + proxy env files, for .bashrc (interactive
- *  tmux shells) and .profile (login shells). Absolute paths: this runs as
- *  root, where `~` would be root's home. */
-function shellHookScript(): string {
-  const h = config.guestHome;
-  return `for f in ${h}/.bashrc ${h}/.profile; do ` +
-    `grep -q sadbox/env $f 2>/dev/null || printf 'set -a; [ -f ${h}/.sadbox/env ] && . ${h}/.sadbox/env; set +a\\n' >> $f; ` +
-    `grep -q sadbox/net.env $f 2>/dev/null || printf '[ -f ${h}/.sadbox/net.env ] && . ${h}/.sadbox/net.env\\n' >> $f; ` +
-    `done; chown ${config.guestUser}:${config.guestUser} ${h}/.bashrc ${h}/.profile 2>/dev/null; true`;
-}
-
 /** What a fresh VM needs before anything else: the workdir and mounted history
  *  folders owned by the agent user, the SQLite history links, the shell hooks
  *  and git's identity. One root script and one agent script instead of a
@@ -670,6 +660,11 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
     }
   }
   logEvent(p.id, "workdir.ready", empty ? "empty workdir ready" : cloneMode ? "repository cloned" : "source copied in");
+
+  // a cloned repository can carry its own .env; refresh the managed block after
+  // the workdir has been seeded
+  try { await syncWorkdirEnv(p.id); }
+  catch (e) { logEvent(p.id, "vault.workdir.error", String(e)); }
 
   // external git remote — local mode only; clone mode already has origin (from the clone)
   if (!cloneMode && !empty) {
@@ -1739,6 +1734,10 @@ async function startProjectLocked(id: string): Promise<ProjectRow> {
       logEvent(id, "proxy.configure.error", String(e));
       if (info.isolated) throw new Error(`could not connect the VM to the egress proxy: ${e instanceof Error ? e.message : e}`);
     }
+    // refresh shell hooks on every start so an older VM gets the prompt-time
+    // env reload (new panes also read the files through .bashrc)
+    await driver.exec(ref, ["sh", "-c", shellHookScript()])
+      .catch((e) => logEvent(id, "shellhook.error", String(e)));
     await startAppServices(id, ref, p); // daemons (Docker) are not an init's job here
     await syncProjectRouteHosts(id); // a route added while it was stopped still reaches Vite
     await migrateGitToken(p).catch((e) => logEvent(id, "vault.git.migrate.error", String(e)));

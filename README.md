@@ -176,7 +176,9 @@ uninstall, remove the binary and `~/.sadbox`.
   [Details](docs/USAGE.md#optional-apps)
 - **Vaults** — typed variables and secrets encrypted at rest; proxy mode swaps
   placeholders for real values on bound hosts, fetch mode serves values on
-  demand, secrets ask first. [Details](docs/USAGE.md#vaults)
+  demand, secrets ask first; placeholders also appear in a managed workdir
+  `.env` block and shell env updates reload at the next prompt.
+  [Details](docs/USAGE.md#vaults)
 - **Agent logins, settings and history** — Claude login owned and refreshed by
   sadbox, provider API keys captured into vault proxy items, user preferences
   (model, theme, colours) shared across VMs, history mounted per project id
