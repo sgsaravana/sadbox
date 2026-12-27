@@ -327,16 +327,19 @@ over vsock instead.
     still holding an older setting does not bring it back. New, rebuilt and
     restarted VMs get the stored settings before their agents start; **Apply
     settings to running VMs** copies them into running VMs now, and **Forget**
-    removes the stored settings for one agent.
+    removes the stored settings for one agent. Existing VMs keep their current
+    files and are not captured again until a setting changes there.
   - This is copy-in, not a shared mount: one VM cannot edit another VM's
     config, and existing VMs do not need a rebuild to pick up settings changed
     elsewhere. Credential files (`auth.json`, `.credentials.json`, `agent.db`,
-    `opencode.db`) are never copied, and credential-like keys in JSON settings
-    (`apiKey`, API-key env entries, tokens, passwords, authorization headers)
-    are stripped. Settings can still contain hooks, permissions or MCP
-    commands, so treat them as trusted user config and use **Forget** to clear
-    them. Project-level files (`.claude/settings.local.json`, a workdir's
-    `opencode.json`, …) remain project-specific and travel with the workdir.
+    `opencode.db`) are never copied, and credential-like keys in JSON, JSONC
+    and YAML settings (`apiKey`, API-key env entries, tokens, passwords,
+    authorization headers) are stripped. JSONC and omp's YAML are parsed for
+    this; comments are preserved only when nothing had to be removed.
+    Settings can still contain hooks, permissions or MCP commands, so treat
+    them as trusted user config and use **Forget** to clear them. Project-level
+    files (`.claude/settings.local.json`, a workdir's `opencode.json`, …)
+    remain project-specific and travel with the workdir.
 - **Updating the agents**: the base image carries the versions — `sadbox update`
   (or `sadbox setup`) refreshes it for the next create or rebuild. In a running
   VM, the detail view's **Tools & apps** card checks the latest releases

@@ -279,12 +279,14 @@ VM's config, so one VM cannot edit another's settings live, and an existing
 VM can pick up a change through Apply without a rebuild.
 
 **Safety:** credential files (`.credentials.json`, `auth.json`, `agent.db`,
-`opencode.db`, …) are never captured, and JSON settings are recursively
-cleaned of credential-like keys (`apiKey`, API-key env entries, tokens,
-passwords, authorization headers, cookies, credentials). A malformed file or
-a symlink in the VM is skipped; JSONC with comments is preserved as text.
+`opencode.db`, …) are never captured, and JSON, JSONC and YAML settings are
+parsed and recursively cleaned of credential-like keys (`apiKey`, API-key env
+entries, tokens, passwords, authorization headers, cookies, credentials). A
+malformed file or a symlink in the VM is skipped. JSONC and omp YAML comments
+are preserved verbatim only when no credential-like key had to be removed.
 Settings may still contain hooks, permissions or MCP commands, so they remain
-trusted user config, listed on the Agents page with Forget.
+trusted user config, listed on the Agents page with Forget; unchanged files in
+VMs are not recaptured after Forget until they change.
 
 **Tests:** `src/core/agentsettings.test.ts` (capture for all three tools,
 credential stripping and `.claude.json` merge, newest-wins/seen hashes,

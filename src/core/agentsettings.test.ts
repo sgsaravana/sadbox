@@ -178,6 +178,54 @@ describe("shared agent settings", () => {
     expect(readFileSync(join(homeOf(B), ".config/opencode/opencode.jsonc"), "utf8")).toBe(jsonc);
   });
 
+  test("strips credential-like keys from commented JSONC and YAML", async () => {
+    const jsonc = `// opencode config
+{
+  "model": "anthropic/claude-sonnet",
+  "provider": { "anthropic": { "options": { "apiKey": "sk-oc-secret", "baseURL": "https://api.anthropic.com" } } },
+}
+`;
+    put(homeOf(A), ".config/opencode/opencode.jsonc", jsonc);
+    const yaml = `# omp config
+theme:
+  dark: dark-catppuccin
+providers:
+  anthropic:
+    apiKey: sk-omp-secret
+    baseURL: https://api.anthropic.com
+`;
+    put(homeOf(A), ".omp/agent/config.yml", yaml);
+
+    expect((await captureAgentSettings(A)).captured.sort()).toEqual(["omp:config.yml", "opencode:opencode.jsonc"]);
+    const savedJsonc = stored("opencode", "opencode.jsonc")!;
+    expect(savedJsonc).not.toContain("sk-oc-secret");
+    expect(savedJsonc).not.toContain("apiKey");
+    expect(JSON.parse(savedJsonc)).toMatchObject({
+      model: "anthropic/claude-sonnet",
+      provider: { anthropic: { options: { baseURL: "https://api.anthropic.com" } } },
+    });
+    const savedYaml = stored("omp", "config.yml")!;
+    expect(savedYaml).not.toContain("sk-omp-secret");
+    expect(savedYaml).not.toContain("apiKey");
+    expect(Bun.YAML.parse(savedYaml)).toMatchObject({
+      theme: { dark: "dark-catppuccin" },
+      providers: { anthropic: { baseURL: "https://api.anthropic.com" } },
+    });
+  });
+
+  test("a failed apply keeps the VM's old value from winning", async () => {
+    put(homeOf(B), ".config/opencode/cli.json", JSON.stringify({ theme: { name: "dark" } }));
+    await captureAgentSettings(B);
+    put(homeOf(A), ".config/opencode/cli.json", JSON.stringify({ theme: { name: "light" } }));
+    await captureAgentSettings(A);
+    // make the atomic write fail while B's old file stays in place
+    mkdirSync(join(homeOf(B), ".config/opencode/cli.json.sadbox-tmp"), { recursive: true });
+
+    expect(await applyAgentSettings(B)).toEqual([]);
+    expect((await captureAgentSettings(B)).captured).toEqual([]);
+    expect(JSON.parse(stored("opencode", "cli.json")!).theme.name).toBe("light");
+  });
+
   test("settingsTick captures from a running VM", async () => {
     put(homeOf(A), ".config/opencode/cli.json", JSON.stringify({ theme: { name: "solarized" } }));
     await settingsTick(A.id);
@@ -186,12 +234,15 @@ describe("shared agent settings", () => {
     })]);
   });
 
-  test("forget removes the shared settings and seen state", async () => {
+  test("forget removes shared settings without letting VMs recapture them", async () => {
     put(homeOf(A), ".config/opencode/cli.json", JSON.stringify({ theme: { name: "dark" } }));
     await captureAgentSettings(A);
     expect(forgetAgentSettings("opencode")).toBe(true);
     expect(forgetAgentSettings("opencode")).toBe(false);
     expect(listAgentSettings()).toEqual([]);
     expect(await applyAgentSettings(B)).toEqual([]);
+    // the running VM still has the forgotten file; unchanged, it must not come back
+    expect((await captureAgentSettings(A)).captured).toEqual([]);
+    expect(listAgentSettings()).toEqual([]);
   });
 });
