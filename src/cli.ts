@@ -3,6 +3,7 @@ import { config, VERSION } from "./config";
 import { buildBaseImage } from "./core/baseimage";
 import { getDriver } from "./driver";
 import { dockerStatus } from "./driver/docker";
+import { diskCloneLine, reflinkProbe } from "./core/diskclone";
 import { installService, serviceStatus, uninstallService } from "./core/service";
 import { parseUpdateArgs, runUpdate } from "./core/update";
 import { CH_VERSION, ensureVmm, virtiofsdBin, vmmProblems } from "./driver/kvm/vmm";
@@ -113,6 +114,7 @@ async function setup() {
     await setupKvm();
     mkdirSync(config.dataDir, { recursive: true });
     console.log(`✓ data dir ${config.dataDir}`);
+    console.log(diskCloneLine(await reflinkProbe(config.dataDir)));
     console.log(`→ building base image ${config.baseImage} and its VM disk (a few minutes)…`);
     await buildBaseImage({ inherit: true });
     console.log("\n✓ setup complete — run 'sadbox serve' and open http://localhost:7070");
@@ -167,6 +169,7 @@ async function doctor() {
     for (const p of problems) console.log(`✗ ${p.error}${p.fix ? ` (fix: ${p.fix})` : ""}`);
     if (!problems.length) console.log(`✓ KVM and Cloud Hypervisor ${CH_VERSION}`);
     console.log(`${(await driver.images.recipe(config.baseImage)) !== undefined ? "✓" : "✗"} VM disk built (${config.baseImage})`);
+    console.log(diskCloneLine(await reflinkProbe(config.dataDir)));
     await dockerLine();
     console.log(sharingNote());
     console.log(`${(await has("openssl")) ? "✓" : "✗"} openssl (egress proxy TLS interception)`);

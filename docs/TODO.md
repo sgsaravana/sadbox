@@ -186,9 +186,11 @@ Phase 0, Phase 1 and Phase 2's copy/push and editor work are on `main`.
         `SADBOX_KVM_OVERLAY=qcow2` (needs `qemu-img`) as groundwork, not as a
         default. The options left, in order of promise: CH snapshot/restore of a
         booted VM (near-instant create, and v54 supports it for raw disks); a
-        filesystem with reflink (btrfs/xfs) as the documented recommendation; or
-        host-level device-mapper snapshots, which need root. The vz driver boots
-        raw only, so it stays copy-based either way.
+        filesystem with reflink (btrfs/xfs) as the documented recommendation
+        (done: `sadbox doctor` / `setup` report the mode and INSTALL explains
+        the data-dir choice); or host-level device-mapper snapshots, which need
+        root. CH snapshot/restore remains open. The vz driver boots raw only,
+        so it stays copy-based either way.
 - [x] **Phase 3 — A-04, push telemetry.** One SSE stream per open project
       (`/api/projects/:id/live`): a resources sample on connect and every
       `SADBOX_STATS_MIN_MS` while someone listens, plus state changes the moment
@@ -400,10 +402,10 @@ is [`spikes/i-eks`](../spikes/i-eks/README.md). Merged in #117.
 - [ ] **Scale measurements.** RAM/balloon behavior with 10+ idle VMs; workdir
       copy-in throughput for 1–2 GB repos (open questions #4, #5).
 - [ ] **L7: snapshots.** CH snapshot/restore for near-instant resume (Linux).
-- [ ] **Faster create on Linux.** Each project gets a full copy of the 2 GB
-      image disk (`cp --reflink=auto --sparse=always`), about 7 s on ext4,
-      which can't reflink. Try a qcow2 overlay on the shared image disk, if
-      Cloud Hypervisor's qcow2 support handles backing files.
+- [x] **Documented btrfs/xfs reflink storage.** `sadbox doctor` and `setup`
+      probe the data dir with `cp --reflink=always` and report reflink vs
+      full-copy mode; INSTALL explains putting `SADBOX_DATA` (or compose
+      `/data`) on btrfs/xfs. CH snapshot/restore remains under L7 snapshots.
 - [ ] **Non-root-less virtiofs detection.** Agent history is mounted only with
       virtiofsd 1.11+ (or a uid-1000 host); without it a new VM starts without
       its history mounted. Either bundle a mapping virtiofsd or copy history
