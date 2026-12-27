@@ -177,7 +177,9 @@ uninstall, remove the binary and `~/.sadbox`.
 - **Vaults** — typed variables and secrets encrypted at rest; proxy mode swaps
   placeholders for real values on bound hosts, fetch mode serves values on
   demand, secrets ask first; placeholders also appear in a managed workdir
-  `.env` block and shell env updates reload at the next prompt.
+  `.env` block and shell env updates reload at the next prompt. The master key
+  (KEK) lives in the macOS Keychain by default, or in a Compose/Kubernetes
+  secret on Linux.
   [Details](docs/USAGE.md#vaults)
 - **Agent logins, settings and history** — Claude login owned and refreshed by
   sadbox, provider API keys captured into vault proxy items, user preferences

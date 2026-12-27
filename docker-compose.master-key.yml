@@ -1,0 +1,21 @@
+# Optional compose overlay: keep the master key (KEK) in a Compose secret
+# instead of letting the supervisor create /data/master.key.
+#
+#   mkdir -p .secrets && chmod 700 .secrets
+#   openssl rand -base64 32 > .secrets/sadbox_master_key
+#   chmod 600 .secrets/sadbox_master_key
+#   docker compose -f docker-compose.yml -f docker-compose.master-key.yml up -d
+#
+# Use the same two -f files for `docker compose run ... sadbox setup` and later
+# upgrades. Keep the key file stable: losing or changing it makes existing
+# vault values and agent logins unreadable.
+services:
+  sadbox:
+    environment:
+      - SADBOX_MASTER_KEY_FILE=/run/secrets/sadbox_master_key
+    secrets:
+      - sadbox_master_key
+
+secrets:
+  sadbox_master_key:
+    file: ${SADBOX_MASTER_KEY_PATH:-./.secrets/sadbox_master_key}

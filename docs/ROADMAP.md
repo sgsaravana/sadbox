@@ -130,12 +130,11 @@ the loop is hot.
 1. Verify the outbound WebSocket path on a real VM (enabled by default in
    Settings → Features; `SADBOX_WS_EGRESS=0/1` veto/force): grant, `ws` rule,
    echo, revoke.
-2. Vault KEK in Keychain (macOS) / compose secret (Linux), replacing keyfiles.
-3. Scale measurements: 10+ idle VMs, 1–2 GB repositories.
-4. CH snapshot/restore (Linux) and a faster create than the 2 GB disk copy.
-5. Homebrew tap one-time setup (tap repository + `TAP_TOKEN`); Windows
+2. Scale measurements: 10+ idle VMs, 1–2 GB repositories.
+3. CH snapshot/restore (Linux) and a faster create than the 2 GB disk copy.
+4. Homebrew tap one-time setup (tap repository + `TAP_TOKEN`); Windows
    one-click installer / distro image.
-6. Named-route public shape (domain + wildcard DNS/cert + Caddy). Forward links
+5. Named-route public shape (domain + wildcard DNS/cert + Caddy). Forward links
    already follow `SADBOX_FORWARD_SCHEME`; a forward port over TLS is one Caddy
    block per port (Caddyfile example, Option C).
 

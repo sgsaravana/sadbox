@@ -8,6 +8,8 @@ import { join } from "path";
 const dir = mkdtempSync(join(tmpdir(), "sadbox-test-"));
 // a developer's shell may have the capability exported; tests control it
 delete process.env.SADBOX_WS_EGRESS;
+// tests must never read or write the developer's real macOS Keychain
+process.env.SADBOX_KEYCHAIN = "0";
 
 // Stub `container`: every VM "inspects" as running on loopback, so a port
 // forward's guest side can be an ordinary local server, and `exec` runs the

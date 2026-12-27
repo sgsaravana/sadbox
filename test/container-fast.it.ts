@@ -22,6 +22,7 @@ if (process.env.SADBOX_CONTAINER_IT !== "1") {
 }
 
 process.env.SADBOX_DATA ??= mkdtempSync(join(tmpdir(), "sadbox-fast-it-"));
+process.env.SADBOX_KEYCHAIN = "0";
 const { config } = await import("../src/config");
 const { containerDriver: driver } = await import("../src/driver/container");
 

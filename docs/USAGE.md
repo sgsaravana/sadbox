@@ -281,6 +281,17 @@ over vsock instead.
   proxy refuses this machine before any rule — so the reveal endpoint is out of
   its reach.
 
+  The **master key** that encrypts these values comes from `SADBOX_MASTER_KEY`
+  or `SADBOX_MASTER_KEY_FILE` if either is set. Otherwise on macOS it lives in
+  the login **Keychain** (service `dev.sadbox.supervisor`, account
+  `master-key`; a custom data dir gets a suffixed account). On first use an
+  existing `<data dir>/master.key` is imported there and the file is removed;
+  a fresh install creates the key directly in Keychain. `SADBOX_KEYCHAIN=0`
+  keeps the data-dir keyfile instead. On Linux with docker compose, mount the
+  key as a Compose secret with `docker-compose.master-key.yml` (see
+  [INSTALL](INSTALL.md#linux-with-docker-compose)); Kubernetes uses a Secret
+  (`SADBOX_MASTER_KEY`).
+
   - **Env refresh and `.env`** — rewriting the env file also maintains a marked
     managed block in `~/workdir/.env` containing **only proxy placeholders**
     (`# >>> sadbox managed (vault placeholders) >>>` … `# <<< sadbox managed <<<`).
