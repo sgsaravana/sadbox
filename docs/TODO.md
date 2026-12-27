@@ -386,7 +386,8 @@ is [`spikes/i-eks`](../spikes/i-eks/README.md). Merged in #117.
 - [x] **Vault KEK in Keychain** (macOS) and a compose secret on Linux. macOS
       keeps the master key in the login Keychain by default (importing and
       removing an existing keyfile); `SADBOX_KEYCHAIN=0` keeps the data-dir
-      keyfile. Compose users can mount a secret with
+      keyfile. `sadbox key status|migrate|export` inspects/moves it safely and
+      `sadbox doctor` reports the source. Compose users can mount a secret with
       `docker-compose.master-key.yml`; existing `SADBOX_MASTER_KEY_FILE` and
       `SADBOX_MASTER_KEY` sources keep working.
 - [x] **Live env-file / proxy-env rotation.** Env and proxy files are rewritten

@@ -295,6 +295,17 @@ over vsock instead.
   sadbox refuses to start rather than silently switching keys; copy the old
   key into the secret or remove the old keyfile first.
 
+  The `sadbox key` command inspects and moves the key without printing it:
+
+  - `sadbox key status` — source, Keychain service/account, item and keyfile
+    presence, and a short SHA-256 fingerprint.
+  - `sadbox key migrate` — import an existing keyfile into the macOS Keychain
+    now, verify the readback, and remove the keyfile; without either it creates
+    a fresh Keychain key.
+  - `sadbox key export` — copy the Keychain key to `<data dir>/master.key`
+    (0600) before switching to `SADBOX_KEYCHAIN=0`; it refuses to overwrite a
+    different keyfile.
+
   - **Env refresh and `.env`** — rewriting the env file also maintains a marked
     managed block in `~/workdir/.env` containing **only proxy placeholders**
     (`# >>> sadbox managed (vault placeholders) >>>` … `# <<< sadbox managed <<<`).
