@@ -347,6 +347,7 @@ describe("the editor", () => {
       await until(() => calls.some((c) => c.method === "PUT" && c.path === "/api/projects/p1/file"));
       const putCall = calls.find((c) => c.method === "PUT" && c.path === "/api/projects/p1/file")!;
       expect(putCall.body).toMatchObject({ path: "hello.txt", content: "hello!" });
+      expect(calls.some((c) => c.path.endsWith("/used"))).toBe(false);
     } finally { w.close(); }
   });
 });

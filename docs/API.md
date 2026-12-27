@@ -4,8 +4,7 @@ Every supervisor HTTP and WebSocket endpoint. See the [README](../README.md) for
 
 | Method | Path | |
 |---|---|---|
-| GET/POST | `/api/projects` | list (with live VM state and each VM's current `branch`, ordered per `projectSort` setting) / create (`{name, sourcePath?, apps?, optionalApps?, secretIds?: vault item ids, git?: {remote, token?}}` — omit `sourcePath` to clone `git.remote` in the VM) |
-| POST | `/api/projects/:id/used` | record that the project was opened in the dashboard, terminal or editor (`last_used_at` drives the last-used list order) |
+| GET/POST | `/api/projects` | list (with live VM state and each VM's current `branch`, ordered per `projectSort` setting; `last_used_at` updates on terminal input or editor workdir/code changes) / create (`{name, sourcePath?, apps?, optionalApps?, secretIds?: vault item ids, git?: {remote, token?}}` — omit `sourcePath` to clone `git.remote` in the VM) |
 | GET | `/api/projects/:id/details` | full detail: resources, tmux, git, folder, optional apps (installed + versions) |
 | GET | `/api/projects/:id/resources` | light, frequently-polled CPU/memory/disk snapshot for the detail view's live graph |
 | GET | `/api/projects/:id/resources/history?range=3m` | sampled history for the graph (`15m`, `1h`, `12h`; downsampled) |

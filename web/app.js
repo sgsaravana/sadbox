@@ -3094,7 +3094,6 @@ function startResourceWatch(id) {
 }
 
 async function openDetail(id) {
-  api(`/api/projects/${encodeURIComponent(id)}/used`, { method: "POST", body: {} }).catch(() => {});
   if (sessionsDlg?.open) sessionsDlg.close(); // a dialog belongs to the project it was opened on
   showDetailSkeleton();
   startLive(id);

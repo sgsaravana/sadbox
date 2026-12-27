@@ -22,7 +22,7 @@ over vsock instead.
 
 ### Projects list and ordering
 
-- The **Projects** page and sidebar share one order. **Settings → Defaults → Projects list → Sort by** can keep the default **Newest created** order or switch to **Last used**. Opening a project's detail page, terminal, or editor updates its `last_used_at` timestamp; with **Last used**, that project moves to the top. Projects never opened use their creation time as the fallback. The choice is stored by the supervisor and applies to every browser.
+- The **Projects** page and sidebar share one order. **Settings → Defaults → Projects list → Sort by** can keep the default **Newest created** order or switch to **Last used**. Typing in the terminal or changing files or git state in the editor (save, create, rename, delete, stage, commit, push, stash, discard, branch) updates `last_used_at`; with **Last used**, that project moves to the top. Merely opening the project page, terminal, or editor does not change the order. Projects with no activity use their creation time as the fallback. The choice is stored by the supervisor and applies to every browser.
 
 ### Source, folder and sync
 
