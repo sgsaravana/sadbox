@@ -131,13 +131,11 @@ the loop is hot.
    Settings → Features; `SADBOX_WS_EGRESS=0/1` veto/force): grant, `ws` rule,
    echo, revoke.
 2. Vault KEK in Keychain (macOS) / compose secret (Linux), replacing keyfiles.
-3. Live env-file and proxy-env rotation; a workdir `.env` writer.
-4. Database backup (Litestream or periodic snapshots).
-5. Scale measurements: 10+ idle VMs, 1–2 GB repositories.
-6. CH snapshot/restore (Linux) and a faster create than the 2 GB disk copy.
-7. Homebrew tap one-time setup (tap repository + `TAP_TOKEN`); Windows
+3. Scale measurements: 10+ idle VMs, 1–2 GB repositories.
+4. CH snapshot/restore (Linux) and a faster create than the 2 GB disk copy.
+5. Homebrew tap one-time setup (tap repository + `TAP_TOKEN`); Windows
    one-click installer / distro image.
-8. Named-route public shape (domain + wildcard DNS/cert + Caddy). Forward links
+6. Named-route public shape (domain + wildcard DNS/cert + Caddy). Forward links
    already follow `SADBOX_FORWARD_SCHEME`; a forward port over TLS is one Caddy
    block per port (Caddyfile example, Option C).
 

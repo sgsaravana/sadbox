@@ -8,7 +8,7 @@ import { getProject, refFor, startProject } from "./projects";
 import { existingPlaceholder, makePlaceholder, placeholderFor, prefixOf } from "./placeholders";
 import {
   addBinding, createItem, deleteBinding, deleteItem, getItem, injectVault, listBindings, listItems,
-  projectVaultView, purgeProjectVault, revealItem, setItemProjects, setProjectItems, updateItem,
+  projectVaultView, purgeProjectVault, revealItem, setItemProjects, setProjectItems, syncWorkdirEnv, updateItem,
 } from "./vault";
 
 const A = makeProject("vault-a");
@@ -180,6 +180,27 @@ describe("the env file", () => {
     expect(cmd).not.toContain("OLD_STYLE");
     expect(cmd).not.toContain("DB_PASSWORD");
     expect(cmd).toContain(config.guestWorkdirEnvFile);
+  });
+
+  test("a failed workdir .env sync marks the project's access pending", async () => {
+    const s = createItem({ name: "GITHUB_TOKEN", value: GH, mode: "proxy", bindings: github, projectIds: [A] });
+    await injectVault(A);
+    expect(db.query("SELECT status FROM project_secrets WHERE project_id=? AND secret_id=?").get(A, s.id))
+      .toEqual({ status: "injected" });
+    const orig = exec.getMockImplementation()!;
+    exec.mockImplementation(async (ref, cmd, stdin) => {
+      if (ref === refFor("proj-" + A) && String(cmd).includes(config.guestWorkdirEnvFile)) {
+        return { exitCode: 1, stdout: "", stderr: "read-only" };
+      }
+      return orig(ref, cmd, stdin);
+    });
+    try {
+      await expect(syncWorkdirEnv(A)).rejects.toThrow(/workdir \.env update failed: read-only/);
+      expect(db.query("SELECT status FROM project_secrets WHERE project_id=? AND secret_id=?").get(A, s.id))
+        .toEqual({ status: "pending" });
+    } finally {
+      exec.mockImplementation(orig);
+    }
   });
 
   test("the project's view shows the placeholder its VM holds, only for proxy items", async () => {
