@@ -43,11 +43,16 @@ jobs:
       - name: Clear inherited GOROOT
         run: echo "GOROOT=" >> "$GITHUB_ENV"
 
+      # The self-hosted Mac's GOMODCACHE/GOCACHE are in its own home dir and
+      # already warm; setup-go's cache there grew to ~900 MB and its restore
+      # failed. Keep the Actions cache for the hosted Linux runner only.
       - uses: actions/setup-go@v6
         with:
           go-version-file: guest/agent/go.mod
           cache-dependency-path: guest/agent/go.sum
-      - uses: oven-sh/setup-bun@v2
+          cache: ${{ matrix.name == 'linux' }}
+      - name: Setup Bun
+        run: bash ./scripts/ci-install-bun.sh
 
       - name: Go vet and tests
         working-directory: guest/agent

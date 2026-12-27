@@ -67,9 +67,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+      - name: Setup Bun
+        run: bash "$GITHUB_WORKSPACE/ci/scripts/ci-install-bun.sh"
       - uses: oras-project/setup-oras@v2
         with:
           version: 1.2.0

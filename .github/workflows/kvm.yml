@@ -40,7 +40,8 @@ jobs:
           sudo apt-get update -q && sudo apt-get install -y -q virtiofsd || echo "::warning::virtiofsd not installed: shared folders go untested"
           for p in virtiofsd /usr/libexec/virtiofsd; do command -v $p && $p --version || true; done
 
-      - uses: oven-sh/setup-bun@v2
+      - name: Setup Bun
+        run: bash ./scripts/ci-install-bun.sh
       - uses: actions/setup-go@v6
         with:
           go-version-file: guest/agent/go.mod
@@ -106,7 +107,8 @@ jobs:
       SADBOX_APPROVAL_TIMEOUT_MS: "3000"
     steps:
       - uses: actions/checkout@v5
-      - uses: oven-sh/setup-bun@v2
+      - name: Setup Bun
+        run: bash ./scripts/ci-install-bun.sh
       - name: A folder for projects, mounted into the container at the same path
         run: |
           echo "SADBOX_PROJECTS=$RUNNER_TEMP/e2e-projects" >> "$GITHUB_ENV"
