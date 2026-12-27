@@ -69,9 +69,35 @@ function loadKeychainKey(opts: MasterKeyOptions, keychain: KeychainBinding): Buf
   return fresh;
 }
 
+/** An explicit key source must not silently replace a different data-dir
+ *  keyfile: existing vault items and agent logins would become unreadable.
+ *  This catches switching compose to a new secret without migrating
+ *  /data/master.key first. */
+function ensureKeyfileMatches(filePath: string, key: Buffer, source: string): Buffer {
+  if (!existsSync(filePath)) return key;
+  let existing: Buffer;
+  try {
+    existing = parseMasterKey(readFileSync(filePath), `master key at ${filePath}`);
+  } catch {
+    return key; // an invalid legacy file never encrypted usable data
+  }
+  if (!existing.equals(key)) {
+    throw new Error(
+      `${source} does not match the existing data-dir master key at ${filePath}; ` +
+      `copy that key into the configured secret or remove the old keyfile before switching key sources`,
+    );
+  }
+  return key;
+}
+
 export function loadMasterKey(opts: MasterKeyOptions): Buffer {
-  if (opts.envKey) return parseMasterKey(opts.envKey, "SADBOX_MASTER_KEY");
-  if (opts.envFile) return parseMasterKey(readFileSync(opts.envFile), `SADBOX_MASTER_KEY_FILE (${opts.envFile})`);
+  if (opts.envKey) {
+    return ensureKeyfileMatches(opts.filePath, parseMasterKey(opts.envKey, "SADBOX_MASTER_KEY"), "SADBOX_MASTER_KEY");
+  }
+  if (opts.envFile) {
+    const key = parseMasterKey(readFileSync(opts.envFile), `SADBOX_MASTER_KEY_FILE (${opts.envFile})`);
+    return ensureKeyfileMatches(opts.filePath, key, `SADBOX_MASTER_KEY_FILE (${opts.envFile})`);
+  }
   if (opts.keychain) return loadKeychainKey(opts, opts.keychain);
 
   const p = opts.filePath;
