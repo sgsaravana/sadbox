@@ -272,11 +272,13 @@ source project, captured time) and `settings_seen` (the hash sadbox last saw
 or put in each VM, so an old value held elsewhere is not recaptured).
 
 **Sync:** changed files are captured from running VMs within a minute, and
-before stop/rebuild/destroy; the newest change wins. They are copied at
-create/rebuild/start before tmux starts, and on *Apply settings to running
-VMs*. *Forget* removes one tool's shared settings. A VM never mounts another
-VM's config, so one VM cannot edit another's settings live, and an existing
-VM can pick up a change through Apply without a rebuild.
+before stop/rebuild/destroy; the newest change wins. Deleting a preference
+file clears the shared value it held, but not a newer value stored from
+another VM. They are copied at create/rebuild/start before tmux starts, and
+on *Apply settings to running VMs*. *Forget* removes one tool's shared
+settings. A VM never mounts another VM's config, so one VM cannot edit
+another's settings live, and an existing VM can pick up a change through
+Apply without a rebuild.
 
 **Safety:** credential files (`.credentials.json`, `auth.json`, `agent.db`,
 `opencode.db`, …) are never captured, and JSON, JSONC and YAML settings are

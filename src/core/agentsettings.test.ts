@@ -226,6 +226,38 @@ providers:
     expect(JSON.parse(stored("opencode", "cli.json")!).theme.name).toBe("light");
   });
 
+  test("a failed apply seeds a baseline when the VM had none", async () => {
+    put(homeOf(B), ".config/opencode/cli.json", JSON.stringify({ theme: { name: "dark" } }));
+    put(homeOf(A), ".config/opencode/cli.json", JSON.stringify({ theme: { name: "light" } }));
+    await captureAgentSettings(A);
+    mkdirSync(join(homeOf(B), ".config/opencode/cli.json.sadbox-tmp"), { recursive: true });
+
+    expect(await applyAgentSettings(B)).toEqual([]);
+    expect((await captureAgentSettings(B)).captured).toEqual([]);
+    expect(JSON.parse(stored("opencode", "cli.json")!).theme.name).toBe("light");
+  });
+
+  test("deleting a preference file clears the shared setting it came from", async () => {
+    put(homeOf(A), ".config/opencode/cli.json", JSON.stringify({ theme: { name: "dark" } }));
+    await captureAgentSettings(A);
+    rmSync(join(homeOf(A), ".config/opencode/cli.json"));
+
+    expect((await captureAgentSettings(A)).captured).toEqual([]);
+    expect(listAgentSettings()).toEqual([]);
+    expect(await applyAgentSettings(B)).toEqual([]);
+  });
+
+  test("deleting an old value does not clear a newer VM's setting", async () => {
+    put(homeOf(A), ".config/opencode/cli.json", JSON.stringify({ theme: { name: "dark" } }));
+    await captureAgentSettings(A);
+    put(homeOf(B), ".config/opencode/cli.json", JSON.stringify({ theme: { name: "light" } }));
+    await captureAgentSettings(B);
+    rmSync(join(homeOf(A), ".config/opencode/cli.json"));
+
+    expect((await captureAgentSettings(A)).captured).toEqual([]);
+    expect(JSON.parse(stored("opencode", "cli.json")!).theme.name).toBe("light");
+  });
+
   test("settingsTick captures from a running VM", async () => {
     put(homeOf(A), ".config/opencode/cli.json", JSON.stringify({ theme: { name: "solarized" } }));
     await settingsTick(A.id);
