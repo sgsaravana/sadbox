@@ -380,6 +380,21 @@ async function refreshAgents() {
   try { a = await api("/api/agents"); } catch (e) {
     $("#agents-logins").innerHTML = `<div class="empty">${escapeHtml(e.message)}</div>`; return;
   }
+  const settings = a.settings || [];
+  $("#agents-settings").innerHTML = settings.length ? settings.map((s) => `
+    <div class="vitem-card">
+      <div class="vrow">
+        <span class="sec-name">${escapeHtml(TOOL_NAMES[s.tool] || s.tool)}</span>
+        <span class="tbadge">${s.files.map((f) => escapeHtml(f)).join(" · ")}</span>
+        <span class="vactions">
+          <button type="button" class="mini danger" data-forget-settings="${escapeHtml(s.tool)}">Forget</button>
+        </span>
+      </div>
+      <div class="vrow hint">
+        from ${s.fromProject ? `<a class="pchip" href="#projects">${escapeHtml(s.fromProject)}</a>` : "—"} · ${escapeHtml(agentWhen(s.capturedAt))} · ${fmtBytes(s.bytes)}
+      </div>
+    </div>`).join("")
+    : `<div class="empty">No settings yet — change a model, theme or other preference in any VM and it is kept within a minute.</div>`;
   $("#agents-logins").innerHTML = a.logins.length ? a.logins.map((l) => `
     <div class="vitem-card">
       <div class="vrow">
@@ -432,6 +447,12 @@ $("#view-agents").addEventListener("click", async (e) => {
         title: "Forget agent login", confirmText: "Forget", danger: true,
       }))) return;
       await api(`/api/agents/logins/${encodeURIComponent(tool)}/${encodeURIComponent(provider)}`, { method: "DELETE" });
+    } else if (b.dataset.forgetSettings) {
+      const tool = b.dataset.forgetSettings;
+      if (!(await sadboxConfirm(`Forget the shared ${TOOL_NAMES[tool] || tool} settings? VMs that already have them keep them; new VMs start with the base image defaults until you change a setting again.`, {
+        title: "Forget agent settings", confirmText: "Forget", danger: true,
+      }))) return;
+      await api(`/api/agents/settings/${encodeURIComponent(tool)}`, { method: "DELETE" });
     } else if (b.dataset.delHistory) {
       const key = b.dataset.delHistory, name = b.dataset.delHistoryName || key;
       if (!(await sadboxConfirm(`Delete the agents' conversation history kept for "${name}"? This cannot be undone.`, {
@@ -451,6 +472,16 @@ $("#agents-apply").onclick = async () => {
   status.textContent = "Copying into running VMs…";
   try {
     const r = await api("/api/agents/apply", { method: "POST" });
+    status.textContent = r.length
+      ? r.map((x) => `${x.project}: ${x.error ? `failed (${x.error})` : x.wrote.length ? x.wrote.join(", ") : "already current"}`).join(" · ")
+      : "No VM is running.";
+  } catch (e) { status.textContent = e.message; }
+};
+$("#agents-settings-apply").onclick = async () => {
+  const status = $("#agents-settings-status");
+  status.textContent = "Copying settings into running VMs…";
+  try {
+    const r = await api("/api/agents/settings/apply", { method: "POST" });
     status.textContent = r.length
       ? r.map((x) => `${x.project}: ${x.error ? `failed (${x.error})` : x.wrote.length ? x.wrote.join(", ") : "already current"}`).join(" · ")
       : "No VM is running.";

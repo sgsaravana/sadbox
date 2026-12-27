@@ -74,7 +74,7 @@ if (refsOldTable("secrets") || refsOldTable("project_secrets")) {
 // Bump when createSchema() gains a table, column or index. An existing
 // database then applies the DDL once and records it in PRAGMA user_version,
 // so every later start pays a single PRAGMA read instead of ~30 statements.
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 const schemaVersion = db.query<{ user_version: number }, []>("PRAGMA user_version")
   .get()?.user_version ?? 0;
 
@@ -446,6 +446,27 @@ function createSchema(): void {
       provider TEXT NOT NULL,
       hash TEXT NOT NULL,
       PRIMARY KEY (project_id, tool, provider)
+    )`);
+  // User-level agent preferences (core/agentsettings.ts) shared by every VM:
+  // one row per tool and preference file, plus what sadbox last saw or put in
+  // each VM so a VM still holding the old value does not bring it back.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS agent_settings (
+      tool TEXT NOT NULL,                        -- claude | omp | opencode
+      file TEXT NOT NULL,                        -- settings.json, config.yml, cli.json, …
+      data TEXT NOT NULL,                        -- cleaned JSON or YAML text
+      hash TEXT NOT NULL,
+      from_project TEXT,                         -- name of the project it was captured from
+      captured_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (tool, file)
+    )`);
+  db.run(`
+    CREATE TABLE IF NOT EXISTS settings_seen (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      tool TEXT NOT NULL,
+      file TEXT NOT NULL,
+      hash TEXT NOT NULL,
+      PRIMARY KEY (project_id, tool, file)
     )`);
 
   // Project links (see net/links.ts): from_project may reach `port` inside

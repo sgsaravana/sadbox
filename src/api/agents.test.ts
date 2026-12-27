@@ -23,7 +23,10 @@ beforeAll(async () => {
   cookie = (r.headers.get("set-cookie") ?? "").split(";")[0];
 });
 afterAll(() => server.stop(true));
-beforeEach(() => { db.run("DELETE FROM agent_logins"); db.run("DELETE FROM login_placeholders"); });
+beforeEach(() => {
+  db.run("DELETE FROM agent_logins"); db.run("DELETE FROM login_placeholders");
+  db.run("DELETE FROM agent_settings"); db.run("DELETE FROM settings_seen");
+});
 
 const call = async (method: string, path: string) => {
   const r = await fetch(base + path, { method, headers: { cookie, origin: base } });
@@ -72,5 +75,22 @@ describe("/api/agents", () => {
 
   test("refresh with no login", async () => {
     expect((await call("POST", "/api/agents/claude/refresh")).status).toBe(404);
+  });
+
+  test("shared settings: list, forget and apply with none", async () => {
+    db.query(`INSERT INTO agent_settings (tool, file, data, hash, from_project, captured_at)
+              VALUES ('claude', 'settings.json', '{"theme":"dark"}', 'h1', 'proj-agapi', datetime('now'))`).run();
+    db.query(`INSERT INTO agent_settings (tool, file, data, hash, from_project, captured_at)
+              VALUES ('claude', 'claude.json', '{"theme":"dark"}', 'h2', 'proj-agapi', datetime('now'))`).run();
+    const r = await call("GET", "/api/agents");
+    expect(r.body.settings).toEqual([{
+      tool: "claude", files: ["claude.json", "settings.json"], fromProject: "proj-agapi",
+      capturedAt: expect.any(String), bytes: expect.any(Number),
+    }]);
+    expect(JSON.stringify(r.body)).not.toContain("dark");
+    expect((await call("DELETE", "/api/agents/settings/claude")).body).toEqual({ ok: true });
+    expect((await call("DELETE", "/api/agents/settings/claude")).status).toBe(404);
+    const applied = await call("POST", "/api/agents/settings/apply");
+    expect(applied.body).toContainEqual({ project: "proj-agapi", wrote: [] });
   });
 });

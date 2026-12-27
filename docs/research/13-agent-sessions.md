@@ -250,7 +250,43 @@ its own. The owner asked for this before session restore
 (now always the id), A6's create-form hint, and the README/API wording that
 promised history to "a new project of the same name".
 
-**Tests:** `src/core/history.test.ts` (separate stores for two projects of the
-same name; marker mismatch refused; legacy adoption), `historyrescue.test.ts`
-(a legacy store moves on Destroy and a later same-name project does not get
-it), `src/api/agents.test.ts` (`liveKeys`, delete by key).
+ **Tests:** `src/core/history.test.ts` (separate stores for two projects of the
+ same name; marker mismatch refused; legacy adoption), `historyrescue.test.ts`
+ (a legacy store moves on Destroy and a later same-name project does not get
+ it), `src/api/agents.test.ts` (`liveKeys`, delete by key).
+
+## Update 2026-12-27 — shared agent settings
+
+User-level preferences are now kept by the supervisor too, so model, theme,
+colours and editor settings do not have to be chosen again in every VM.
+They follow A4's copy-in rule, not history's mounts.
+
+| Tool | Shared files / keys |
+|---|---|
+| Claude Code | `~/.claude/settings.json`; selected preference keys of `~/.claude.json` (`theme`, `model`, `effortLevel`, `editorMode`, `tui`, `verbose`, `autoUpdates`, onboarding keys, …) merged into each VM's file |
+| omp | `~/.omp/agent/config.yml` |
+| opencode | `~/.config/opencode/opencode.jsonc` / `opencode.json`, and `~/.config/opencode/cli.json` |
+
+**Store:** `agent_settings` (one row per tool + file: cleaned data, hash,
+source project, captured time) and `settings_seen` (the hash sadbox last saw
+or put in each VM, so an old value held elsewhere is not recaptured).
+
+**Sync:** changed files are captured from running VMs within a minute, and
+before stop/rebuild/destroy; the newest change wins. They are copied at
+create/rebuild/start before tmux starts, and on *Apply settings to running
+VMs*. *Forget* removes one tool's shared settings. A VM never mounts another
+VM's config, so one VM cannot edit another's settings live, and an existing
+VM can pick up a change through Apply without a rebuild.
+
+**Safety:** credential files (`.credentials.json`, `auth.json`, `agent.db`,
+`opencode.db`, …) are never captured, and JSON settings are recursively
+cleaned of credential-like keys (`apiKey`, API-key env entries, tokens,
+passwords, authorization headers, cookies, credentials). A malformed file or
+a symlink in the VM is skipped; JSONC with comments is preserved as text.
+Settings may still contain hooks, permissions or MCP commands, so they remain
+trusted user config, listed on the Agents page with Forget.
+
+**Tests:** `src/core/agentsettings.test.ts` (capture for all three tools,
+credential stripping and `.claude.json` merge, newest-wins/seen hashes,
+malformed/symlink/JSONC handling, tick, forget), `src/api/agents.test.ts`
+(list/forget/apply), `web/frontend.test.ts` (Agents page render/apply).

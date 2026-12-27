@@ -236,6 +236,8 @@ body.modal-open { position: fixed; left: 0; right: 0; width: 100%; }
 
 /* agents */
 .agents-h { font-size: 14px; margin: 22px 0 8px; color: var(--text); }
+.agents-subhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.agents-subhead .agents-h { margin-bottom: 8px; }
 .login-bad { color: var(--warn); font-size: 12px; }
 
 /* vaults */

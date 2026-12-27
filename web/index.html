@@ -170,6 +170,9 @@
               refreshes it; every VM gets placeholders only, swapped for the real token on calls to Claude's API.
               API keys you enter in <code>omp</code> or <code>opencode</code> are copied into new VMs too; their OAuth
               logins are per VM. See <a href="#agents">Agents</a>.</li>
+            <li>Agent <b>settings</b> — default model, theme, colours and editor preferences for Claude Code, omp and opencode —
+              are kept in the supervisor and copied into new, rebuilt and restarted VMs. Change a setting in any running VM and it
+              is kept within a minute; credential files are never shared. Manage or forget them under <a href="#agents">Agents</a>.</li>
             <li>Agents' <b>history</b> (Claude, omp, opencode sessions) lives outside the VM, keyed to that project — it
               survives Rebuild and Destroy, and is never handed to another project, even one with the same name. Delete it under <a href="#agents">Agents</a>.
               A project's <b>Agent Sessions (N)</b> button opens every conversation in its history and resumes one in a
@@ -671,10 +674,20 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
         <p class="hint vault-intro">Log in to claude, omp or opencode in any VM and sadbox keeps the login, so new, rebuilt and
           restarted VMs are logged in already. <b>Claude</b>'s login stays with sadbox: VMs get placeholders, the proxy swaps in
           the real token and sadbox alone refreshes it. <b>API keys</b> (omp, opencode) are copied into VMs, where they are readable.
-          OAuth logins of omp and opencode are not shared — log in to those in each VM.</p>
+          OAuth logins of omp and opencode are not shared — log in to those in each VM. Personal settings — default model,
+          theme, colours and editor preferences — are kept in the supervisor too and copied into new, rebuilt and restarted VMs.</p>
         <h2 class="agents-h">Logins</h2>
         <div id="agents-logins" class="vault-list"></div>
         <p id="agents-status" class="hint"></p>
+        <div class="agents-subhead">
+          <h2 class="agents-h">Settings</h2>
+          <button id="agents-settings-apply" data-tip="Copy the settings below into every running VM now">Apply settings to running VMs</button>
+        </div>
+        <p class="hint vault-intro">Shared preferences for Claude Code, omp and opencode. Change a setting in any running VM and
+          sadbox keeps it (within a minute, and before the VM stops), then puts it into the next VM — no rebuild needed.
+          Credential files are never part of this; logins are above.</p>
+        <div id="agents-settings" class="vault-list"></div>
+        <p id="agents-settings-status" class="hint"></p>
         <h2 class="agents-h">Conversation history</h2>
         <p class="hint vault-intro">Kept per project and mounted only into that project's VM. Deleting a project keeps it,
           but a new project — even one with the same name — starts with its own history. Delete it here.</p>

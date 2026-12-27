@@ -177,9 +177,10 @@ uninstall, remove the binary and `~/.sadbox`.
 - **Vaults** — typed variables and secrets encrypted at rest; proxy mode swaps
   placeholders for real values on bound hosts, fetch mode serves values on
   demand, secrets ask first. [Details](docs/USAGE.md#vaults)
-- **Agent logins and history** — Claude login owned and refreshed by sadbox,
-  provider API keys captured into vault proxy items, history mounted per
-  project id and preserved across rebuild/destroy. [Details](docs/USAGE.md#agent-logins-and-history)
+- **Agent logins, settings and history** — Claude login owned and refreshed by
+  sadbox, provider API keys captured into vault proxy items, user preferences
+  (model, theme, colours) shared across VMs, history mounted per project id
+  and preserved across rebuild/destroy. [Details](docs/USAGE.md#agent-logins-and-history)
 - **Network proxy and isolation** — isolated VMs have no network interface;
   HTTP(S) goes through a block-by-default MITM proxy with global/per-project
   rules, header rewrites, internet cutoff, stored request log and approvals.

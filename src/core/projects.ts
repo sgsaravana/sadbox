@@ -30,6 +30,7 @@ import { adoptHistory, copyOutHistory, historyLinkScript, historyOwnScript, prep
 import { captureWorkspace, forgetWorkspace, restoreWorkspace } from "./workspace";
 import { backupWorkdir, backupsFor, listBackups, snapshotOnStop } from "./backups";
 import { applyLoginsQuietly, loginTick, purgeProjectLogins } from "./logins";
+import { applyAgentSettingsQuietly, captureAgentSettingsIfRunning, purgeProjectSettings } from "./agentsettings";
 import { forgetInspect, forgetToolchain, forgetVitals, inspectCached, liveStats, liveToolchain, QUERY_TIMEOUT_MS } from "./vitals";
 import { guestProbeSnapshot, invalidateGuestProbe, kv, peekGuestProbe, probeAgeMsOf } from "./probecache";
 import { checkConnection, connectionStatus, forgetConnection, noteConnectionFailure, noteConnectionOk } from "./connectivity";
@@ -677,6 +678,8 @@ async function provisionVM(p: ProjectRow, opts: { assignSecretIds?: string[] } =
 
   // the agents' logins sadbox keeps (Claude's as placeholders)
   await applyLoginsQuietly(p);
+  // user-level preferences (model, theme, colours) shared across VMs
+  await applyAgentSettingsQuietly(p);
 
   // tmux starts last so its shells are born with the secrets + proxy env in place
   const tmux = await repeatableGuestExec(ref,
@@ -1412,6 +1415,7 @@ export async function destroyProject(id: string, opts: { force?: boolean } = {})
   try {
     // best effort here: a destroy must always be possible
     await rescueHistory(p).catch(() => {});
+    await captureAgentSettingsIfRunning(p); // last changes made in this VM
     await keepWorkdir(p, "destroy", opts.force);
     await driver.destroy(refFor(p.name));
     logEvent(id, "destroy.vm", "VM removed");
@@ -1424,6 +1428,7 @@ export async function destroyProject(id: string, opts: { force?: boolean } = {})
     else if (adopted.reason) logEvent(id, "history.adopt", adopted.reason);
     purgeProjectVault(id);   // its vault access and placeholders go; the items stay
     purgeProjectLogins(id);  // …and its login placeholders; the logins stay
+    purgeProjectSettings(id); // …and its per-VM settings bookkeeping; shared settings stay
     purgeProjectNet(id);     // per-project net rules die with the VM too
     purgeProjectForwards(id); // …and so do its port forwards (frees the host ports)
     purgeProjectNamedRoutes(id); // …and its named routes (frees their names)
@@ -1474,6 +1479,7 @@ export async function rebuildProject(id: string, opts: { force?: boolean } = {})
   // added to the base after this project — e.g. nvm — land in the fresh VM.
   const image = await resolveImage((m) => logEvent(id, "image", m));
   await rescueHistory(p); // an older VM's agent history, before the VM goes
+  await captureAgentSettingsIfRunning(p); // last changes made in this VM
   await keepWorkdir(p, "rebuild", opts.force); // …and the workdir, on this machine
   logEvent(id, "rebuild.start", redactLog(
     (empty ? "empty workdir" : cloneMode ? `re-clone ${p.git_remote ? redactRemoteUrl(p.git_remote) : ""}` : `re-copy ${p.source_path}`) +
@@ -1579,6 +1585,7 @@ async function stopProjectLocked(id: string, opts: { backup?: boolean } = {}): P
     if (p.state === "running") {
       await captureWorkspace({ id: p.id, name: p.name, history_key: p.history_key, ref })
         .catch((e) => logEvent(id, "workspace.capture.error", String(e)));
+      await captureAgentSettingsIfRunning(p);
     }
     // a stop is the last moment the disk is idle: keep what changed since the
     // last copy, so work done outside an agent survives what comes next. A
@@ -1730,6 +1737,7 @@ async function startProjectLocked(id: string): Promise<ProjectRow> {
       throw new Error(`could not write the project's secrets into the VM: ${msg}`);
     }
     await applyLoginsQuietly(p);
+    await applyAgentSettingsQuietly(p);
     void loginTick(p.id).catch(() => {}); // pick up a login made in this VM before it stopped
     const tmux = await driver.exec(ref, ["sh", "-c",
       `tmux has-session -t ${config.tmuxSession} 2>/dev/null || ` +

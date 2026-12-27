@@ -17,6 +17,7 @@ function sharingNote(): string {
 import { startServer } from "./api/http";
 import { refreshGuestRelays, startProxy } from "./net/proxy";
 import { startLoginLoop } from "./core/logins";
+import { startSettingsLoop } from "./core/agentsettings";
 import { startWorkspaceLoop } from "./core/workspace";
 import { startConnectionMonitor } from "./core/connectivity";
 import { join } from "path";
@@ -364,6 +365,7 @@ export async function main(argv: string[]) {
       startRoutes().catch((e) => console.error(`⚠ named routes not started: ${e instanceof Error ? e.message : e}`));
       // agent logins: capture from running VMs, and Claude's refresh, owned by sadbox
       startLoginLoop();
+      startSettingsLoop();
       startClaudeRefresher();
       // every 30 s, keep the terminal layout of each running VM for its next start
       startWorkspaceLoop(() => db.query<{ id: string; name: string; history_key: string | null }, []>(

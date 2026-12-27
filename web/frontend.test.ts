@@ -171,6 +171,50 @@ describe("the dashboard", () => {
     } finally { w.close(); }
   });
 
+  test("agents page shows shared settings and applies them", async () => {
+    const w = page("index.html", "http://localhost/");
+    const loc = { hash: "#projects", pathname: "/", search: "", href: "http://localhost/" };
+    put(w, "location", loc);
+    put(w, "scrollTo", () => {});
+    put(w, "matchMedia", () => ({ matches: false }));
+    let applied = false;
+    put(w, "fetch", async (input: string, init?: { method?: string }) => {
+      const url = new URL(input, "http://localhost");
+      const path = url.pathname;
+      if (path === "/api/vault") return reply([]);
+      if (path === "/api/projects") return reply([]);
+      if (path === "/api/net/pending") return reply({});
+      if (path === "/api/net/rules") return reply([]);
+      if (path === "/api/toolchain") return reply({ tools: [] });
+      if (path === "/api/tools/latest") return reply([]);
+      if (path === "/api/auth/status") return reply({ enabled: false, signedIn: true });
+      if (path === "/api/agents" && init?.method !== "POST") return reply({
+        logins: [], history: [], liveKeys: [],
+        settings: [{
+          tool: "claude", files: ["claude.json", "settings.json"], fromProject: "demo",
+          capturedAt: "2026-01-01 00:00:00", bytes: 123,
+        }],
+      });
+      if (path === "/api/agents/settings/apply" && init?.method === "POST") {
+        applied = true;
+        return reply([{ project: "demo", wrote: ["claude/settings.json"] }]);
+      }
+      return reply({});
+    });
+    try {
+      w.eval(readFileSync(join(WEB, "app.js"), "utf8"));
+      await until(() => w.document.querySelector("#view-projects")?.hidden === false);
+      loc.hash = "#agents";
+      w.dispatchEvent(new w.Event("hashchange"));
+      await until(() => w.document.querySelector("#agents-settings")?.textContent?.includes("Claude Code") === true);
+      expect(w.document.querySelector("#agents-settings")?.textContent).toContain("settings.json");
+      expect(w.document.querySelector("#agents-settings")?.textContent).toContain("demo");
+      (w.document.querySelector("#agents-settings-apply") as HTMLElement).click();
+      await until(() => w.document.querySelector("#agents-settings-status")?.textContent?.includes("claude/settings.json") === true);
+      expect(applied).toBe(true);
+    } finally { w.close(); }
+  });
+
   test("routing reaches Settings and its tabs work from the keyboard", async () => {
     const w = page("index.html", "http://localhost/");
     const loc = { hash: "#projects", pathname: "/", search: "", href: "http://localhost/" };
