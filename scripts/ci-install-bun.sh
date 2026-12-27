@@ -52,9 +52,14 @@ if [ -z "$bin" ]; then
   echo "::error::the Bun archive did not contain a bun executable" >&2
   exit 1
 fi
-mkdir -p "$HOME/.bun/bin"
-cp "$bin" "$HOME/.bun/bin/bun"
-chmod 0755 "$HOME/.bun/bin/bun"
+ mkdir -p "$HOME/.bun/bin"
+ tmpbin="$HOME/.bun/bin/.bun.new.$$"
+ cp "$bin" "$tmpbin"
+ chmod 0755 "$tmpbin"
+ # Replace the directory entry, not the running binary in place: overwriting a
+ # Bun binary that another process (a local dev server, say) is executing can
+ # make later execs of that path die with SIGKILL on macOS.
+ mv -f "$tmpbin" "$HOME/.bun/bin/bun"
 if [ -n "${GITHUB_PATH:-}" ]; then
   echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
 fi
