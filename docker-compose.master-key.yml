@@ -9,6 +9,13 @@
 # Use the same two -f files for `docker compose run ... sadbox setup` and later
 # upgrades. Keep the key file stable: losing or changing it makes existing
 # vault values and agent logins unreadable.
+#
+# Upgrading an existing install that already has /data/master.key? Copy that
+# key into the secret instead of generating a new one:
+#   docker compose run --rm -T sadbox cat /data/master.key > .secrets/sadbox_master_key
+#   chmod 600 .secrets/sadbox_master_key
+# The supervisor refuses to start if the secret differs from an existing
+# /data/master.key, so a mismatch is caught instead of losing access.
 services:
   sadbox:
     environment:

@@ -290,7 +290,10 @@ over vsock instead.
   keeps the data-dir keyfile instead. On Linux with docker compose, mount the
   key as a Compose secret with `docker-compose.master-key.yml` (see
   [INSTALL](INSTALL.md#linux-with-docker-compose)); Kubernetes uses a Secret
-  (`SADBOX_MASTER_KEY`).
+  (`SADBOX_MASTER_KEY`). If an explicit `SADBOX_MASTER_KEY` /
+  `SADBOX_MASTER_KEY_FILE` differs from an existing `<data dir>/master.key`,
+  sadbox refuses to start rather than silently switching keys; copy the old
+  key into the secret or remove the old keyfile first.
 
   - **Env refresh and `.env`** — rewriting the env file also maintains a marked
     managed block in `~/workdir/.env` containing **only proxy placeholders**

@@ -68,12 +68,27 @@ describe("master key sources", () => {
     const kc = fakeKeychain();
     const envKey = randomBytes(32);
     const fileKey = randomBytes(32);
-    const otherFileKey = randomBytes(32);
+    kc.items.set("test-service/test-account", randomBytes(32).toString("base64"));
     writeFileSync(envFile, fileKey.toString("base64"));
-    writeFileSync(file, otherFileKey);
 
-    expect(loadMasterKey({ envKey: envKey.toString("base64"), envFile, filePath: file, keychain: kc.binding })).toEqual(envKey);
-    expect(loadMasterKey({ envFile, filePath: file, keychain: kc.binding })).toEqual(fileKey);
+    expect(loadMasterKey({ envKey: envKey.toString("base64"), envFile, filePath: file, keychain: kc.binding }).equals(envKey)).toBe(true);
+    expect(loadMasterKey({ envFile, filePath: file, keychain: kc.binding }).equals(fileKey)).toBe(true);
+  });
+
+  test("an explicit key source refuses to silently replace a different keyfile", () => {
+    const file = join(dir, "mismatch", "master.key");
+    const secret = join(dir, "mismatch", "secret.key");
+    mkdirSync(dirname(file), { recursive: true });
+    const legacy = randomBytes(32);
+    const other = randomBytes(32);
+    writeFileSync(file, legacy);
+    writeFileSync(secret, other.toString("base64"));
+
+    expect(() => loadMasterKey({ envKey: other.toString("base64"), filePath: file }))
+      .toThrow(/does not match the existing data-dir master key/);
+    expect(() => loadMasterKey({ envFile: secret, filePath: file }))
+      .toThrow(/does not match the existing data-dir master key/);
+    expect(loadMasterKey({ envKey: legacy.toString("base64"), filePath: file }).equals(legacy)).toBe(true);
   });
 
   test("keychain accounts are scoped to non-default data dirs", () => {

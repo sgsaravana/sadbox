@@ -338,7 +338,15 @@ SADBOX_PASSWORD='choose-a-password' docker compose up -d   # http://localhost:70
   ```
   `.secrets/` is gitignored. Keep that file: losing it makes existing vault
   items and agent logins unreadable. `SADBOX_MASTER_KEY_PATH` can point the
-  overlay at a key stored elsewhere.
+  overlay at a key stored elsewhere. **Upgrading an existing install?** If the
+  data volume already has `/data/master.key`, copy it into the secret instead
+  of generating a new key:
+  ```sh
+  docker compose run --rm -T sadbox cat /data/master.key > .secrets/sadbox_master_key
+  chmod 600 .secrets/sadbox_master_key
+  ```
+  The supervisor refuses to start if `SADBOX_MASTER_KEY_FILE` differs from an
+  existing `/data/master.key`, so a mismatch is caught instead of losing access.
 
 ### Updating
 
