@@ -33,7 +33,7 @@ v0 — the full vertical slice works: create → browser tmux terminal → vault
 agent logins & history → git sync-back → destroy, plus a browser editor that
 can stage, commit, push, switch branches, stash and discard inside the VM. The
 web UI has a **Home** overview, a project list, **Vaults**, **Agents**, and
-**Settings** (default VM resources and base-image tool versions), plus a
+**Settings** (default VM resources, project list order, and base-image tool versions), plus a
 per-project detail view with live CPU/memory/disk/network usage, tmux state and
 network activity.
 

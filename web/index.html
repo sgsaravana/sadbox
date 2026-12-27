@@ -570,6 +570,28 @@ rm ~/Library/LaunchAgents/dev.sadbox.supervisor.plist            # remove for go
                 </div>
                 <p class="hint">Offer to compact an agent conversation once it uses more than this percentage of its context window (40–95%, default 70%).</p>
               </section>
+              <section class="settings-group">
+                <h3>Projects list</h3>
+                <div class="settings-rows">
+                  <div class="settings-field">
+                    <span id="projectSortHeading">Sort by</span>
+                    <div class="menu-wrap settings-menu" id="projectSortMenu">
+                      <button type="button" id="projectSortToggle" data-menu-toggle aria-haspopup="menu"
+                        aria-expanded="false" aria-controls="projectSortOptions"
+                        aria-labelledby="projectSortHeading projectSortLabel">
+                        <span id="projectSortLabel">Newest created</span>
+                        <span class="caret" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span>
+                      </button>
+                      <div class="menu" id="projectSortOptions" role="menu" aria-labelledby="projectSortHeading">
+                        <button type="button" role="menuitemradio" aria-checked="true" data-project-sort="created">Newest created</button>
+                        <button type="button" role="menuitemradio" aria-checked="false" data-project-sort="last_used">Last used</button>
+                      </div>
+                      <input type="hidden" name="projectSort" value="created">
+                    </div>
+                  </div>
+                </div>
+                <p class="hint">Applies to the sidebar and Projects page. “Last used” moves a project up when you open its detail, terminal or editor.</p>
+              </section>
             </div>
             <label class="hint settings-check">
               <input name="restoreWorkspace" type="checkbox">

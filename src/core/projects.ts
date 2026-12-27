@@ -94,6 +94,7 @@ export interface ProjectRow {
   empty: number;              // 1 = no folder, no remote: an empty workdir to clone into
   error: string | null;
   created_at: string;
+  last_used_at: string | null; // last opened in the dashboard, terminal or editor
 }
 
 export interface GitSetup {
@@ -302,9 +303,22 @@ export async function commitPlainFolder(ref: string, name: string): Promise<{ ba
 }
 
 export function listProjects(): ProjectRow[] {
+  const order = getSettings().projectSort === "last_used"
+    ? "COALESCE(last_used_at, created_at) DESC, created_at DESC, id DESC"
+    : "created_at DESC, id DESC";
   return db.query<ProjectRow, []>(
-    "SELECT * FROM projects WHERE state != 'destroyed' ORDER BY created_at DESC",
+    `SELECT * FROM projects WHERE state != 'destroyed' ORDER BY ${order}`,
   ).all();
+}
+
+/** Record that a project was opened in the dashboard, terminal or editor. */
+export function markProjectUsed(id: string): string | null {
+  const p = getProject(id);
+  if (!p || p.state === "destroyed") return null;
+  db.query("UPDATE projects SET last_used_at = strftime('%Y-%m-%d %H:%M:%f', 'now') WHERE id = ?").run(id);
+  return db.query<{ last_used_at: string }, [string]>(
+    "SELECT last_used_at FROM projects WHERE id = ?",
+  ).get(id)?.last_used_at ?? null;
 }
 
 export function getProject(id: string): ProjectRow | null {
@@ -1124,6 +1138,7 @@ async function loadDetails(id: string, opts: { refresh?: boolean } = {}) {
     cpus: p.cpus,                       // what the project is set to (the running VM may still report the old count)
     error: p.error,
     created_at: p.created_at,
+    last_used_at: p.last_used_at,
     partial,
     unresponsive,
     connection: connectionStatus(p.id, ref, running),
@@ -1988,10 +2003,11 @@ export async function projectsWithLiveState() {
     has_git_token: tokens.get(r.id) ?? false,
     error: r.error,
     created_at: r.created_at,
+    last_used_at: r.last_used_at,
     apps: JSON.parse(r.apps),
     live: live.get(refFor(r.name)) ?? null,
-  }));
-}
+   }));
+ }
 
 const mb = (n: number) => `${(n / 1048576).toFixed(n < 10 * 1048576 ? 1 : 0)} MB`;
 

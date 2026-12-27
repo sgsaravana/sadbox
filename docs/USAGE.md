@@ -20,6 +20,10 @@ Everything below works the same on all three. Where this section says `container
 exec` (how the supervisor runs a command in a VM), Linux and Intel Macs use the guest agent
 over vsock instead.
 
+### Projects list and ordering
+
+- The **Projects** page and sidebar share one order. **Settings → Defaults → Projects list → Sort by** can keep the default **Newest created** order or switch to **Last used**. Opening a project's detail page, terminal, or editor updates its `last_used_at` timestamp; with **Last used**, that project moves to the top. Projects never opened use their creation time as the fallback. The choice is stored by the supervisor and applies to every browser.
+
 ### Source, folder and sync
 
 - **Source modes** at create: **(a) local folder** — a git repository is

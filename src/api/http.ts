@@ -10,7 +10,7 @@ import { getDriver } from "../driver";
 import type { TerminalHandle } from "../driver/types";
 import { addBinding, applyItem, createItem, deleteBinding, deleteItem, getItem, injectVault, listItems, projectVaultView, revealItem, revokeFetchGrant, setItemProjects, setProjectItems, updateItem } from "../core/vault";
 import { backupWorkdir, backupsFor, deleteCheckpoint, listBackups, listCheckpoints, restoreBackup, updateCheckpoint } from "../core/backups";
-import { connectSyncFolder, initWorkdirRepo, listProjects, setGitRemote, createProject, destroyProject, getProject, projectDetails, projectEvents, projectResourceHistory, projectResources, refFor, projectsWithLiveState, rebuildProject, restartProject, setProjectApp, setProjectCpus, setProjectMemory, startProject, stopProject, updateProjectApp } from "../core/projects";
+import { connectSyncFolder, initWorkdirRepo, listProjects, markProjectUsed, setGitRemote, createProject, destroyProject, getProject, projectDetails, projectEvents, projectResourceHistory, projectResources, refFor, projectsWithLiveState, rebuildProject, restartProject, setProjectApp, setProjectCpus, setProjectMemory, startProject, stopProject, updateProjectApp } from "../core/projects";
 import { optionalAppCatalog } from "../core/apps";
 import { syncStatus, syncProject } from "../core/sync";
 import { pushProject } from "../core/push";
@@ -373,7 +373,13 @@ export function startServer() {
         if (p === "/api/apps" && req.method === "GET") {
           return json({ apps: optionalAppCatalog() });
         }
-        let m = p.match(/^\/api\/projects\/([\w-]+)$/);
+        let m = p.match(/^\/api\/projects\/([\w-]+)\/used$/);
+        if (m && req.method === "POST") {
+          const lastUsedAt = markProjectUsed(m[1]);
+          if (!lastUsedAt) return json({ error: "project not found" }, 404);
+          return json({ ok: true, last_used_at: lastUsedAt });
+        }
+        m = p.match(/^\/api\/projects\/([\w-]+)$/);
         if (m && req.method === "DELETE") {
           // force=1 destroys without first copying the workdir out (the UI asks
           // a second time when that copy failed)
@@ -951,6 +957,7 @@ export function startServer() {
           }
           const next = updateSettings({
             defaultCpus: b.defaultCpus, defaultMemoryMB: b.defaultMemoryMB, defaultDiskGB: b.defaultDiskGB,
+            projectSort: b.projectSort,
             baseTools: b.baseTools, restoreWorkspace: b.restoreWorkspace, resumeAgents: b.resumeAgents,
             contextCompactPercent: b.contextCompactPercent,
             notificationsEnabled: b.notificationsEnabled, notificationSound: b.notificationSound,

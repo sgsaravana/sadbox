@@ -74,7 +74,7 @@ if (refsOldTable("secrets") || refsOldTable("project_secrets")) {
 // Bump when createSchema() gains a table, column or index. An existing
 // database then applies the DDL once and records it in PRAGMA user_version,
 // so every later start pays a single PRAGMA read instead of ~30 statements.
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 const schemaVersion = db.query<{ user_version: number }, []>("PRAGMA user_version")
   .get()?.user_version ?? 0;
 
@@ -133,7 +133,10 @@ function createSchema(): void {
     // browser notification overrides per project (NULL = inherit the app-wide
     // default; core/notifications.ts): 1 = on, 0 = off/muted
     ["notify_enabled", "notify_enabled INTEGER"],
-    ["notify_sound", "notify_sound INTEGER"]]) {
+    ["notify_sound", "notify_sound INTEGER"],
+    // last_used_at: when the project was last opened in the dashboard, terminal
+    // or editor; drives the optional last-used project list order
+    ["last_used_at", "last_used_at TEXT"]]) {
     const has = db.query<{ name: string }, []>("PRAGMA table_info(projects)").all().some((c) => c.name === col);
     if (!has) db.run(`ALTER TABLE projects ADD COLUMN ${ddl}`);
   }

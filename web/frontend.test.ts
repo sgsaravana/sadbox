@@ -230,7 +230,8 @@ describe("the dashboard", () => {
       if (path === "/api/toolchain") return reply({ tools: [] });
       if (path === "/api/tools/latest") return reply([]);
       if (path === "/api/settings") return reply({
-        defaultCpus: 2, defaultMemoryMB: 4096, defaultDiskGB: 20, restoreWorkspace: true, resumeAgents: true,
+        defaultCpus: 2, defaultMemoryMB: 4096, defaultDiskGB: 20, projectSort: "last_used",
+        restoreWorkspace: true, resumeAgents: true,
         contextCompactPercent: 70, notificationsEnabled: true, notificationSound: true, flags: [], baseTools: {},
       });
       if (path === "/api/auth/status") return reply({ enabled: false, signedIn: true });
@@ -242,6 +243,16 @@ describe("the dashboard", () => {
       loc.hash = "#settings";
       w.dispatchEvent(new w.Event("hashchange"));
       await until(() => w.document.querySelector("#view-settings")?.hidden === false);
+      await until(() => (w.document.querySelector("input[name=projectSort]") as HTMLInputElement)?.value === "last_used");
+      expect((w.document.querySelector("input[name=projectSort]") as HTMLInputElement).value).toBe("last_used");
+      expect(w.document.querySelector("#projectSortLabel")?.textContent).toBe("Last used");
+      const menu = w.document.querySelector("#projectSortMenu") as HTMLElement;
+      (w.document.querySelector("#projectSortToggle") as HTMLElement).click();
+      expect(menu.classList.contains("open")).toBe(true);
+      (w.document.querySelector('[data-project-sort="created"]') as HTMLElement).click();
+      expect(menu.classList.contains("open")).toBe(false);
+      expect((w.document.querySelector("input[name=projectSort]") as HTMLInputElement).value).toBe("created");
+      expect(w.document.querySelector("#projectSortLabel")?.textContent).toBe("Newest created");
       const tabs = [...w.document.querySelectorAll<HTMLElement>("[data-settings-tab]")];
       expect(tabs.map((t) => t.id)).toEqual([
         "settings-tab-defaults", "settings-tab-notifications", "settings-tab-features",

@@ -160,6 +160,7 @@
     const params = new URLSearchParams(location.search);
     const projectId = params.get("id");
     const name = params.get("name") || projectId;
+    if (projectId) fetch(`/api/projects/${encodeURIComponent(projectId)}/used`, { method: "POST" }).catch(() => {});
     // a terminal opened for one conversation: resume it (and start the VM, if
     // it is stopped) before attaching, then show the window it selected
     const openTool = params.get("tool");
