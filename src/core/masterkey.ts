@@ -9,6 +9,9 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 
+/** Shared by the supervisor and `sadbox key`; changing it needs explicit migration. */
+export const MASTER_KEYCHAIN_SERVICE = "dev.sadbox.supervisor";
+
 /** Accept a raw 32-byte key, 32 bytes of UTF-8, 64 hex characters, or 32 bytes
  *  in base64. The env/file forms let Kubernetes keep the key in a Secret. */
 export function parseMasterKey(input: string | Buffer, source = "master key"): Buffer {

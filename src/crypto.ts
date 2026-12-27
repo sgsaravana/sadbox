@@ -5,7 +5,7 @@ import { homedir } from "os";
 import { join } from "path";
 import { config, keyPath } from "./config";
 import { keychainGet, keychainSet } from "./core/keychain";
-import { keychainAccountFor, loadMasterKey } from "./core/masterkey";
+import { MASTER_KEYCHAIN_SERVICE, keychainAccountFor, loadMasterKey } from "./core/masterkey";
 export { parseMasterKey } from "./core/masterkey";
 
 let key: Buffer | null = null;
@@ -18,7 +18,7 @@ function masterKey(): Buffer {
     filePath: keyPath(),
     keychain: config.keychain
       ? {
-        service: "dev.sadbox.supervisor",
+        service: MASTER_KEYCHAIN_SERVICE,
         account: keychainAccountFor(config.dataDir, join(homedir(), ".sadbox")),
         get: keychainGet,
         set: keychainSet,

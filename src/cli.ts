@@ -1,5 +1,16 @@
 import { existsSync, mkdirSync } from "fs";
-import { config, VERSION } from "./config";
+import { homedir } from "os";
+import { config, keyPath, VERSION } from "./config";
+import { keychainGet, keychainSet } from "./core/keychain";
+import { MASTER_KEYCHAIN_SERVICE, keychainAccountFor } from "./core/masterkey";
+import {
+  exportMasterKey,
+  formatMasterKeyDoctorLine,
+  formatMasterKeyStatus,
+  inspectMasterKey,
+  migrateMasterKey,
+  type KeyAdminContext,
+} from "./core/keyadmin";
 import { buildBaseImage } from "./core/baseimage";
 import { getDriver } from "./driver";
 import { dockerStatus } from "./driver/docker";
@@ -38,6 +49,70 @@ import { isDrvFsPath, isWsl, wslDoctorLines, wslInfo, wslSetupNote } from "./cor
 import { LICENSE, LICENSE_FOOTER } from "./core/license";
 
 const BIN = config.containerBin;
+
+function masterKeyContext(): KeyAdminContext {
+  const keychain = process.platform === "darwin"
+    ? {
+      service: MASTER_KEYCHAIN_SERVICE,
+      account: keychainAccountFor(config.dataDir, join(homedir(), ".sadbox")),
+      get: keychainGet,
+      set: keychainSet,
+    }
+    : undefined;
+  return {
+    envKey: config.masterKey,
+    envFile: config.masterKeyFile,
+    filePath: keyPath(),
+    keychain,
+    keychainEnabled: config.keychain,
+  };
+}
+
+function masterKeyDoctorLine(): string {
+  try {
+    return formatMasterKeyDoctorLine(inspectMasterKey(masterKeyContext()));
+  } catch (e) {
+    return `⚠ master key: ${e instanceof Error ? e.message : e}`;
+  }
+}
+
+function keyCommand(argv: string[]) {
+  const sub = argv[3] ?? "status";
+  if (sub !== "status" && sub !== "migrate" && sub !== "export") {
+    console.error("usage: sadbox key [status | migrate | export]");
+    process.exit(1);
+  }
+  const ctx = masterKeyContext();
+  try {
+    if (sub === "status") {
+      console.log(formatMasterKeyStatus(inspectMasterKey(ctx)));
+      return;
+    }
+    if (sub === "migrate") {
+      const r = migrateMasterKey(ctx);
+      if (r.action === "imported") {
+        console.log(`✓ imported the data-dir master key into the macOS Keychain (${r.fingerprint}); removed the old keyfile`);
+      } else if (r.action === "cleaned") {
+        console.log(`✓ removed the legacy keyfile; it matched the macOS Keychain key (${r.fingerprint})`);
+      } else if (r.action === "ready") {
+        console.log(`✓ macOS Keychain master key is ready; no legacy keyfile present (${r.fingerprint})`);
+      } else {
+        console.log(`✓ created a new master key in the macOS Keychain (${r.fingerprint})`);
+      }
+      return;
+    }
+    const r = exportMasterKey(ctx);
+    if (r.action === "already") {
+      console.log(`✓ ${r.path} already matches the macOS Keychain key (${r.fingerprint})`);
+    } else {
+      console.log(`✓ exported the macOS Keychain master key to ${r.path} (0600, ${r.fingerprint})`);
+      console.log("  now set SADBOX_KEYCHAIN=0 in the LaunchAgent and reload it with `launchctl bootout` + `launchctl bootstrap`");
+    }
+  } catch (e) {
+    console.error(`✗ ${e instanceof Error ? e.message : e}`);
+    process.exit(1);
+  }
+}
 
 async function sh(cmd: string[], opts: { inherit?: boolean } = {}) {
   const proc = Bun.spawn(cmd, {
@@ -159,6 +234,7 @@ async function doctor() {
   console.log(`sadbox v${VERSION}`);
   console.log(`data dir:      ${config.dataDir}`);
   console.log(`base image:   ${config.baseImage}`);
+  console.log(masterKeyDoctorLine());
   const wsl = wslInfo();
   if (wsl) {
     for (const line of wslDoctorLines(wsl, existsSync("/dev/kvm"), config.dataDir)) console.log(line);
@@ -287,6 +363,7 @@ Usage: sadbox <command>
   doctor     Report environment health
   service    install | uninstall | status — run the supervisor at boot (Linux/WSL 2, systemd)
   passwd     Set the sign-in password (signs every browser out)
+  key        Inspect or move the vault master key (status | migrate | export)
   license    Print the MITNC-1.0 licence and the liability disclaimer
   version    Print version
   help       Show this help
@@ -413,6 +490,7 @@ export async function main(argv: string[]) {
       break;
     }
     case "passwd": await passwd(); break;
+    case "key": keyCommand(argv); break;
     case "license": case "--license": console.log(`${LICENSE}\n\n${LICENSE_FOOTER}\n`); break;
     case "version": case "--version": case "-v": console.log(VERSION); break;
     case "help": case "--help": case "-h": console.log(HELP); break;

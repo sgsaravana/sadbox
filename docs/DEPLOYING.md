@@ -134,8 +134,12 @@ port forwards go down.
   the stored password (`sadbox passwd`).
 - The vault master key lives in the login Keychain by default, so keep the Mac
   logged in with the Keychain unlocked. To use `~/.sadbox/master.key` instead,
-  add `<key>SADBOX_KEYCHAIN</key><string>0</string>` to the plist's
-  `EnvironmentVariables`.
+  run `sadbox key export` first (it saves the Keychain key as a 0600 file and
+  refuses to overwrite a different one), then add
+  `<key>SADBOX_KEYCHAIN</key><string>0</string>` to the plist's
+  `EnvironmentVariables` and reload the job with `launchctl bootout` +
+  `launchctl bootstrap`. `sadbox key status` shows the active source and
+  fingerprint; `sadbox doctor` prints one summary line.
 - For a **beta**, put the beta binary in `ProgramArguments` and add its state
   dir to `EnvironmentVariables` — otherwise the job falls back to `~/.sadbox`,
   the stable install's state:

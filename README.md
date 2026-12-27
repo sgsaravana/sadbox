@@ -179,7 +179,7 @@ uninstall, remove the binary and `~/.sadbox`.
   demand, secrets ask first; placeholders also appear in a managed workdir
   `.env` block and shell env updates reload at the next prompt. The master key
   (KEK) lives in the macOS Keychain by default, or in a Compose/Kubernetes
-  secret on Linux.
+  secret on Linux; `sadbox key status|migrate|export` inspects or moves it.
   [Details](docs/USAGE.md#vaults)
 - **Agent logins, settings and history** — Claude login owned and refreshed by
   sadbox, provider API keys captured into vault proxy items, user preferences
