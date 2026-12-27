@@ -285,7 +285,8 @@ reference is in [docs/API.md](docs/API.md).
   of 8+ characters; encoded/split echoes are not caught. Fetched values are in
   the VM once read, so leave secrets asking.
 - **Platforms.** Linux arm64 KVM is untested; Linux project disks copy ~2 GB
-  unless on btrfs/xfs; docker-compose VMs stop with the container. Agent history
+  unless `SADBOX_DATA` is on btrfs/xfs (`sadbox doctor` reports the mode);
+  docker-compose VMs stop with the container. Agent history
   needs virtiofsd 1.11+ (or uid 1000) to stay on the host; otherwise it stays in
   the VM until copied out on rebuild. Windows is beta (WSL 2, x64 only) with no
   one-click installer.

@@ -32,6 +32,11 @@ On Linux:
 - optional: `virtiofsd` 1.11 or later (or your user being uid 1000), so agent
   history is kept on the host. Without it the history stays in each VM and is
   copied out before the VM is destroyed.
+- fast creates: put `SADBOX_DATA` on **btrfs or xfs** so each project's VM disk
+  is a reflink clone instead of a ~2 GB copy. ext4 cannot reflink; `sadbox
+  doctor` and `sadbox setup` report which mode the data dir uses. Docker
+  compose volumes follow Docker's data-root filesystem (usually ext4); set
+  `SADBOX_DATA_DIR` to a directory on btrfs/xfs to bind-mount it as `/data`.
 - Cloud Hypervisor and its guest kernel are fetched by `sadbox setup` (pinned
   versions, into `~/.sadbox/kvm`)
 
@@ -323,10 +328,13 @@ SADBOX_PASSWORD='choose-a-password' docker compose up -d   # http://localhost:70
 - Local folders to create projects from must be under `SADBOX_PROJECTS` (default
   `/srv/sadbox/projects`), which is mounted at the same path inside. Projects
   cloned from a git URL need nothing.
- - The VMs' Cloud Hypervisor processes live in the container, so the VMs stop when it
-   does (an upgrade, `docker compose down`). Their disks are kept in the `sadbox-data` volume:
-   start them again from the UI. A native install, below, keeps VMs running
-   across supervisor restarts.
+- The VMs' Cloud Hypervisor processes live in the container, so the VMs stop when it
+  does (an upgrade, `docker compose down`). Their disks are kept in the `sadbox-data` volume:
+  start them again from the UI. A native install, below, keeps VMs running
+  across supervisor restarts.
+- VM disks are reflink-cloned when `/data` is on btrfs or xfs; otherwise each
+  create copies the ~2 GB image disk. `SADBOX_DATA_DIR=/mnt/btrfs/sadbox`
+  binds a host directory instead of the named volume.
 - By default the master key (KEK) is `/data/master.key` in the data volume. To
   keep it outside the volume as a Compose secret instead, create the key once
   and use the overlay for every command:

@@ -120,9 +120,10 @@ recipes use BuildKit cache mounts, and `/api/perf` measures the disk clone. Of
 Phase 3, A-01 shipped in v0.7.0 (the guest agent carries every macOS guest
 operation) and A-02 shipped in v0.7.3 (one guest relay per VM for forwards,
 routes and links; `SADBOX_PERSISTENT_RELAY=0` restores the per-connection `exec`
-bridge for old images). The rest of A-03 (a qcow2 overlay on ext4, CH snapshots) remains —
-it needs a real KVM host to prove — and the conditional A-05 (proxy data plane
-on a worker) stays closed until `/api/perf`'s `self.cpuPercentOfOneCore` shows
+bridge for old images). The remaining A-03 work (CH snapshots on Linux) needs
+a real KVM host to prove; btrfs/xfs reflink data dirs are documented and
+reported by `sadbox doctor`. The conditional A-05 (proxy data plane on a
+worker) stays closed until `/api/perf`'s `self.cpuPercentOfOneCore` shows
 the loop is hot.
 
 ### Feature backlog
