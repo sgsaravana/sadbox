@@ -444,7 +444,12 @@ export async function syncWorkdirEnv(projectId: string): Promise<void> {
     r.delivery === "proxy"
       ? [`${r.name}=${shellQuote(placeholderFor(projectId, r.id, decrypt(r.value_enc)))}`]
       : []);
-  await writeWorkdirEnvFile(refFor(p.name), lines);
+  try {
+    await writeWorkdirEnvFile(refFor(p.name), lines);
+  } catch (e) {
+    db.query("UPDATE project_secrets SET status = 'pending' WHERE project_id = ?").run(projectId);
+    throw e;
+  }
 }
 
 /** Write (or rewrite) the project's env file and the managed placeholder block

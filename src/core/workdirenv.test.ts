@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { WORKDIR_ENV_END, WORKDIR_ENV_START, workdirEnvCommand } from "./workdirenv";
@@ -32,6 +32,15 @@ describe("workdir .env writer", () => {
     const file = join(dir, "absent.env");
     expect(run(file, []).exitCode).toBe(0);
     expect(existsSync(file)).toBe(false);
+  });
+
+  test("leaves an existing .env byte-for-byte alone when no placeholders or managed block exist", () => {
+    const file = join(dir, "untouched.env");
+    writeFileSync(file, "A=1");
+    chmodSync(file, 0o644);
+    expect(run(file, []).exitCode).toBe(0);
+    expect(readFileSync(file, "utf8")).toBe("A=1");
+    expect(statSync(file).mode & 0o777).toBe(0o644);
   });
 
   test("refuses a symlinked .env instead of following it", () => {
