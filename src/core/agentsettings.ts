@@ -26,8 +26,8 @@ interface Spot {
   file: string;
   /** Path under the VM user's home. */
   guest: string;
-  /** json/jsonc: preference JSON; json-keys: merge only known keys; text: raw YAML. */
-  kind: "json" | "jsonc" | "text" | "json-keys";
+  /** json/jsonc/yaml: preference document; json-keys: merge only known keys. */
+  kind: "json" | "jsonc" | "yaml" | "json-keys";
   /** Top-level keys kept for a json-keys file. */
   keys?: string[];
 }
@@ -44,7 +44,7 @@ const SPOTS: Spot[] = [
       "hasCompletedOnboarding", "lastOnboardingVersion", "installMethod", "outputStyle",
     ],
   },
-  { tool: "omp", file: "config.yml", guest: ".omp/agent/config.yml", kind: "text" },
+  { tool: "omp", file: "config.yml", guest: ".omp/agent/config.yml", kind: "yaml" },
   { tool: "opencode", file: "opencode.jsonc", guest: ".config/opencode/opencode.jsonc", kind: "jsonc" },
   { tool: "opencode", file: "opencode.json", guest: ".config/opencode/opencode.json", kind: "json" },
   { tool: "opencode", file: "cli.json", guest: ".config/opencode/cli.json", kind: "json" },
@@ -78,16 +78,71 @@ function stripSecretKeys(value: unknown): unknown {
   return out;
 }
 
+/** JSONC (opencode's config) allows line/block comments and trailing commas. */
+function stripJsonComments(raw: string): string {
+  let out = "";
+  let inString = false;
+  for (let i = 0; i < raw.length;) {
+    const ch = raw[i]!;
+    if (inString) {
+      out += ch;
+      if (ch === "\\" && i + 1 < raw.length) { out += raw[i + 1]!; i += 2; continue; }
+      if (ch === '"') inString = false;
+      i++;
+      continue;
+    }
+    if (ch === '"') { inString = true; out += ch; i++; continue; }
+    if (ch === "/" && raw[i + 1] === "/") {
+      i += 2;
+      while (i < raw.length && raw[i] !== "\n" && raw[i] !== "\r") i++;
+      continue;
+    }
+    if (ch === "/" && raw[i + 1] === "*") {
+      i += 2;
+      while (i < raw.length && !(raw[i] === "*" && raw[i + 1] === "/")) {
+        if (raw[i] === "\n") out += "\n";
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function stripTrailingCommas(raw: string): string {
+  let out = "";
+  let inString = false;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]!;
+    if (inString) {
+      out += ch;
+      if (ch === "\\" && i + 1 < raw.length) { out += raw[++i]!; continue; }
+      if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; out += ch; continue; }
+    if (ch === ",") {
+      let j = i + 1;
+      while (j < raw.length && /\s/.test(raw[j]!)) j++;
+      if (raw[j] === "}" || raw[j] === "]") continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
 function normalizeCaptured(spot: Spot, raw: string): string | null {
   if (raw.length > MAX_FILE_BYTES) return null;
-  if (spot.kind === "text") return raw;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw);
+    parsed = spot.kind === "jsonc" ? JSON.parse(stripTrailingCommas(stripJsonComments(raw)))
+      : spot.kind === "yaml" ? Bun.YAML.parse(raw)
+      : JSON.parse(raw);
   } catch {
-    // opencode.jsonc may carry comments; keep the text unchanged when it is
-    // not plain JSON instead of destroying the user's comments.
-    return spot.kind === "jsonc" ? raw : null;
+    return null; // malformed: never store an unsanitized raw copy
   }
   if (spot.kind === "json-keys") {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
@@ -97,8 +152,16 @@ function normalizeCaptured(spot: Spot, raw: string): string | null {
     }
     return Object.keys(picked).length ? JSON.stringify(picked) : null;
   }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const cleaned = stripSecretKeys(parsed);
   if (cleaned && typeof cleaned === "object" && !Array.isArray(cleaned) && Object.keys(cleaned).length === 0) return null;
+  // Preserve comments/formatting when nothing sensitive was removed; once a
+  // credential-like key is stripped, write back the cleaned document.
+  if (JSON.stringify(cleaned) === JSON.stringify(parsed)) return raw;
+  if (spot.kind === "yaml") {
+    const text = Bun.YAML.stringify(cleaned, null, 2);
+    return text.endsWith("\n") ? text : `${text}\n`;
+  }
   return `${JSON.stringify(cleaned, null, 2)}\n`;
 }
 
@@ -244,8 +307,8 @@ export async function applyAgentSettings(p: Project): Promise<string[]> {
     const key = `${res.tool}/${res.file}`;
     if (res.error) {
       errors.push(`${key}: ${res.error}`);
-      if (hashes.has(key)) db.query("DELETE FROM settings_seen WHERE project_id = ? AND tool = ? AND file = ?")
-        .run(p.id, res.tool, res.file);
+      // Keep the previous seen hash: the VM still holds that value, and
+      // forgetting it would let the old value be captured as the newest.
       continue;
     }
     const row = hashes.get(key);
@@ -365,7 +428,8 @@ export function listAgentSettings(): AgentSettingsView[] {
 export function forgetAgentSettings(tool: string): boolean {
   const had = !!db.query("SELECT 1 FROM agent_settings WHERE tool = ?").get(tool);
   db.query("DELETE FROM agent_settings WHERE tool = ?").run(tool);
-  db.query("DELETE FROM settings_seen WHERE tool = ?").run(tool);
+  // Keep settings_seen: VMs that still hold the forgotten values must not
+  // recapture them until a setting actually changes there.
   if (had) logEvent(null, "settings.forget", tool);
   return had;
 }
