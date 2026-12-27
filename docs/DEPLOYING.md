@@ -132,6 +132,10 @@ port forwards go down.
   sadbox listen on IPv4 (and `http://localhost:7070` still works).
 - Do not put `SADBOX_PASSWORD` in the plist (it is world-readable). The job uses
   the stored password (`sadbox passwd`).
+- The vault master key lives in the login Keychain by default, so keep the Mac
+  logged in with the Keychain unlocked. To use `~/.sadbox/master.key` instead,
+  add `<key>SADBOX_KEYCHAIN</key><string>0</string>` to the plist's
+  `EnvironmentVariables`.
 - For a **beta**, put the beta binary in `ProgramArguments` and add its state
   dir to `EnvironmentVariables` — otherwise the job falls back to `~/.sadbox`,
   the stable install's state:

@@ -82,6 +82,7 @@ go through one relay process per VM rather than a fresh process per connection.
 | `SADBOX_METRICS_TOKEN` | unset | Bearer token that enables the Prometheus `/metrics` endpoint; unset leaves it disabled (404) |
 | `SADBOX_MASTER_KEY` | unset | Optional 32-byte master key (raw 32 bytes, 64 hex, or base64) instead of `master.key`; use a Secret/KMS-backed value |
 | `SADBOX_MASTER_KEY_FILE` | unset | Optional path to the master key file when not using `SADBOX_MASTER_KEY` |
+| `SADBOX_KEYCHAIN` | `1` on macOS, `0` elsewhere | Keep the master key (KEK) in the macOS login Keychain instead of the data-dir `master.key`; set `0` to force the keyfile. An existing keyfile is imported into Keychain and removed on first use |
 | `SADBOX_FAST_EXEC` | `1` | Run guest commands through the agent in macOS `container` VMs; the CLI is the fallback for images without it. Set `0` to force the CLI |
 | `SADBOX_PERSISTENT_RELAY` | `1` | Carry forwards, routes and links through one relay process per VM (over the guest agent) instead of one process per connection. Set `0` to force the old `exec` bridge |
 | `SADBOX_PERSISTENT_RELAY_MAX` | `256` | Most connections the guest relay carries at once per VM (8–4096) |

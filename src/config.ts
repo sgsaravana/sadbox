@@ -25,6 +25,11 @@ export const config = {
   // mounted key, so Kubernetes can keep the KEK out of the data volume.
   masterKey: process.env.SADBOX_MASTER_KEY || undefined,
   masterKeyFile: process.env.SADBOX_MASTER_KEY_FILE || undefined,
+  // macOS keeps the KEK in the login Keychain by default; SADBOX_KEYCHAIN=0
+  // forces the data-dir master.key file instead.
+  keychain: process.env.SADBOX_KEYCHAIN === undefined
+    ? process.platform === "darwin"
+    : process.env.SADBOX_KEYCHAIN !== "0",
   // the egress proxy that every project VM routes its traffic through.
   proxyPort: Number(process.env.SADBOX_PROXY_PORT ?? 7071),
   // where the proxy binds on the host. All interfaces by default — a VM

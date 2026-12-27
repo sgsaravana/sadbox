@@ -381,8 +381,12 @@ is [`spikes/i-eks`](../spikes/i-eks/README.md). Merged in #117.
       default; the switch is **Settings → Features**, with `SADBOX_WS_EGRESS=0/1`
       as a deployment veto/force. Frames are not inspected. Plan:
       [`WEBSOCKET-EGRESS-PLAN.md`](WEBSOCKET-EGRESS-PLAN.md).
-- [ ] **Vault KEK in Keychain** (macOS) and a compose secret on Linux. Today
-      both the secrets key and the vault KEK are plain files in the data dir.
+- [x] **Vault KEK in Keychain** (macOS) and a compose secret on Linux. macOS
+      keeps the master key in the login Keychain by default (importing and
+      removing an existing keyfile); `SADBOX_KEYCHAIN=0` keeps the data-dir
+      keyfile. Compose users can mount a secret with
+      `docker-compose.master-key.yml`; existing `SADBOX_MASTER_KEY_FILE` and
+      `SADBOX_MASTER_KEY` sources keep working.
 - [x] **Live env-file / proxy-env rotation.** Env and proxy files are rewritten
       live; new shells and interactive shells at the next prompt pick them up,
       and proxy env changes are also refreshed on start/route changes. Processes

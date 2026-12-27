@@ -323,10 +323,22 @@ SADBOX_PASSWORD='choose-a-password' docker compose up -d   # http://localhost:70
 - Local folders to create projects from must be under `SADBOX_PROJECTS` (default
   `/srv/sadbox/projects`), which is mounted at the same path inside. Projects
   cloned from a git URL need nothing.
-- The VMs' Cloud Hypervisor processes live in the container, so the VMs stop when it
-  does (an upgrade, `docker compose down`). Their disks are kept in the `sadbox-data` volume:
-  start them again from the UI. A native install, below, keeps VMs running
-  across supervisor restarts.
+ - The VMs' Cloud Hypervisor processes live in the container, so the VMs stop when it
+   does (an upgrade, `docker compose down`). Their disks are kept in the `sadbox-data` volume:
+   start them again from the UI. A native install, below, keeps VMs running
+   across supervisor restarts.
+- By default the master key (KEK) is `/data/master.key` in the data volume. To
+  keep it outside the volume as a Compose secret instead, create the key once
+  and use the overlay for every command:
+  ```sh
+  mkdir -p .secrets && chmod 700 .secrets
+  openssl rand -base64 32 > .secrets/sadbox_master_key
+  chmod 600 .secrets/sadbox_master_key
+  docker compose -f docker-compose.yml -f docker-compose.master-key.yml up -d
+  ```
+  `.secrets/` is gitignored. Keep that file: losing it makes existing vault
+  items and agent logins unreadable. `SADBOX_MASTER_KEY_PATH` can point the
+  overlay at a key stored elsewhere.
 
 ### Updating
 
