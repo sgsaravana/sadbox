@@ -48,27 +48,64 @@ ARG OPENCODE_VERSION=
 ARG NODE_VERSION=
 ARG NVM_VERSION=v0.40.8
 
+# Installers hit external endpoints; retry transient TLS/HTTP2/network failures
+# instead of failing the whole image build.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 # Bun (official installer → ~/.bun/bin); a pinned version is "bun-v<version>"
-RUN if [ -n "$BUN_VERSION" ]; then curl -fsSL https://bun.com/install | bash -s "bun-v$BUN_VERSION"; else curl -fsSL https://bun.com/install | bash; fi
+RUN for attempt in 1 2 3 4 5; do \
+      if [ -n "$BUN_VERSION" ]; then \
+        curl -fsSL --http1.1 --retry 5 --retry-delay 2 --retry-all-errors https://bun.com/install | bash -s "bun-v$BUN_VERSION" && break; \
+      else \
+        curl -fsSL --http1.1 --retry 5 --retry-delay 2 --retry-all-errors https://bun.com/install | bash && break; \
+      fi; \
+      if [ "$attempt" = 5 ]; then exit 1; fi; \
+      echo "Bun install failed (attempt $attempt), retrying in $((attempt * 2))s…" >&2; \
+      sleep $((attempt * 2)); \
+    done
 # Claude Code (official native installer → ~/.local/bin)
-RUN if [ -n "$CLAUDE_VERSION" ]; then curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_VERSION"; else curl -fsSL https://claude.ai/install.sh | bash; fi
+RUN for attempt in 1 2 3 4 5; do \
+      if [ -n "$CLAUDE_VERSION" ]; then \
+        curl -fsSL --http1.1 --retry 5 --retry-delay 2 --retry-all-errors https://claude.ai/install.sh | bash -s "$CLAUDE_VERSION" && break; \
+      else \
+        curl -fsSL --http1.1 --retry 5 --retry-delay 2 --retry-all-errors https://claude.ai/install.sh | bash && break; \
+      fi; \
+      if [ "$attempt" = 5 ]; then exit 1; fi; \
+      echo "Claude Code install failed (attempt $attempt), retrying in $((attempt * 2))s…" >&2; \
+      sleep $((attempt * 2)); \
+    done
 # omp coding agent (https://omp.sh — README-recommended Bun install)
-RUN ~/.bun/bin/bun install -g "@oh-my-pi/pi-coding-agent${OMP_VERSION:+@$OMP_VERSION}"
+RUN for attempt in 1 2 3 4 5; do \
+      ~/.bun/bin/bun install -g "@oh-my-pi/pi-coding-agent${OMP_VERSION:+@$OMP_VERSION}" && break; \
+      if [ "$attempt" = 5 ]; then exit 1; fi; \
+      echo "omp install failed (attempt $attempt), retrying in $((attempt * 2))s…" >&2; \
+      sleep $((attempt * 2)); \
+    done
 # opencode coding agent (https://opencode.ai — documented npm package)
-RUN ~/.bun/bin/bun install -g "opencode-ai${OPENCODE_VERSION:+@$OPENCODE_VERSION}"
+RUN for attempt in 1 2 3 4 5; do \
+      ~/.bun/bin/bun install -g "opencode-ai${OPENCODE_VERSION:+@$OPENCODE_VERSION}" && break; \
+      if [ "$attempt" = 5 ]; then exit 1; fi; \
+      echo "opencode install failed (attempt $attempt), retrying in $((attempt * 2))s…" >&2; \
+      sleep $((attempt * 2)); \
+    done
 
 # nvm + the current Node.js LTS (with npm; node needs libatomic1, above). nvm
 # is a shell function that bash picks up from ~/.bashrc (the installer adds
 # it); ~/.nvm/current links to the default version so node and npm are on PATH
 # in every shell, sh -c included.
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV NVM_DIR=/home/agent/.nvm
-RUN curl -fsSL "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION:-v0.40.8}/install.sh" | bash \
- && . "$NVM_DIR/nvm.sh" \
- && if [ -n "$NODE_VERSION" ]; then nvm install "$NODE_VERSION" && nvm alias default "$NODE_VERSION"; else nvm install --lts && nvm alias default 'lts/*'; fi \
- && ln -s "$(dirname "$(dirname "$(nvm which default)")")" "$NVM_DIR/current" \
- && "$NVM_DIR/current/bin/node" --version && "$NVM_DIR/current/bin/npm" --version \
- && nvm cache clear
+RUN for attempt in 1 2 3 4 5; do \
+      if curl -fsSL --http1.1 --retry 5 --retry-delay 2 --retry-all-errors "https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION:-v0.40.8}/install.sh" | bash \
+        && . "$NVM_DIR/nvm.sh" \
+        && if [ -n "$NODE_VERSION" ]; then nvm install "$NODE_VERSION" && nvm alias default "$NODE_VERSION"; else nvm install --lts && nvm alias default 'lts/*'; fi \
+        && ln -s "$(dirname "$(dirname "$(nvm which default)")")" "$NVM_DIR/current" \
+        && "$NVM_DIR/current/bin/node" --version && "$NVM_DIR/current/bin/npm" --version \
+        && nvm cache clear; then break; fi; \
+      rm -rf "$NVM_DIR"; \
+      if [ "$attempt" = 5 ]; then exit 1; fi; \
+      echo "nvm/Node.js install failed (attempt $attempt), retrying in $((attempt * 2))s…" >&2; \
+      sleep $((attempt * 2)); \
+    done
 
 # login shells: Debian /etc/profile resets PATH and skel ~/.profile only
 # re-adds ~/.local/bin — put the full toolchain PATH back for sh -l / ssh

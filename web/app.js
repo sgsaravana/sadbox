@@ -1166,6 +1166,7 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   if (b.dataset.settingsTab) { showSettingsTab(b.dataset.settingsTab); return; }
+  if (b.dataset.projectSort) { paintProjectSort(b.dataset.projectSort); return; }
   try {
     if (b.dataset.details) {
       location.hash = `project/${b.dataset.details}`;
@@ -2019,6 +2020,18 @@ function paintContextThreshold() {
   if (range && out) out.textContent = `${range.value}%`;
 }
 
+const PROJECT_SORT_LABELS = { created: "Newest created", last_used: "Last used" };
+
+function paintProjectSort(value) {
+  const sort = value === "last_used" ? "last_used" : "created";
+  const form = $("#settings-form");
+  if (form?.projectSort) form.projectSort.value = sort;
+  const label = $("#projectSortLabel");
+  if (label) label.textContent = PROJECT_SORT_LABELS[sort];
+  document.querySelectorAll("#projectSortOptions [data-project-sort]").forEach((b) =>
+    b.setAttribute("aria-checked", String(b.dataset.projectSort === sort)));
+}
+
 $("#contextCompactPercent")?.addEventListener("input", paintContextThreshold);
 
 async function loadSettings() {
@@ -2028,6 +2041,7 @@ async function loadSettings() {
   f.defaultCpus.value = s.defaultCpus;
   f.defaultMemoryMB.value = s.defaultMemoryMB;
   f.defaultDiskGB.value = s.defaultDiskGB;
+  paintProjectSort(s.projectSort);
   f.restoreWorkspace.checked = s.restoreWorkspace !== false;
   f.resumeAgents.checked = s.resumeAgents !== false;
   f.contextCompactPercent.value = s.contextCompactPercent;
@@ -2470,6 +2484,7 @@ $("#settings-form").onsubmit = async (e) => {
         defaultCpus: Number(f.get("defaultCpus")),
         defaultMemoryMB: Number(f.get("defaultMemoryMB")),
         defaultDiskGB: Number(f.get("defaultDiskGB")),
+        projectSort: f.get("projectSort"),
         restoreWorkspace: f.get("restoreWorkspace") === "on",
         resumeAgents: f.get("resumeAgents") === "on",
         contextCompactPercent: Number(f.get("contextCompactPercent")),
@@ -2479,12 +2494,14 @@ $("#settings-form").onsubmit = async (e) => {
     form.defaultCpus.value = s.defaultCpus;
     form.defaultMemoryMB.value = s.defaultMemoryMB;
     form.defaultDiskGB.value = s.defaultDiskGB;
+    paintProjectSort(s.projectSort);
     form.restoreWorkspace.checked = s.restoreWorkspace !== false;
     form.resumeAgents.checked = s.resumeAgents !== false;
     form.contextCompactPercent.value = s.contextCompactPercent;
     paintContextThreshold();
-    $("#settings-status").textContent = "saved — resources apply to new projects; context threshold updates open pages; workspace restore on the next start";
+    $("#settings-status").textContent = "saved — resources apply to new projects; project order applies now; context threshold updates open pages; workspace restore on the next start";
     $("#settings-status").style.color = "var(--ok)";
+    refreshNavTree().catch(() => {});
   } catch (err) {
     $("#settings-status").textContent = err.message;
     $("#settings-status").style.color = "var(--bad)";
@@ -3077,6 +3094,7 @@ function startResourceWatch(id) {
 }
 
 async function openDetail(id) {
+  api(`/api/projects/${encodeURIComponent(id)}/used`, { method: "POST", body: {} }).catch(() => {});
   if (sessionsDlg?.open) sessionsDlg.close(); // a dialog belongs to the project it was opened on
   showDetailSkeleton();
   startLive(id);

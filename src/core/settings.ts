@@ -17,10 +17,13 @@ export const BASE_TOOL_DEFAULTS: BaseToolPins = {
 
 export const BASE_TOOL_KEYS = ["claude", "omp", "opencode", "bun", "node", "nvm"] as const;
 
+export type ProjectSort = "created" | "last_used";
+
 export interface Settings {
   defaultCpus: number;
   defaultMemoryMB: number;
   defaultDiskGB: number;   // sized volume mounted at the project workdir
+  projectSort: ProjectSort; // project list order: newest created or last used
   baseTools: BaseToolPins; // versions baked into the base image (and applied to VMs)
   restoreWorkspace: boolean; // recreate the tmux windows/panes when a VM starts
   resumeAgents: boolean;     // run each pane's resume command in the restored workspace
@@ -30,7 +33,8 @@ export interface Settings {
 }
 
 const DEFAULTS: Settings = {
-  defaultCpus: 4, defaultMemoryMB: 1024, defaultDiskGB: 10, baseTools: BASE_TOOL_DEFAULTS,
+  defaultCpus: 4, defaultMemoryMB: 1024, defaultDiskGB: 10, projectSort: "created",
+  baseTools: BASE_TOOL_DEFAULTS,
   restoreWorkspace: true, resumeAgents: true, contextCompactPercent: 70,
   notificationsEnabled: true, notificationSound: true,
 };
@@ -92,6 +96,7 @@ export function getSettings(): Settings {
     defaultCpus: Number(map.defaultCpus ?? DEFAULTS.defaultCpus),
     defaultMemoryMB: Number(map.defaultMemoryMB ?? DEFAULTS.defaultMemoryMB),
     defaultDiskGB: Number(map.defaultDiskGB ?? DEFAULTS.defaultDiskGB),
+    projectSort: map.projectSort === "last_used" ? "last_used" : "created",
     baseTools,
     restoreWorkspace: map.restoreWorkspace !== "0",
     resumeAgents: map.resumeAgents !== "0",
@@ -113,6 +118,7 @@ export function updateSettings(patch: Partial<Settings>): Settings {
     defaultCpus: patch.defaultCpus != null ? clampInt(patch.defaultCpus, LIMITS.cpus, cur.defaultCpus) : cur.defaultCpus,
     defaultMemoryMB: patch.defaultMemoryMB != null ? clampInt(patch.defaultMemoryMB, LIMITS.memoryMB, cur.defaultMemoryMB) : cur.defaultMemoryMB,
     defaultDiskGB: patch.defaultDiskGB != null ? clampInt(patch.defaultDiskGB, LIMITS.diskGB, cur.defaultDiskGB) : cur.defaultDiskGB,
+    projectSort: patch.projectSort === "last_used" ? "last_used" : patch.projectSort === "created" ? "created" : cur.projectSort,
     baseTools: patch.baseTools != null ? cleanBaseTools(patch.baseTools) : cur.baseTools,
     restoreWorkspace: patch.restoreWorkspace != null ? !!patch.restoreWorkspace : cur.restoreWorkspace,
     resumeAgents: patch.resumeAgents != null ? !!patch.resumeAgents : cur.resumeAgents,
@@ -129,6 +135,7 @@ export function updateSettings(patch: Partial<Settings>): Settings {
     up.run("defaultCpus", String(next.defaultCpus));
     up.run("defaultMemoryMB", String(next.defaultMemoryMB));
     up.run("defaultDiskGB", String(next.defaultDiskGB));
+    up.run("projectSort", next.projectSort);
     up.run("baseTools", JSON.stringify(next.baseTools));
     up.run("restoreWorkspace", next.restoreWorkspace ? "1" : "0");
     up.run("resumeAgents", next.resumeAgents ? "1" : "0");

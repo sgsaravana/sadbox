@@ -4,7 +4,8 @@ Every supervisor HTTP and WebSocket endpoint. See the [README](../README.md) for
 
 | Method | Path | |
 |---|---|---|
-| GET/POST | `/api/projects` | list (with live VM state and each VM's current `branch`) / create (`{name, sourcePath?, apps?, optionalApps?, secretIds?: vault item ids, git?: {remote, token?}}` — omit `sourcePath` to clone `git.remote` in the VM) |
+| GET/POST | `/api/projects` | list (with live VM state and each VM's current `branch`, ordered per `projectSort` setting) / create (`{name, sourcePath?, apps?, optionalApps?, secretIds?: vault item ids, git?: {remote, token?}}` — omit `sourcePath` to clone `git.remote` in the VM) |
+| POST | `/api/projects/:id/used` | record that the project was opened in the dashboard, terminal or editor (`last_used_at` drives the last-used list order) |
 | GET | `/api/projects/:id/details` | full detail: resources, tmux, git, folder, optional apps (installed + versions) |
 | GET | `/api/projects/:id/resources` | light, frequently-polled CPU/memory/disk snapshot for the detail view's live graph |
 | GET | `/api/projects/:id/resources/history?range=3m` | sampled history for the graph (`15m`, `1h`, `12h`; downsampled) |
@@ -51,7 +52,7 @@ Every supervisor HTTP and WebSocket endpoint. See the [README](../README.md) for
 | GET | `/metrics` | Prometheus text exposition on the supervisor port; requires `Authorization: Bearer $SADBOX_METRICS_TOKEN` and is 404 when no token is configured |
 | PUT | `/api/projects/:id/network` | `{cutoff: true\|false}` — cut the VM off from every network, or let it out again |
 | PATCH | `/api/projects/:id/net/rules/:rid` | `{scope: "global"\|"project"}` — move a rule between this project and all projects (a `source: "vault"` allow, id `vault-…`, is read-only: 409) |
-| GET/PUT | `/api/settings` | default VM resources (CPUs, memory, disk) for new projects, the base-image tool pins, `restoreWorkspace` (recreate the tmux layout on start), `resumeAgents` (run each pane's resume command) and `contextCompactPercent` (offer `/compact` above this context-window share, 40–95, default 70) |
+| GET/PUT | `/api/settings` | default VM resources (CPUs, memory, disk) for new projects, `projectSort` (`created` or `last_used`; default `created`), the base-image tool pins, `restoreWorkspace` (recreate the tmux layout on start), `resumeAgents` (run each pane's resume command) and `contextCompactPercent` (offer `/compact` above this context-window share, 40–95, default 70) |
 | GET | `/api/toolchain` | agents/tools + versions baked into the base image (`?refresh=1` to re-probe) |
 | GET | `/api/tools/latest` | latest releases of the updatable agent tools (cached; `?refresh=1` to re-check) |
 | POST | `/api/projects/:id/tools/:key/update` | update Claude Code, omp, opencode or Bun inside the VM (`{version}` installs a pin instead of latest) |

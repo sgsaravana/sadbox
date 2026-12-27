@@ -1,6 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { BASE_TOOL_DEFAULTS, cleanBaseTools, getSettings, updateSettings } from "./settings";
 
+describe("project list sort", () => {
+  test("defaults to newest created and can switch to last used", () => {
+    updateSettings({ projectSort: "created" });
+    expect(getSettings().projectSort).toBe("created");
+    updateSettings({ projectSort: "last_used" });
+    expect(getSettings().projectSort).toBe("last_used");
+    updateSettings({ projectSort: "created" }); // leave the default for other tests
+  });
+});
+
 describe("workspace restore", () => {
   test("layout and agent resume are on by default and can be turned off", () => {
     updateSettings({ restoreWorkspace: true, resumeAgents: true });
