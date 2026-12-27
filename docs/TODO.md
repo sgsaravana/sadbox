@@ -383,10 +383,14 @@ is [`spikes/i-eks`](../spikes/i-eks/README.md). Merged in #117.
       [`WEBSOCKET-EGRESS-PLAN.md`](WEBSOCKET-EGRESS-PLAN.md).
 - [ ] **Vault KEK in Keychain** (macOS) and a compose secret on Linux. Today
       both the secrets key and the vault KEK are plain files in the data dir.
-- [ ] **Live env-file / proxy-env rotation.** Items still written to the env
-      file, and the proxy env, reach new shells only.
-- [ ] **Workdir `.env` writer.** Placeholder lines in `~/workdir/.env` for apps
-      that read `.env` directly (sadbox-managed keys only).
+- [x] **Live env-file / proxy-env rotation.** Env and proxy files are rewritten
+      live; new shells and interactive shells at the next prompt pick them up,
+      and proxy env changes are also refreshed on start/route changes. Processes
+      already running keep their old environment until restarted.
+- [x] **Workdir `.env` writer.** A marked managed block in `~/workdir/.env`
+      carries only proxy placeholders; the rest of the file is untouched and the
+      block is removed when no proxy items remain. Real fetch values stay only
+      in `~/.sadbox/env`.
 - [x] **DB backup.** A periodic `VACUUM INTO` copy (above); Litestream for
       continuous replication is still an option if a day of loss is too much.
 - [ ] **Scale measurements.** RAM/balloon behavior with 10+ idle VMs; workdir

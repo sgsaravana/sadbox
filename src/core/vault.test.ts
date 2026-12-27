@@ -19,12 +19,15 @@ const github = [{ host: "api.github.com" }, { host: "github.com" }];
 
 // capture what injectVault writes into the VM instead of running it there
 const written = new Map<string, string>();
-const exec = spyOn(getDriver(), "execWithStdin").mockImplementation(async (ref, _cmd, stdin) => {
-  written.set(ref, new TextDecoder().decode(stdin as Uint8Array));
+const workdirEnvCmds = new Map<string, string>();
+const exec = spyOn(getDriver(), "execWithStdin").mockImplementation(async (ref, cmd, stdin) => {
+  if (String(cmd).includes(config.guestWorkdirEnvFile)) workdirEnvCmds.set(ref, String(cmd));
+  else written.set(ref, new TextDecoder().decode(stdin as Uint8Array));
   return { exitCode: 0, stdout: "", stderr: "" };
 });
 afterAll(() => exec.mockRestore());
 const envOf = (id: string) => written.get(`sadbox-proj-${id}`) ?? "";
+const workdirEnvOf = (id: string) => workdirEnvCmds.get(`sadbox-proj-${id}`) ?? "";
 const events = (type: string) => db.query<{ detail: string }, [string]>(
   "SELECT detail FROM events WHERE type = ? ORDER BY rowid").all(type).map((r) => r.detail);
 
@@ -33,6 +36,7 @@ beforeEach(() => {
   db.run("DELETE FROM secret_placeholders");
   db.run("DELETE FROM project_secrets");
   written.clear();
+  workdirEnvCmds.clear();
 });
 
 describe("placeholders", () => {
@@ -165,6 +169,19 @@ describe("the env file", () => {
     expect(env).not.toContain("NOT_MINE");
   });
 
+  test("proxy placeholders also go into workdir .env; fetch values never do", async () => {
+    createItem({ name: "GITHUB_TOKEN", value: GH, mode: "proxy", bindings: github, projectIds: [A] });
+    createItem({ name: "OLD_STYLE", value: "plain-value", inEnv: true, projectIds: [A] });
+    createItem({ name: "DB_PASSWORD", value: "never-in-env", projectIds: [A] });
+    await injectVault(A);
+    const cmd = workdirEnvOf(A);
+    expect(cmd).toContain("GITHUB_TOKEN='ghp_sbx");
+    expect(cmd).not.toContain("plain-value");
+    expect(cmd).not.toContain("OLD_STYLE");
+    expect(cmd).not.toContain("DB_PASSWORD");
+    expect(cmd).toContain(config.guestWorkdirEnvFile);
+  });
+
   test("the project's view shows the placeholder its VM holds, only for proxy items", async () => {
     createItem({ name: "GITHUB_TOKEN", value: GH, mode: "proxy", bindings: github, projectIds: [A] });
     createItem({ name: "OTHER", value: "x", projectIds: [A] });
@@ -238,6 +255,7 @@ describe("access", () => {
     expect(existingPlaceholder(A, s.id)).toBeNull();
     expect(existingPlaceholder(B, s.id)).not.toBeNull();
     expect(envOf(A)).not.toContain("TOKEN");
+    expect(workdirEnvOf(A)).not.toContain("TOKEN='");
     expect(getItem(s.id).projectIds).toEqual([B]);
   });
 

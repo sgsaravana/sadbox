@@ -152,7 +152,9 @@ export const config = {
   guestHome: "/home/agent",
   guestWorkdir: "/home/agent/workdir",
   guestSecretsFile: "/home/agent/.sadbox/env",
+  guestSecretsNamesFile: "/home/agent/.sadbox/env.names",
   guestNetEnvFile: "/home/agent/.sadbox/net.env",
+  guestWorkdirEnvFile: "/home/agent/workdir/.env",
   // where the proxy CA lands in the guest, and the system bundle it feeds into
   guestCaPath: "/usr/local/share/ca-certificates/sadbox-proxy.crt",
   guestCaBundle: "/etc/ssl/certs/ca-certificates.crt",

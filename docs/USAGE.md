@@ -281,6 +281,17 @@ over vsock instead.
   proxy refuses this machine before any rule — so the reveal endpoint is out of
   its reach.
 
+  - **Env refresh and `.env`** — rewriting the env file also maintains a marked
+    managed block in `~/workdir/.env` containing **only proxy placeholders**
+    (`# >>> sadbox managed (vault placeholders) >>>` … `# <<< sadbox managed <<<`).
+    The rest of the file is left alone; the block is replaced on each rewrite
+    and removed when no proxy items remain. Real values of fetch items marked
+    **+ env file** stay only in `~/.sadbox/env` and are never written into the
+    workdir `.env`. Interactive shells reload `~/.sadbox/env` and
+    `~/.sadbox/net.env` at each prompt, so vault and proxy changes reach an
+    existing shell after the command it is running finishes; processes already
+    running keep the environment they started with until restarted.
+
 ### Agent logins and history
 
 - **Agent logins** (*Agents* tab): sadbox keeps the agents' logins and puts them
