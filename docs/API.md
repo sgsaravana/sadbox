@@ -43,9 +43,9 @@ Every supervisor HTTP and WebSocket endpoint. See the [README](../README.md) for
 | PUT | `/api/vault/:id/projects` | `{projectIds}` — the projects that may use the item |
 | POST/DELETE | `/api/vault/:id/bindings`, `/api/vault/:id/bindings/:bid` | add (`{host, path?, method?, header?, expiresAt?}`) / remove a host a proxy item may be sent to |
 | DELETE | `/api/vault/:id/grants/:projectId` | take back a project's "fetch without asking" |
-| GET | `/api/agents` | `{logins, history, liveKeys}` — the logins sadbox keeps (never their values) and stored history per project (`liveKeys` are the store keys a live project has mounted) |
-| POST | `/api/agents/apply`, `/api/agents/claude/refresh` | copy the logins into every running VM now / refresh the Claude login now |
-| DELETE | `/api/agents/logins/:tool/:provider`, `/api/agents/history/:key` | forget a login / delete a stored history by its key (refused while a live project has it mounted) |
+| GET | `/api/agents` | `{logins, settings, history, liveKeys}` — the logins sadbox keeps (never their values), shared agent settings per tool (`files`, `fromProject`, `capturedAt`, `bytes`; never the file contents), and stored history per project (`liveKeys` are the store keys a live project has mounted) |
+| POST | `/api/agents/apply`, `/api/agents/settings/apply`, `/api/agents/claude/refresh` | copy the logins into every running VM now / copy the shared settings into every running VM now / refresh the Claude login now |
+| DELETE | `/api/agents/logins/:tool/:provider`, `/api/agents/settings/:tool`, `/api/agents/history/:key` | forget a login / forget the shared settings for one tool (Claude Code, omp or opencode) / delete a stored history by its key (refused while a live project has it mounted) |
 | GET | `/api/history` | stored agent history per project (each item's `key`, `projectId`, `name`, `legacy`) |
 | GET | `/api/system/status` | whether the VM backend is ready (Apple's `container` service on a Mac; KVM, Cloud Hypervisor and its kernel on Linux), and why not |
 | GET | `/metrics` | Prometheus text exposition on the supervisor port; requires `Authorization: Bearer $SADBOX_METRICS_TOKEN` and is 404 when no token is configured |

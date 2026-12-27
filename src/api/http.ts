@@ -29,6 +29,7 @@ import { openAgentSession } from "../core/sessionopen";
 import { compactAgentContext, listAgentContext } from "../core/agentcontext";
 import { noteConnectionFailure, noteConnectionOk } from "../core/connectivity";
 import { applyToRunning, forgetLogin, listLogins } from "../core/logins";
+import { applySettingsToRunning, forgetAgentSettings, listAgentSettings } from "../core/agentsettings";
 import { claudeLogin, refreshClaude } from "../net/claudeoauth";
 import { createRule, deleteRule, isVaultRule, listRules, moveRule, createHeaderRule, deleteHeaderRule, listHeaderRules } from "../net/rules";
 import { isCutOff, setCutoff } from "../net/cutoff";
@@ -892,11 +893,17 @@ export function startServer() {
         // agent history kept per project id (core/history.ts)
         if (p === "/api/history" && req.method === "GET") return json(listHistory());
 
-        // ---- agents: logins sadbox keeps, history per project id (Agents page)
+        // ---- agents: logins, shared settings and history (Agents page)
         if (p === "/api/agents" && req.method === "GET") {
-          return json({ logins: listLogins(), history: listHistory(), liveKeys: liveHistoryKeys() });
+          return json({ logins: listLogins(), settings: listAgentSettings(), history: listHistory(), liveKeys: liveHistoryKeys() });
         }
         if (p === "/api/agents/apply" && req.method === "POST") return json(await applyToRunning());
+        if (p === "/api/agents/settings/apply" && req.method === "POST") return json(await applySettingsToRunning());
+        const sm = p.match(/^\/api\/agents\/settings\/([^/]+)$/);
+        if (sm && req.method === "DELETE") {
+          if (!forgetAgentSettings(decodeURIComponent(sm[1]))) return json({ error: "no settings for that agent" }, 404);
+          return json({ ok: true });
+        }
         if (p === "/api/agents/claude/refresh" && req.method === "POST") {
           if (!claudeLogin()) return json({ error: "sadbox holds no Claude login" }, 404);
           return json({ ok: await refreshClaude("asked from the Agents page"), logins: listLogins() });

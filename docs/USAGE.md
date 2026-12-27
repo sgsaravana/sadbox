@@ -305,6 +305,34 @@ over vsock instead.
     to. Their **OAuth** logins are not shared (a copy stops working once
     another VM refreshes it): log in per VM.
   - **Apply to running VMs** copies the current logins in now.
+- **Agent settings** (*Agents* tab): sadbox keeps one copy of the agents'
+  user-level preferences and puts it into every VM, so the default model,
+  theme, colours and editor settings do not have to be chosen again for each
+  new project or after a rebuild.
+  - **Claude Code**: `~/.claude/settings.json`, plus selected preference keys
+    from `~/.claude.json` (`theme`, `model`, `effortLevel`, `editorMode`, …).
+    The keys are merged into each VM's `~/.claude.json`, so its user/project
+    fields stay; account and cache fields are never shared.
+  - **omp**: `~/.omp/agent/config.yml` (model roles, theme, editor and other
+    global settings).
+  - **opencode**: `~/.config/opencode/opencode.json(c)` (default model,
+    providers, agents) and `~/.config/opencode/cli.json` (theme, colours and
+    terminal UI settings).
+  - A change made in any running VM is captured within a minute, and before
+    that VM is stopped, rebuilt or destroyed. The newest change wins; a VM
+    still holding an older setting does not bring it back. New, rebuilt and
+    restarted VMs get the stored settings before their agents start; **Apply
+    settings to running VMs** copies them into running VMs now, and **Forget**
+    removes the stored settings for one agent.
+  - This is copy-in, not a shared mount: one VM cannot edit another VM's
+    config, and existing VMs do not need a rebuild to pick up settings changed
+    elsewhere. Credential files (`auth.json`, `.credentials.json`, `agent.db`,
+    `opencode.db`) are never copied, and credential-like keys in JSON settings
+    (`apiKey`, API-key env entries, tokens, passwords, authorization headers)
+    are stripped. Settings can still contain hooks, permissions or MCP
+    commands, so treat them as trusted user config and use **Forget** to clear
+    them. Project-level files (`.claude/settings.local.json`, a workdir's
+    `opencode.json`, …) remain project-specific and travel with the workdir.
 - **Updating the agents**: the base image carries the versions — `sadbox update`
   (or `sadbox setup`) refreshes it for the next create or rebuild. In a running
   VM, the detail view's **Tools & apps** card checks the latest releases
