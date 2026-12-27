@@ -49,7 +49,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - uses: oven-sh/setup-bun@v2
+      - name: Setup Bun
+        run: bash ./scripts/ci-install-bun.sh
       - uses: actions/setup-go@v6
         with:
           go-version-file: guest/agent/go.mod
@@ -89,7 +90,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
-      - uses: oven-sh/setup-bun@v2
+      - name: Setup Bun
+        run: bash ./scripts/ci-install-bun.sh
       - run: bun install --frozen-lockfile
 
       - uses: actions/download-artifact@v8

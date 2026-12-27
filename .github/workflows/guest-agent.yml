@@ -47,7 +47,8 @@ jobs:
         with:
           go-version-file: guest/agent/go.mod
           cache-dependency-path: guest/agent/go.sum
-      - uses: oven-sh/setup-bun@v2
+      - name: Setup Bun
+        run: bash ./scripts/ci-install-bun.sh
 
       - name: Go vet and tests
         working-directory: guest/agent

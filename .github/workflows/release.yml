@@ -138,9 +138,8 @@ jobs:
           cat "$RUNNER_TEMP/notes.md"
       - name: Stamp the version from the tag
         run: ./scripts/set-version.sh "$TAG"
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+      - name: Setup Bun
+        run: bash ./scripts/ci-install-bun.sh
       - run: bun install --frozen-lockfile
       - run: bun run compile:all
       - name: Checksums

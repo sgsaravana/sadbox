@@ -29,7 +29,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - uses: oven-sh/setup-bun@v2
+      - name: Setup Bun
+        run: bash ./scripts/ci-install-bun.sh
       - uses: actions/setup-go@v6
         with:
           go-version-file: guest/agent/go.mod

@@ -38,9 +38,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
+      - name: Setup Bun
+        run: bash ./scripts/ci-install-bun.sh
 
       # the agent and the driver stand-in tests build guest/agent, whose go.mod
       # asks for a newer Go than the runner image ships; without this they fail
