@@ -72,10 +72,14 @@
 - **v0.7.8:** **Restore…** puts a workdir backup back into the VM (and keeps the
   work it replaced), and a **stop** copies the workdir when anything in it is
   newer than the last copy — the cover for changes made outside an agent.
-- **next release:** a copy on a timer — every running project whose workdir
-  changed (`SADBOX_BACKUP_EVERY_MIN`), and the supervisor's own SQLite database
-  at boot and daily (`SADBOX_DB_BACKUP_*`, `VACUUM INTO` into
-  `<data dir>/backups/db/`).
+- **v0.8–v0.9:** periodic workdir copies (`SADBOX_BACKUP_EVERY_MIN`) and
+  supervisor database backups (`SADBOX_DB_BACKUP_*`); the checkpoint timeline
+  with labels, pinning and restore; shared user-level agent settings across
+  VMs; workdir `.env` placeholders and live shell env refresh; last-used
+  project sorting based on terminal/editor activity; the master key in the
+  macOS Keychain or a Compose Secret, with `sadbox key status|migrate|export`;
+  Prometheus metrics, EKS Helm/operations, reflink storage reporting; and a
+  hardening pass across the proxy, vault, logins, network policy and paths.
 
 All of the older phase plans (L0–L7, the vault/credential phases, the Intel
 work) are complete and were removed from this file. Their designs and the
