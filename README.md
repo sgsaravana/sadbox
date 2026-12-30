@@ -15,6 +15,8 @@ Apple's Virtualization.framework through the open-source
 through [`vfkit`](https://github.com/crc-org/vfkit) on an Intel Mac, and
 [Cloud Hypervisor](https://www.cloudhypervisor.org) on KVM on Linux.
 
+![sadbox overview: browser workspace, supervisor with egress proxy/vault/routes/checkpoints, and isolated project microVMs](images/linkedin-sadbox-overview.png)
+
 > **Use at your own risk.** sadbox is MITNC-1.0-licensed and is only a tool that runs
 > VMs. You are solely responsible for the AI agents you run in it and for using
 > it securely. Read the [disclaimer and liability](#disclaimer-and-liability)
