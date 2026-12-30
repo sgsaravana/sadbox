@@ -132,8 +132,8 @@ export function inspectMasterKey(ctx: KeyAdminContext): MasterKeyStatus {
 
   let fingerprint: string | null = null;
   let keyfilePendingMigration = false;
-  if (explicit?.key) {
-    fingerprint = keyFingerprint(explicit.key);
+  if (configuredSource === "env" || configuredSource === "env-file") {
+    if (explicit?.key) fingerprint = keyFingerprint(explicit.key);
   } else if (configuredSource === "keychain" && binding) {
     if (keychain.key) fingerprint = keyFingerprint(keychain.key);
     else if (!keychain.present && keychain.error === null && keyfile.key) {

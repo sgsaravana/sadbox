@@ -3,8 +3,13 @@
 // so later supervisor runs can read it without prompting.
 import { spawnSync } from "node:child_process";
 
-function runSecurity(args: string[], bin = "security") {
-  const r = spawnSync(bin, args, { encoding: "utf8", timeout: 15_000 });
+function securityArg(value: string): string {
+  if (/[\r\n]/.test(value)) throw new Error("macOS Keychain arguments must not contain newlines");
+  return `"${value.replace(/[\\"]/g, "\\$&")}"`;
+}
+
+function runSecurity(args: string[], bin = "security", input?: string) {
+  const r = spawnSync(bin, args, { encoding: "utf8", timeout: 15_000, input });
   if (r.error) {
     const code = (r.error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") {
@@ -27,9 +32,17 @@ export function keychainGet(service: string, account: string, bin = "security"):
   throw new Error(`macOS Keychain lookup failed for ${service}/${account}: ${(r.stderr || r.stdout).trim() || `exit ${r.status}`}`);
 }
 
-/** Store (or replace) the password for (service, account). */
+/** Store (or replace) the password for (service, account). The command is fed
+ *  through `security -i` so the secret never appears in the process argv. */
 export function keychainSet(service: string, account: string, value: string, bin = "security"): void {
-  const r = runSecurity(["add-generic-password", "-U", "-a", account, "-s", service, "-w", value], bin);
+  const command = [
+    "add-generic-password",
+    "-U",
+    "-a", securityArg(account),
+    "-s", securityArg(service),
+    "-w", securityArg(value),
+  ].join(" ") + "\n";
+  const r = runSecurity(["-i"], bin, command);
   if (r.status !== 0) {
     throw new Error(`macOS Keychain update failed for ${service}/${account}: ${(r.stderr || r.stdout).trim() || `exit ${r.status}`}`);
   }

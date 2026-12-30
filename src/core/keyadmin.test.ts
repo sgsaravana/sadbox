@@ -103,6 +103,15 @@ describe("sadbox key status", () => {
     expect(status.sourceError).toContain("does not exist");
     expect(formatMasterKeyStatus(status)).toContain("error:");
   });
+
+  test("does not show the keyfile fingerprint when an explicit key is invalid", () => {
+    const file = fileWithKey(randomBytes(32));
+    const status = inspectMasterKey({ envKey: "not-a-valid-key", filePath: file, keychainEnabled: false });
+    expect(status.source).toBe("env");
+    expect(status.sourceError).toBeTruthy();
+    expect(status.keyfilePresent).toBe(true);
+    expect(status.fingerprint).toBeNull();
+  });
 });
 
 describe("sadbox key migrate", () => {
